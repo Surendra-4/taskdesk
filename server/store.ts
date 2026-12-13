@@ -675,7 +675,8 @@ export function updateTask(id: string, patch: Partial<Task>): Task | undefined {
   Object.assign(task, patch, { updatedAt: now });
   if (typeof patch.sessionId === 'string' && patch.sessionId) rememberOwnSession(patch.sessionId);
   // The agent starts or stops: an open suggestion card no longer (or again) counts for Needs input (waitsOnCard).
-  if (('busy' in patch || 'status' in patch) && !('asking' in patch) && task.status !== 'archived') task.asking = waitsOnCard(id, agentWorks(task));
+  const turned = ('busy' in patch || 'status' in patch) && !('asking' in patch);
+  if (turned && task.status !== 'archived') task.asking = waitsOnCard(id, agentWorks(task));
   if (viewOf(task, now) !== viewBefore) task.viewAt = now;
   // The Now line belongs to a turn: gone when the agent stops.
   if (patch.busy === false && task.now) task.now = null;
@@ -690,6 +691,8 @@ export function updateTask(id: string, patch: Partial<Task>): Task | undefined {
   if (closing && task.asking) task.asking = false;
   save(id);
   emit({ type: 'task', task });
+  // A side chat starts or stops: a merge card of its main task waits while it works (waitsOnCard).
+  if (turned && task.sideOf) syncAsking(task.sideOf, false);
   if (closing) {
     for (const e of storedEvents(id)) {
       if (e.kind === 'ask' && !e.answered && !e.closed) patchEvent(id, e.id, { answered: true, closed: 'Archived', mac: {} });
@@ -714,6 +717,7 @@ export function migrateTasks(fn: (task: Task) => boolean): number {
 }
 
 export function deleteTask(id: string) {
+  const main = byId.get(id)?.sideOf;
   tasks = tasks.filter((t) => t.id !== id);
   byId = new Map(tasks.map((t) => [t.id, t]));
   dropEvents(id);
@@ -734,6 +738,8 @@ export function deleteTask(id: string) {
   } catch {}
   save(id);
   emit({ type: 'task-deleted', id });
+  // A side chat that goes no longer works: a merge card of its main task may count now (waitsOnCard).
+  if (main) syncAsking(main, false);
 }
 
 function eventsFile(taskId: string) {
@@ -1103,11 +1109,18 @@ export const isSuggestion = (e: { proposal?: Proposal }) => !!e.proposal && e.pr
 export const isTakeover = (e: ChatEvent): boolean => e.kind === 'ask' && e.proposal?.kind === 'takeover';
 
 /** Whether the task waits on a card of the person (Task.asking): a question card always; a suggestion only once its
- *  agent stopped, so a task whose agent still works stays in Working with "Taskdesk suggests" below its chat. */
+ *  agent stopped, so a task whose agent still works stays in Working with "Taskdesk suggests" below its chat. A merge
+ *  card is about the task's whole work stream, its side chats too (Merge archives them, streams.ts onMainTasks): it
+ *  waits until none of them works. */
 export function waitsOnCard(taskId: string, working: boolean): boolean {
-  return askEvents(taskId).some((e) => (e.kind === 'ask' && !e.hidden && !e.answered && !e.closed && !e.deciding && !isTakeover(e) && (!working || !isSuggestion(e))) || (e.kind === 'stack' && !e.hidden && stackWaits(e)));
+  let stream: boolean | undefined;
+  const streamWorks = () => (stream ??= working || sideChatWorks(taskId));
+  return askEvents(taskId).some((e) => (e.kind === 'ask' && !e.hidden && !e.answered && !e.closed && !e.deciding && !isTakeover(e) && (!isSuggestion(e) || !(e.proposal?.kind === 'merge' ? streamWorks() : working))) || (e.kind === 'stack' && !e.hidden && stackWaits(e)));
 }
 const agentWorks = (t: Task) => t.busy || t.status === 'working';
+/** An open side chat of the task works (a merge card goes on the main task, streams.ts onMainTasks). Reads every task:
+ *  only for an open merge card. */
+const sideChatWorks = (taskId: string) => tasks.some((x) => x.sideOf === taskId && x.status !== 'archived' && agentWorks(x));
 
 /** The recent sign-in cards (ask_user `browser`, open or not) of one person's tasks (null: every task, single-user), all
  *  tasks: the sensitive-site wipe keeps an open one's site for 2 h from the first card for it (sensitive.ts
@@ -1124,13 +1137,15 @@ export function openSignInCards(person: string | null, since = 4 * 60 * 60_000):
 
 /** Keeps Task.asking in step with the task's cards (the lists show a task with an open card under Needs input). A card
  *  that opens while the task waits in Later ends the reminder: the task needs the person now and comes back to Needs
- *  you (a task put away with a card already open stays in Later). */
-export function syncAsking(taskId: string) {
+ *  you (a task put away with a card already open stays in Later). `opened` false: no card changed, a side chat of the
+ *  task started or stopped, so a waiting merge card counts again (or not), as one does when the task's own agent
+ *  stops (updateTask), and a reminder stays. */
+export function syncAsking(taskId: string, opened = true) {
   const task = getTask(taskId);
   if (!task) return;
   const asking = waitsOnCard(taskId, agentWorks(task));
   const approval = asking ? openApproval(storedEvents(taskId)) : null;
-  const back = asking && !task.asking && !!task.remindAt && task.remindAt > Date.now();
+  const back = opened && asking && !task.asking && !!task.remindAt && task.remindAt > Date.now();
   if (!!task.asking !== asking || (task.approval ?? null) !== approval) updateTask(taskId, { asking, approval, ...(back ? { remindAt: null } : {}) });
 }
 

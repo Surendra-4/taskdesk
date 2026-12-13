@@ -683,6 +683,9 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
     stop(task.id);
     activity(task.id, 'merge', 'Merged into', { ref: refOf(into.id) });
     updateTask(task.id, { status: 'archived', pending: null, remindAt: null, workflow: null });
+    // Its side chats go with it, as on Archive (their agents stop; Unarchive brings them back): the other task owns the
+    // work now, and a side chat of an archived task shows in no list.
+    archiveSideChats(task, true);
     activity(into.id, 'merge', 'Merged in', { ref: refOf(task.id) });
     // Archive no longer stops a workflow: its schedule goes with the chat into the other task.
     if (jobs.length) {

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { until } from './testuntil.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-streams-'));
 const data = path.join(dir, 'data');
@@ -56,6 +57,19 @@ async function reply(taskId: string, text: string, askId?: string, ctx: unknown 
   const raw = JSON.stringify({ text, mode: 'continue', ...(askId ? { askId } : {}) });
   const url = `/api/tasks/${taskId}/reply`;
   const req = Object.assign(Readable.from([Buffer.from(raw)]), { method: 'POST', url, headers: {} });
+  let status = 0;
+  let out = '';
+  const res = { headersSent: false, writeHead: (x: number) => ((status = x), res), setHeader: () => res, end: (x?: unknown) => ((out += x ?? ''), res) };
+  await r.handle(ctx as never, req as never, res as never, new URL(`http://localhost${url}`));
+  return { status, body: out ? JSON.parse(out) : null };
+}
+
+/** A task action of the person (POST /api/tasks/<id>/<action>, as web/api.ts `action`). */
+async function taskAction(taskId: string, action: string, ctx: unknown = ann) {
+  const r = new Router();
+  register(r);
+  const url = `/api/tasks/${taskId}/${action}`;
+  const req = Object.assign(Readable.from([Buffer.from('{}')]), { method: 'POST', url, headers: {} });
   let status = 0;
   let out = '';
   const res = { headersSent: false, writeHead: (x: number) => ((status = x), res), setHeader: () => res, end: (x?: unknown) => ((out += x ?? ''), res) };
@@ -535,4 +549,246 @@ test('cachedWorkInfo: a task’s chat is read again only after it changed (or af
   assert.equal(made, 3, 'a patch');
   s.cachedWorkInfo(t, now + 3000 + 3600_000, make);
   assert.equal(made, 4, 'after an hour');
+});
+
+// Side chats (the side-chats note) are chats of their main task: a tab, in the same folder, on the same branch. They are
+// one work stream with it, never a pair of their own, and their collisions with other tasks are their main task's.
+const sideChat = (main: { id: string }, title: string) => store.createTask({ prompt: `Do: ${title}`, cwd: wt, model: 'opus', title, owner: 'ann', sideOf: main.id });
+
+test('side chats: no merge card with their own task or with each other; an open one from before closes by itself', () => {
+  for (const t of store.listTasks()) if (t.status !== 'archived') store.updateTask(t.id, { status: 'archived', busy: false });
+  const main = work('Plans page', wt);
+  const tests = sideChat(main, 'Plans tests');
+  const docs = sideChat(main, 'Plans docs');
+  store.updateTask(tests.id, { status: 'working', busy: true });
+  for (const t of [main, tests, docs]) edit(t.id, path.join(wt, 'src/plans.ts'));
+  // A card an older rule put into a side chat, about its own task.
+  store.addEvent(docs.id, { kind: 'ask', question: 'Merge with “Plans page”?', options: [], links: [], commands: [], proposal: { kind: 'merge', other: main.id } });
+  assert.equal(s.checkCollisions(Date.now() + 40 * 86_400_000), 0);
+  assert.deepEqual(cards(main.id), []);
+  assert.deepEqual(cards(tests.id), []);
+  const [old] = cards(docs.id);
+  assert.equal(old.answered, true);
+  assert.equal(old.closed, s.SAME_TASK_MERGE);
+  for (const t of [main, tests, docs]) assert.equal(statuses(t.id).some((x) => x.startsWith('Same work stream')), false, t.title);
+});
+
+test("a side chat's collision with another task is its main task's: one card, in the newer main task, while only the side chat works", () => {
+  const main = store.listTasks().find((x) => x.title === 'Plans page')!;
+  const tests = store.listTasks().find((x) => x.title === 'Plans tests')!;
+  const other = work('Checkout flow', wt);
+  store.updateTask(other.id, { createdAt: main.createdAt - 60_000 });
+  edit(other.id, path.join(wt, 'src/plans.ts'));
+  // Only the side chat works (a new task starts as working).
+  for (const t of [main, other, ...store.listTasks().filter((x) => x.sideOf === main.id && x.id !== tests.id)]) store.updateTask(t.id, { status: 'input', busy: false });
+  store.updateTask(tests.id, { status: 'working', busy: true });
+  assert.equal(s.checkCollisions(Date.now() + 41 * 86_400_000), 1);
+  const [card] = cards(main.id);
+  assert.equal(card.question, 'Merge with “Checkout flow”?');
+  assert.deepEqual(card.proposal, { kind: 'merge', other: other.id });
+  assert.match(card.context ?? '', /is archived with its side chats \(an agent at work in one stops\)/, 'the card says the side chats go with it');
+  for (const t of [tests, other, ...store.listTasks().filter((x) => x.sideOf === main.id)]) assert.deepEqual(cards(t.id).filter((x) => !x.answered), [], `no open card in ${t.title}`);
+  assert.match(statuses(other.id).at(-1) ?? '', /Same work stream as “Plans page”\?/);
+  // The card stays while the pair holds, also when no chat of the task works any more.
+  store.updateTask(tests.id, { status: 'input', busy: false });
+  store.updateTask(other.id, { status: 'working', busy: true });
+  assert.equal(s.checkCollisions(Date.now() + 41 * 86_400_000 + 11 * 60_000), 0);
+  assert.equal(cards(main.id)[0].answered, undefined, 'still open');
+  store.updateTask(other.id, { status: 'input', busy: false });
+});
+
+test('Merge: the open side chats go with the task (their agents stop), the handover names them and their files; Unarchive brings them back', async () => {
+  const main = store.listTasks().find((x) => x.title === 'Plans page')!;
+  const other = store.listTasks().find((x) => x.title === 'Checkout flow')!;
+  const sides = store.listTasks().filter((x) => x.sideOf === main.id);
+  assert.equal(sides.length, 2);
+  // A side chat closed before (its tab's ×) stays archived as it was.
+  const closed = sideChat(main, 'Plans copy');
+  store.updateTask(closed.id, { status: 'archived' });
+  store.addEvent(closed.id, { kind: 'ask', question: 'Old copy question?', options: [{ label: 'Yes' }], links: [], commands: [] });
+  edit(sides[0].id, path.join(wt, 'src/plans-tests.ts'));
+  store.addEvent(sides[1].id, { kind: 'ask', question: 'Which docs site?', options: [{ label: 'Wiki' }, { label: 'Repo' }], links: [], commands: [] });
+  const card = cards(main.id)[0];
+  const r = await reply(main.id, 'merge', card.id);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.mergedInto, other.id);
+  assert.equal(store.getTask(main.id)?.status, 'archived');
+  for (const x of sides) assert.equal(store.getTask(x.id)?.status, 'archived', `${x.title} goes with its task`);
+  const handover = await until('the handover reaches the other task', () => store.getEvents(other.id).find((e) => e.kind === 'user' && e.by === 'system' && e.text.includes('Plans page')));
+  assert.ok(handover.kind === 'user');
+  for (const part of ['Its side chats (read one with api GET /api/tasks/<id>/events)', `“Plans tests” (${sides.find((x) => x.title === 'Plans tests')!.id})`, `“Plans docs”`, `“Plans copy” (${closed.id})`, 'src/plans-tests.ts', `(side chat “${sides[1].title}”) Which docs site?`]) {
+    assert.ok(handover.text.includes(part), `handover has "${part}"`);
+  }
+  assert.equal(handover.text.includes('Old copy question?'), false, 'a side chat closed before hands over no open question');
+  const back = await taskAction(main.id, 'unarchive');
+  assert.equal(back.status, 200);
+  for (const x of sides) assert.notEqual(store.getTask(x.id)?.status, 'archived', `${x.title} comes back with its task`);
+  assert.equal(store.getTask(closed.id)?.status, 'archived', 'a side chat closed before the merge stays closed');
+});
+
+test('candidates: a task and its side chats are read together, when one of them works or has an open card', () => {
+  type Task = import('./store.ts').Task;
+  const t = (id: string, extra: Partial<Task> = {}) => ({ id, title: id, cwd: '/w', status: 'input', busy: false, ...extra }) as Task;
+  const w = (id: string) => ({ id, title: id, edits: [{ repo: '/r/.git', branch: 'feat', file: 'x.ts', at: 10 }] });
+  const read = (mine: Task[], cardIn?: [string, string]) => {
+    const musts: string[] = [];
+    s.candidates(mine, (x, must) => (must ? (musts.push(x.id), w(x.id)) : null), () => 10, (id) =>
+      cardIn && id === cardIn[0] ? [{ id: 'm', at: 1, kind: 'ask' as const, question: '', options: [], links: [], commands: [], proposal: { kind: 'merge' as const, other: cardIn[1] } }] : [],
+    );
+    return musts.sort();
+  };
+  // A side chat works: its main task and the other side chat are read too, not the unrelated task.
+  assert.deepEqual(read([t('m'), t('s1', { sideOf: 'm', busy: true, status: 'working' }), t('s2', { sideOf: 'm' }), t('x')]), ['m', 's1', 's2']);
+  // The main task works: its side chats are read.
+  assert.deepEqual(read([t('m', { busy: true }), t('s1', { sideOf: 'm' }), t('x')]), ['m', 's1']);
+  // An open card in the main task about x: both tasks with all their chats (the card may come from a side chat).
+  assert.deepEqual(read([t('m'), t('s1', { sideOf: 'm' }), t('x'), t('xs', { sideOf: 'x' }), t('y')], ['m', 'x']), ['m', 's1', 'x', 'xs']);
+  // A side chat whose main task is not open stands for itself (also next to another side chat of that task).
+  assert.deepEqual(read([t('s1', { sideOf: 'gone', busy: true }), t('s2', { sideOf: 'gone' }), t('x')]), ['s1']);
+});
+
+test('onMainTasks: side chats count for their main task; a pair within one task goes, the first conflict of a pair stays', () => {
+  const c = (a: string, b: string, reason = `${a}-${b}`) => ({ a, b, reason, files: [] });
+  const mainOf = (id: string) => ({ s1: 'm', s2: 'm', xs: 'x' })[id] ?? id;
+  assert.deepEqual(s.onMainTasks([c('m', 's1'), c('s1', 's2'), c('s1', 'x'), c('m', 'x'), c('s2', 'xs'), c('y', 'z')], mainOf), [
+    { a: 'm', b: 'x', reason: 's1-x', files: [] },
+    { a: 'y', b: 'z', reason: 'y-z', files: [] },
+  ]);
+});
+
+test('a merge card on a task waits while one of its side chats works, Needs you once all its chats stopped; other cards count by their own chat', () => {
+  const main = work('Waiting card', wt);
+  const side = sideChat(main, 'Waiting card tests');
+  for (const t of [main, side]) store.updateTask(t.id, { status: 'input', busy: false });
+  store.addEvent(main.id, { kind: 'ask', question: 'Merge with “Other”?', options: [{ label: 'Merge', reply: 'merge' }, { label: 'Keep separate', reply: 'keep' }], links: [], commands: [], proposal: { kind: 'merge', other: 'none' } });
+  store.syncAsking(main.id);
+  assert.equal(store.getTask(main.id)!.asking, true, 'nothing works: the card waits for the person');
+  store.updateTask(side.id, { status: 'working', busy: true });
+  assert.equal(store.getTask(main.id)!.asking, false, 'its side chat works: the suggestion waits, the row stays in Working');
+  store.updateTask(side.id, { status: 'input', busy: false });
+  assert.equal(store.getTask(main.id)!.asking, true, 'all its chats stopped: now it needs the person');
+  // Other suggestions are about their own chat and count by it, as before: a split card in the side chat needs the
+  // person once that chat stopped, also while the main chat works.
+  store.addEvent(side.id, { kind: 'ask', question: 'Split “Docs” into its own task?', options: [{ label: 'Split', reply: 'split' }, { label: 'Keep together', reply: 'together' }], links: [], commands: [], proposal: { kind: 'split', title: 'Docs', brief: 'b' } });
+  store.syncAsking(side.id);
+  store.updateTask(main.id, { status: 'working', busy: true });
+  assert.equal(store.getTask(side.id)!.asking, true);
+  store.updateTask(main.id, { status: 'input', busy: false });
+  // A question (not a suggestion) needs the person at once, whoever works.
+  const q = sideChat(main, 'Waiting card question');
+  store.updateTask(q.id, { status: 'input', busy: false });
+  store.addEvent(q.id, { kind: 'ask', question: 'Which port?', options: [{ label: '3000' }], links: [], commands: [] });
+  store.updateTask(main.id, { status: 'working', busy: true });
+  assert.equal(store.getTask(q.id)!.asking, true);
+  for (const t of [main, side, q]) store.updateTask(t.id, { status: 'archived', busy: false });
+});
+
+test('a side chat that stops leaves a reminder of its task as it is; one deleted while it works lets the merge card count', () => {
+  const main = work('Waiting card later', wt);
+  const side = sideChat(main, 'Waiting card later tests');
+  for (const t of [main, side]) store.updateTask(t.id, { status: 'input', busy: false });
+  store.addEvent(main.id, { kind: 'ask', question: 'Merge with “Other”?', options: [{ label: 'Merge', reply: 'merge' }, { label: 'Keep separate', reply: 'keep' }], links: [], commands: [], proposal: { kind: 'merge', other: 'none' } });
+  store.syncAsking(main.id);
+  // The person puts the task away with the card open, with a follow-up for its agent.
+  const at = Date.now() + 3600_000;
+  store.updateTask(main.id, { remindAt: at, remindThen: { reply: 'Look at the deploy again' } });
+  store.updateTask(side.id, { status: 'working', busy: true });
+  assert.equal(store.getTask(main.id)!.asking, false);
+  store.updateTask(side.id, { status: 'input', busy: false });
+  const after = store.getTask(main.id)!;
+  assert.equal(after.asking, true, 'the card counts again');
+  assert.equal(after.remindAt, at, 'no card opened: the reminder stays');
+  assert.deepEqual(after.remindThen, { reply: 'Look at the deploy again' });
+  store.updateTask(main.id, { remindAt: null });
+  // A chat put away while its agent still stops (busy until its run ends) no longer holds the card.
+  const other = sideChat(main, 'Waiting card later docs');
+  store.updateTask(other.id, { status: 'working', busy: true });
+  assert.equal(store.getTask(main.id)!.asking, false);
+  store.updateTask(other.id, { status: 'archived' });
+  assert.equal(store.getTask(main.id)!.asking, true, 'an archived chat does not work for its task');
+  store.updateTask(side.id, { status: 'working', busy: true });
+  assert.equal(store.getTask(main.id)!.asking, false);
+  store.deleteTask(side.id);
+  assert.equal(store.getTask(main.id)!.asking, true, 'its last working chat is gone');
+  store.updateTask(main.id, { status: 'archived', busy: false });
+});
+
+test('the handover names the newest side chats first', () => {
+  const main = work('Many chats', wt);
+  for (let i = 1; i <= 10; i++) sideChat(main, `Chat ${i}`);
+  const text = s.handover(store.getTask(main.id)!);
+  const line = text.split('\n').find((l) => l.startsWith('- Its side chats'))!;
+  assert.match(line, /“Chat 10”.*“Chat 3” \(\w+\) and 2 older$/);
+  assert.equal(line.includes('“Chat 2”') || line.includes('“Chat 1”'), false);
+  for (const t of store.listTasks().filter((x) => x.id === main.id || x.sideOf === main.id)) store.updateTask(t.id, { status: 'archived', busy: false });
+});
+
+test('side chats and older cards: Keep separate said in a side chat holds for its task; a card that moves closes as moved', async () => {
+  for (const t of store.listTasks()) if (t.status !== 'archived') store.updateTask(t.id, { status: 'archived', busy: false });
+  const other = work('Billing export', wt);
+  const main = work('Billing page', wt);
+  store.updateTask(other.id, { createdAt: main.createdAt - 60_000 });
+  const side = sideChat(main, 'Billing tests');
+  for (const t of [other, main]) store.updateTask(t.id, { status: 'input', busy: false });
+  store.updateTask(side.id, { status: 'working', busy: true });
+  for (const t of [other, side]) edit(t.id, path.join(wt, 'src/billing.ts'));
+  // A card of before, in the side chat, about the other task: "Keep separate".
+  const kept = store.addEvent(side.id, { kind: 'ask', question: 'Merge with “Billing export”?', options: [{ label: 'Merge', reply: 'merge' }, { label: 'Keep separate', reply: 'keep' }], links: [], commands: [], proposal: { kind: 'merge', other: other.id } });
+  assert.equal((await reply(side.id, 'keep', kept.id)).status, 200);
+  assert.equal(s.checkCollisions(Date.now() + 50 * 86_400_000), 0, 'kept: no card for the task either');
+  assert.deepEqual(cards(main.id), []);
+  // Another pair: a card of before in the side chat, still open, moves to the task itself.
+  const other2 = work('Billing emails', wt);
+  store.updateTask(other2.id, { createdAt: main.createdAt - 120_000, status: 'input', busy: false });
+  edit(other2.id, path.join(wt, 'src/billing.ts'));
+  const old = store.addEvent(side.id, { kind: 'ask', question: 'Merge with “Billing emails”?', options: [{ label: 'Merge', reply: 'merge' }, { label: 'Keep separate', reply: 'keep' }], links: [], commands: [], proposal: { kind: 'merge', other: other2.id } });
+  assert.equal(s.checkCollisions(Date.now() + 51 * 86_400_000), 1);
+  const was = store.getEvents(side.id).find((e) => e.id === old.id) as AskEv;
+  assert.equal(was.closed, s.MOVED_MERGE, 'the old card says where the question went');
+  assert.deepEqual(cards(main.id).map((c) => [c.question, c.proposal]), [['Merge with “Billing emails”?', { kind: 'merge', other: other2.id }]]);
+  for (const t of [other, main, side, other2]) store.updateTask(t.id, { status: 'archived', busy: false });
+});
+
+test('a side chat of an archived task gets no merge card (it shows in no list)', () => {
+  const main = work('Archived main', wt);
+  const side = sideChat(main, 'Archived main tests');
+  const other = work('Next to it', wt);
+  store.updateTask(main.id, { status: 'archived', busy: false });
+  store.updateTask(side.id, { status: 'working', busy: true });
+  store.updateTask(other.id, { createdAt: side.createdAt - 60_000, status: 'input', busy: false });
+  for (const t of [side, other]) edit(t.id, path.join(wt, 'src/next.ts'));
+  assert.equal(s.checkCollisions(Date.now() + 52 * 86_400_000), 0);
+  assert.deepEqual(cards(side.id), []);
+  for (const t of [side, other]) store.updateTask(t.id, { status: 'archived', busy: false });
+});
+
+// Before this change Merge left a task's side chats open, and the check then put "Merge with <the task it went
+// into>?" into them: such a card closes by itself, so the side chat stops needing the person (the phone apps list it).
+test('an open merge card of before in a side chat of an archived task closes by itself', () => {
+  const main = work('Merged before', wt);
+  const side = sideChat(main, 'Merged before tests');
+  const into = work('Took it over', wt);
+  store.updateTask(main.id, { status: 'archived', busy: false });
+  store.updateTask(side.id, { status: 'input', busy: false });
+  store.updateTask(into.id, { status: 'working', busy: true });
+  store.addEvent(side.id, { kind: 'ask', question: 'Merge with “Took it over”?', options: [{ label: 'Merge', reply: 'merge' }, { label: 'Keep separate', reply: 'keep' }], links: [], commands: [], proposal: { kind: 'merge', other: into.id } });
+  store.syncAsking(side.id);
+  assert.equal(store.getTask(side.id)!.asking, true);
+  s.checkCollisions(Date.now() + 53 * 86_400_000);
+  const [old] = cards(side.id);
+  assert.equal(old.answered, true);
+  assert.equal(old.closed, s.STALE_MERGE);
+  assert.equal(store.getTask(side.id)!.asking, false, 'it no longer needs the person');
+  for (const t of [side, into]) store.updateTask(t.id, { status: 'archived', busy: false });
+});
+
+test('candidates: an open card in a side chat reads both tasks with all their chats', () => {
+  type Task = import('./store.ts').Task;
+  const t = (id: string, extra: Partial<Task> = {}) => ({ id, title: id, cwd: '/w', status: 'input', busy: false, ...extra }) as Task;
+  const w = (id: string) => ({ id, title: id, edits: [{ repo: '/r/.git', branch: 'feat', file: 'x.ts', at: 10 }] });
+  const musts: string[] = [];
+  s.candidates([t('m'), t('s1', { sideOf: 'm' }), t('x'), t('xs', { sideOf: 'x' }), t('y')], (x, must) => (must ? (musts.push(x.id), w(x.id)) : null), () => 10, (id) =>
+    id === 's1' ? [{ id: 'c', at: 1, kind: 'ask' as const, question: '', options: [], links: [], commands: [], proposal: { kind: 'merge' as const, other: 'xs' } }] : [],
+  );
+  assert.deepEqual(musts.sort(), ['m', 's1', 'x', 'xs']);
 });

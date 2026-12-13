@@ -103,6 +103,35 @@ export function findConflicts(list: WorkInfo[]): Conflict[] {
   return out;
 }
 
+/**
+ * The conflicts between main tasks. A side chat is a chat of its main task (a tab, in the same folder, on the same
+ * branch: the side-chats note), so it is one work stream with it: `mainOf` names the main task of each task (a side
+ * chat whose main task is not among the person's open tasks stands for itself). A task and its own side chats, or two
+ * side chats of one task, are never a pair; a side chat's collision with another task is its main task's, and its card
+ * goes where the person sees the task. One conflict per pair, the first.
+ */
+export function onMainTasks(conflicts: Conflict[], mainOf: (id: string) => string): Conflict[] {
+  const out: Conflict[] = [];
+  const seen = new Set<string>();
+  for (const c of conflicts) {
+    const a = mainOf(c.a);
+    const b = mainOf(c.b);
+    if (a === b || seen.has(pairKey(a, b))) continue;
+    seen.add(pairKey(a, b));
+    out.push({ ...c, a, b });
+  }
+  return out;
+}
+
+/** `mainOf` for a person's open tasks: a side chat's main task while that one is open too, else the task itself. */
+export function mainsOf(open: Pick<Task, 'id' | 'sideOf'>[]): (id: string) => string {
+  const byId = new Map(open.map((t) => [t.id, t]));
+  return (id) => {
+    const main = byId.get(id)?.sideOf;
+    return main && byId.has(main) ? main : id;
+  };
+}
+
 // ---- What the person decided (data/streams.json) ----
 
 type State = {
@@ -153,7 +182,8 @@ const openProposals = (taskId: string) => askEvents(taskId).filter((e): e is Ask
  *  event is late enough for an edit in BRANCH_WINDOW of one of theirs, and both tasks of every open merge card
  *  (whether it still holds). No other pair could get a card or close one (findConflicts looks at pairs one by one),
  *  so the check skips reading those tasks' chats. `info(t, false)` may answer null (not read this time, see
- *  FRESH_PER_CHECK); the working tasks and both tasks of an open card are always read (`must`). In the order of `mine`. */
+ *  FRESH_PER_CHECK); the working tasks and both tasks of an open card are always read (`must`), each with all its
+ *  chats (a task and its side chats are one work stream, onMainTasks). In the order of `mine`. */
 /** Each task's WorkInfo while its chat did not change (no new event, no patch; same folder and title), at most
  *  INFO_KEEP (store.ts eventsRev): a working task's old edits put most tasks in its window, and reading their chats again every minute
  *  was the check's whole cost (and kept them in memory). After INFO_KEEP it is read again (a checkout's default branch
@@ -179,21 +209,25 @@ export function cachedWorkInfo(t: Pick<Task, 'id' | 'title' | 'cwd'>, now: numbe
 }
 
 export function candidates(mine: Task[], info: (t: Task, must: boolean) => WorkInfo | null, last: (id: string) => number, proposals: (id: string) => AskEv[]): WorkInfo[] {
-  const infos = new Map<string, WorkInfo | null>(mine.filter((t) => t.busy || t.status === 'working').map((t) => [t.id, info(t, true)]));
+  // A task and its side chats are one work stream (onMainTasks): what one of its chats needs read, all of them do (a
+  // card can come from a side chat's edits while its main task works, and the other way round).
+  const byId = new Map(mine.map((t) => [t.id, t]));
+  const mainOf = mainsOf(mine);
+  const working = new Set(mine.filter((t) => t.busy || t.status === 'working').map((t) => mainOf(t.id)));
+  const infos = new Map<string, WorkInfo | null>(mine.filter((t) => working.has(mainOf(t.id))).map((t) => [t.id, info(t, true)]));
   let first = Infinity;
   for (const w of infos.values()) for (const e of w?.edits ?? []) if (e.branch && !e.trunk) first = Math.min(first, e.at);
-  const ids = new Set(mine.map((t) => t.id));
   const keep = new Set<string>();
   for (const t of mine) {
     for (const p of proposals(t.id)) {
       if (p.proposal?.kind !== 'merge') continue;
-      keep.add(t.id);
-      if (ids.has(p.proposal.other)) keep.add(p.proposal.other);
+      keep.add(mainOf(t.id));
+      if (byId.has(p.proposal.other)) keep.add(mainOf(p.proposal.other));
     }
   }
   const out: WorkInfo[] = [];
   for (const t of mine) {
-    const w = infos.get(t.id) ?? (keep.has(t.id) ? info(t, true) : first < Infinity && last(t.id) >= first - BRANCH_WINDOW ? info(t, false) : null);
+    const w = infos.get(t.id) ?? (keep.has(mainOf(t.id)) ? info(t, true) : first < Infinity && last(t.id) >= first - BRANCH_WINDOW ? info(t, false) : null);
     if (w) out.push(w);
   }
   return out;
@@ -202,10 +236,12 @@ export function candidates(mine: Task[], info: (t: Task, must: boolean) => WorkI
 /** The card in the newer task, a short note in the older one. */
 export function proposeMerge(newer: Task, older: Task, reason: string, now = Date.now()) {
   const proposal: Proposal = { kind: 'merge', other: older.id };
+  // Merge archives the task's open side chats with it (routes/tasks.ts answerProposal): the card says so.
+  const sides = listTasks().some((x) => x.sideOf === newer.id && x.status !== 'archived');
   addEvent(newer.id, {
     kind: 'ask',
     question: `Merge with “${older.title}”?`,
-    context: `This task and “${older.title}” look like one work stream: ${reason}. **Merge**: this task hands its state (goal, what is done, what is open, branch) over to “${older.title}” and is archived; nothing is lost. **Keep separate**: Taskdesk does not ask again for these two.`,
+    context: `This task and “${older.title}” look like one work stream: ${reason}. **Merge**: this task hands its state (goal, what is done, what is open, branch) over to “${older.title}” and is archived${sides ? ' with its side chats (an agent at work in one stops)' : ''}; nothing is lost. **Keep separate**: Taskdesk does not ask again for these two.`,
     options: [
       { label: 'Merge', reply: 'merge' },
       { label: 'Keep separate', reply: 'keep' },
@@ -222,6 +258,10 @@ export function proposeMerge(newer: Task, older: Task, reason: string, now = Dat
 
 /** Why a merge card closes by itself when its pair no longer meets the rule. */
 export const STALE_MERGE = 'Taskdesk no longer sees these two as one work stream';
+/** Why a merge card in a side chat (or about one) closes: the same two work streams are asked about on the tasks. */
+export const MOVED_MERGE = 'Taskdesk asks about this on the task itself: a side chat is part of its task';
+/** Why a merge card between a task and its own side chat (or two side chats of one task) closes. */
+export const SAME_TASK_MERGE = 'A side chat is part of its task: nothing to merge';
 
 /** Collisions among each person's tasks that are not archived, while at least one of the two works. Open merge cards
  *  whose pair is no longer one work stream (an older rule made them, the other task is gone) close. */
@@ -244,24 +284,38 @@ export function checkCollisions(now = Date.now()): number {
   for (const [id, e] of infoCache) if (now - e.at >= INFO_KEEP) infoCache.delete(id); // deleted or archived tasks too
   for (const person of people) {
     // The WhatsApp chat is never merged: Merge would archive the chat.
-    const mine = listTasks().filter((t) => t.status !== 'archived' && !t.incognito && !isHiddenTask(t) && (person ? t.owner === person : true));
+    // A side chat of an archived task shows in no list (web/sidechats.ts forLists): no card for it either, and an open
+    // one of before in it closes below.
+    const sideOfArchived = (t: Task) => !!t.sideOf && getTask(t.sideOf)?.status === 'archived';
+    const open = listTasks().filter((t) => t.status !== 'archived' && !t.incognito && !isHiddenTask(t) && (person ? t.owner === person : true));
+    const mine = open.filter((t) => !sideOfArchived(t));
+    const byId = new Map(mine.map((t) => [t.id, t]));
+    // A side chat counts for its main task (onMainTasks) while that one is open too.
+    const mainOf = mainsOf(mine);
     let fresh = FRESH_PER_CHECK;
     const info = (t: Task, must: boolean) => (must || hasWorkInfo(t, now) || fresh-- > 0 ? cachedWorkInfo(t, now, () => workInfo(t, undefined, git, trunk)) : null);
-    const conflicts = mine.length < 2 ? [] : findConflicts(candidates(mine, info, lastEventAt, openProposals));
+    const conflicts = mine.length < 2 ? [] : onMainTasks(findConflicts(candidates(mine, info, lastEventAt, openProposals)), mainOf);
+    // An open card whose pair is no work stream of two tasks any more closes: also one between a task and its own side
+    // chat, or in a side chat (its main task's pair is the live one).
     const live = new Set(conflicts.map((c) => pairKey(c.a, c.b)));
-    for (const t of mine) {
+    for (const t of open) {
       for (const p of openProposals(t.id)) {
-        if (p.proposal?.kind === 'merge' && !live.has(pairKey(t.id, p.proposal.other))) patchEvent(t.id, p.id, { answered: true, closed: STALE_MERGE });
+        if (p.proposal?.kind !== 'merge' || live.has(pairKey(t.id, p.proposal.other))) continue;
+        const [a, b] = [mainOf(t.id), mainOf(p.proposal.other)];
+        patchEvent(t.id, p.id, { answered: true, closed: a === b ? SAME_TASK_MERGE : live.has(pairKey(a, b)) ? MOVED_MERGE : STALE_MERGE });
       }
     }
     if (now - (lastCard.get(person ?? '') ?? -Infinity) < PERSON_GAP) continue;
-    const byId = new Map(mine.map((t) => [t.id, t]));
+    // A task works while it or one of its side chats works.
+    const works = (id: string) => mine.some((t) => mainOf(t.id) === id && (t.busy || t.status === 'working'));
     for (const c of conflicts) {
       const a = byId.get(c.a)!;
       const b = byId.get(c.b)!;
-      if (!(a.busy || a.status === 'working' || b.busy || b.status === 'working')) continue;
+      if (!works(a.id) && !works(b.id)) continue;
       const key = pairKey(a.id, b.id);
-      if (s.kept.includes(key)) continue;
+      // "Keep separate" holds for every chat of the two tasks (also one said on a side chat's card of before).
+      const chats = (main: string) => mine.filter((t) => mainOf(t.id) === main).map((t) => t.id);
+      if (chats(a.id).some((x) => chats(b.id).some((y) => s.kept.includes(pairKey(x, y))))) continue;
       if (now - (s.proposed[key] ?? -Infinity) < PAIR_AGAIN) continue;
       if ([a, b].some((t) => openProposals(t.id).some((p) => p.proposal?.kind === 'merge'))) continue;
       const [older, newer] = a.createdAt <= b.createdAt ? [a, b] : [b, a];
@@ -282,13 +336,19 @@ export function handover(t: Task, events: ChatEvent[] = getEvents(t.id)): string
   if (done) lines.push(`Done: ${oneLine(done.summary, 500)}`);
   const last = [...events].reverse().find((e) => e.kind === 'assistant' && e.text.trim());
   if (last?.kind === 'assistant' && (!done || last.at > done.at)) lines.push(`Last state: ${oneLine(last.text, 400)}`);
-  const open = events.filter((e): e is AskEv => e.kind === 'ask' && !e.answered && !e.proposal).map((e) => oneLine(e.question, 200));
+  // Its side chats are part of the work (one work stream, onMainTasks), newest first: Merge archives the open ones
+  // with it, so their open questions go over too.
+  const sides = listTasks().filter((x) => x.sideOf === t.id);
+  const sideEvents = new Map(sides.map((x) => [x.id, getEvents(x.id)]));
+  const asks = (evs: ChatEvent[]) => evs.filter((e): e is AskEv => e.kind === 'ask' && !e.answered && !e.proposal).map((e) => oneLine(e.question, 200));
+  const open = [...asks(events), ...sides.filter((x) => x.status !== 'archived').flatMap((x) => asks(sideEvents.get(x.id)!).map((q) => `(side chat “${x.title}”) ${q}`))];
   if (open.length) lines.push(`Open questions to the person: ${open.join(' | ')}`);
   const todos = done?.todos?.filter((x) => !x.done).map((x) => x.text) ?? [];
   if (todos.length) lines.push(`Open to-dos of the person: ${todos.join(' | ')}`);
   const g = gitOf(t.cwd);
   lines.push(`Folder: ${t.cwd}${g?.branch ? ` (branch ${g.branch})` : ''}`);
-  const edits = workInfo(t, events).edits;
+  if (sides.length) lines.push(`Its side chats (read one with api GET /api/tasks/<id>/events): ${sides.slice(0, 8).map((x) => `“${x.title}” (${x.id})`).join(', ')}${sides.length > 8 ? ` and ${sides.length - 8} older` : ''}`);
+  const edits = [t, ...sides].flatMap((x) => workInfo(x, x === t ? events : sideEvents.get(x.id)).edits);
   if (edits.length) {
     const branches = [...new Set(edits.map((e) => e.branch).filter(Boolean))];
     const files = [...new Set(edits.map((e) => e.file))];

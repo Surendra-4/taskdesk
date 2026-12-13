@@ -221,6 +221,8 @@ export const DE_SERVER: Record<string, string> = {
   'Replaced by a newer card.': 'Durch eine neuere Karte ersetzt.',
   'Closed with the done report.': 'Mit dem Abschlussbericht geschlossen.',
   'Taskdesk no longer sees these two as one work stream': 'Taskdesk sieht die beiden nicht mehr als einen Arbeitsstrang',
+  'Taskdesk asks about this on the task itself: a side chat is part of its task': 'Taskdesk fragt das bei der Aufgabe selbst: ein Nebenchat gehört zu seiner Aufgabe',
+  'A side chat is part of its task: nothing to merge': 'Ein Nebenchat gehört zu seiner Aufgabe: nichts zusammenzuführen',
 
   // The Now line of a working task (server/now.ts stepLabel)
   'Running {command}': 'Führt {command} aus',
