@@ -15,6 +15,8 @@ import path from 'node:path'
 import { spellLetters } from './letters.mjs'
 
 export const INDEX = 'MEMORY.md'
+/** The index in any case: on a case-insensitive disk (macOS's default) `memory.md` is MEMORY.md. */
+const isIndex = (f) => f.toLowerCase() === INDEX.toLowerCase()
 export const TYPES = ['user', 'feedback', 'project', 'reference']
 /** The store as Claude Code's settings name it (autoMemoryDirectory). */
 export const STORE_SETTING = '~/.taskdesk/memory'
@@ -187,7 +189,7 @@ export class Store {
 
   file(name) {
     const f = name.endsWith('.md') ? name : `${name}.md`
-    if (!NOTE_FILE.test(f) || f === INDEX) throw new Error(`Not a note name: ${name}`)
+    if (!NOTE_FILE.test(f) || isIndex(f)) throw new Error(`Not a note name: ${name}`)
     return path.join(this.dir, f)
   }
 
@@ -196,7 +198,7 @@ export class Store {
     if (!fs.existsSync(this.dir)) return []
     const out = []
     for (const f of fs.readdirSync(this.dir).sort()) {
-      if (!NOTE_FILE.test(f) || f === INDEX) continue
+      if (!NOTE_FILE.test(f) || isIndex(f)) continue
       const p = path.join(this.dir, f)
       let st
       try {
@@ -559,7 +561,7 @@ export function importClaude({ home = os.homedir(), store = new Store(storeDir(h
       }
     } catch {}
     for (const f of fs.readdirSync(dir).sort()) {
-      if (!NOTE_FILE.test(f) || f === INDEX) continue
+      if (!NOTE_FILE.test(f) || isIndex(f)) continue
       const src = path.join(dir, f)
       let st
       try {
