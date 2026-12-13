@@ -142,6 +142,51 @@ test('ask_user: a remind option; its reply answers the card when due; unremind d
   assert.equal(store.getTask(t.id)!.remindThen, undefined);
 });
 
+// The agent's own wake-up ("the Mac is offline, try again in 1 h": the re-login run's prompt) set in a turn that then ends
+// with report_done: the done report must not end it, or the follow-up never comes.
+test("the agent's own reminder survives its done report in the same turn; when due, the agent goes on", async () => {
+  const t = newTask();
+  store.updateTask(t.id, { status: 'working', busy: true, pending: null });
+  const tool = tools(t.id);
+  const until = Date.now() + H;
+  assert.notEqual((await tool('task_action').handler({ action: 'remind', until, text: 'The computer was offline. Try the sign-in again.' })).isError, true);
+  await tool('report_done').handler({ summary: 'The computer is offline: I try again in an hour.' });
+  // The turn ends (runner.ts settleTurn): the agent stops.
+  store.updateTask(t.id, { status: 'input', busy: false });
+  const task = store.getTask(t.id)!;
+  assert.equal(task.pending, 'done');
+  assert.equal(task.remindAt, until, 'the reminder stays');
+  assert.deepEqual(task.remindThen, { reply: 'The computer was offline. Try the sign-in again.' });
+  assert.equal(viewOf(task), 'reminders', 'the task waits in Later with its done card');
+  const sent: unknown[][] = [];
+  fireReminders(until, (async (...a: unknown[]) => void sent.push(a)) as never);
+  assert.equal(sent.length, 1, 'when due, the agent goes on');
+  assert.equal(sent[0][0], t.id);
+  assert.match(String(sent[0][1]), /Try the sign-in again\.$/);
+  assert.equal(store.getTask(t.id)!.remindAt, null);
+});
+
+test('a remind option with a reply the person picks while the agent works survives its next done report', async () => {
+  const t = newTask();
+  const tool = tools(t.id);
+  await tool('ask_user').handler({ question: 'Telnyx replied?', options: [{ label: 'Yes' }, { label: 'In 2 hours', kind: 'remind', at: '+2h', reply: 'Look at the ticket' }] });
+  const ask = store.getEvents(t.id).find((e) => e.kind === 'ask')!;
+  // The agent works on (a reply to another card, a message) when the person picks the option.
+  store.updateTask(t.id, { status: 'working', busy: true, pending: null });
+  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/remind`, { askId: ask.id, option: 1 })).status, 200);
+  const until = store.getTask(t.id)!.remindAt!;
+  await tool('report_done').handler({ summary: 'The other part is done.' });
+  store.updateTask(t.id, { status: 'input', busy: false });
+  assert.equal(store.getTask(t.id)!.remindAt, until, 'the person asked for the follow-up then');
+  const sent: unknown[][] = [];
+  fireReminders(until, (async (...a: unknown[]) => void sent.push(a)) as never);
+  assert.equal(sent.length, 1);
+  assert.match(String(sent[0][1]), /Look at the ticket/);
+  const card = store.getEvents(t.id).find((e) => e.id === ask.id);
+  assert.equal(card?.kind === 'ask' && card.closed, 'Closed with the done report.');
+  assert.equal(sent[0][4], ask.id, 'the follow-up names the card it came from (closed by the done report, so it answers nothing)');
+});
+
 test('resolveRemind: at text and until number', () => {
   const t = newTask();
   const now = Date.now();

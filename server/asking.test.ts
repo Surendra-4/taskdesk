@@ -76,6 +76,34 @@ test('a new result or error clears a reminder; an existing result can be put in 
   assert.equal(viewOf(store.getTask(t.id)!), 'input');
 });
 
+test('a done report keeps a reminder with a follow-up for the agent; an error still ends it', () => {
+  const later = Date.now() + 3_600_000;
+  const t = store.createTask({ prompt: 'p', cwd: dir, model: 'm' });
+  store.updateTask(t.id, { status: 'working', busy: true, pending: null, remindAt: later, remindThen: { reply: 'Try again' } });
+  store.updateTask(t.id, { status: 'input', busy: false, pending: 'done' });
+  assert.equal(store.getTask(t.id)!.remindAt, later, 'the agent goes on then');
+  assert.deepEqual(store.getTask(t.id)!.remindThen, { reply: 'Try again' });
+  assert.equal(viewOf(store.getTask(t.id)!), 'reminders');
+  const u = store.createTask({ prompt: 'p', cwd: dir, model: 'm' });
+  store.updateTask(u.id, { status: 'working', busy: true, pending: null, remindAt: later, remindThen: { reply: 'Try again' } });
+  store.updateTask(u.id, { status: 'input', busy: false, pending: 'error' });
+  assert.equal(store.getTask(u.id)!.remindAt, null, 'an error needs the person now');
+  assert.equal(store.getTask(u.id)!.remindThen, undefined, 'and takes the follow-up with it');
+  assert.equal(viewOf(store.getTask(u.id)!), 'input');
+  // The same turn reports done (the reminder stays), then ends with an error: that error needs the person too.
+  const v = store.createTask({ prompt: 'p', cwd: dir, model: 'm' });
+  store.updateTask(v.id, { status: 'working', busy: true, pending: null, remindAt: later, remindThen: { reply: 'Try again' } });
+  store.updateTask(v.id, { pending: 'done' });
+  assert.equal(store.getTask(v.id)!.remindAt, later);
+  store.updateTask(v.id, { status: 'input', busy: false, pending: 'error' });
+  assert.equal(store.getTask(v.id)!.remindAt, null, 'an error after the done report ends it');
+  assert.equal(viewOf(store.getTask(v.id)!), 'input');
+  // A task that already showed an error keeps it in Later when put away (only a new result ends the reminder).
+  store.updateTask(v.id, { remindAt: later });
+  store.updateTask(v.id, { pending: 'error' });
+  assert.equal(store.getTask(v.id)!.remindAt, later, 'the same error again is nothing new');
+});
+
 test('viewAt: a task keeps its place while it stays in a list and moves to the top when it comes into another', async () => {
   const t = store.createTask({ prompt: 'p', cwd: dir, model: 'm' });
   store.updateTask(t.id, { status: 'working', busy: true, pending: null });
