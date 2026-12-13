@@ -126,6 +126,14 @@ export function family(m: string): string {
 
 type Pending = { row: LedgerRow; seen: number };
 const pending = new Map<string | symbol, Pending>();
+/**
+ * The usage of each call written in the last hour, by message id. Every part of one response carries the same usage
+ * (its whole input and cache, and the output Claude Code knew when the response started), and a part can come minutes
+ * after the one before (a long tool input streams that long), so after its row was written: a part with the same input
+ * and cache and no more output is the same call again and adds no row.
+ */
+const written = new Map<string, { i: number; cr: number; cw: number; o: number; at: number }>();
+const WRITTEN_KEEP_MS = 3_600_000;
 let timer: NodeJS.Timeout | null = null;
 
 /** `provider`: the provider's kind (providers.ts); a Claude account ('claude' or none) is not written. */
@@ -135,8 +143,9 @@ type AnyMsg = { type?: string; parent_tool_use_id?: string | null; message?: { i
 
 /**
  * Notes the usage of one SDK message (only assistant messages carry it). One response comes as several messages
- * (one per content block) with the same id: the row with the most output counts, written once the id is quiet.
- * A subagent's message (parent_tool_use_id) counts as kind "subagent".
+ * (one per content block) with the same id: the row with the most output counts, written once the id is quiet; a
+ * part that comes after that (within an hour) with the same usage adds no row. A subagent's message
+ * (parent_tool_use_id) counts as kind "subagent".
  */
 export function observeUsage(ctx: UsageCtx, m: unknown): void {
   const msg = m as AnyMsg;
@@ -164,6 +173,8 @@ export function observeUsage(ctx: UsageCtx, m: unknown): void {
 
 function recordUsageRow(key: string, row: UsageRow): void {
   const old = pending.get(key);
+  const done = old ? undefined : written.get(key);
+  if (done && row.i === done.i && row.cr === done.cr && row.cw === done.cw && row.o <= done.o) return;
   if (old && 'o' in old.row && old.row.o > row.o) old.seen = Date.now();
   else queueRow(key, old ? { ...row, t: old.row.t } : row);
 }
@@ -204,9 +215,11 @@ export function flushUsage(all = true): void {
   for (const [k, p] of pending) {
     if (!all && now - p.seen < 20_000) continue;
     pending.delete(k);
+    if (typeof k === 'string' && k && 'o' in p.row) written.set(k, { i: p.row.i, cr: p.row.cr, cw: p.row.cw, o: p.row.o, at: now });
     const day = dayOf(p.row.t);
     out.set(day, [...(out.get(day) ?? []), JSON.stringify(p.row)]);
   }
+  for (const [k, w] of written) if (now - w.at > WRITTEN_KEEP_MS) written.delete(k);
   if (!out.size) return;
   try {
     fs.mkdirSync(usageDir(), { recursive: true });
