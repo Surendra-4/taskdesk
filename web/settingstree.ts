@@ -9,7 +9,8 @@ import type { SettingsId, SettingsSection } from "./Settings.tsx";
 export type Platform = "web" | "ios" | "android";
 export type SpecEntry = { on: Platform[]; why?: string };
 export type SpecSection = SpecEntry & { id: string; label: string; group: string };
-export type SpecRow = SpecEntry & { label: string };
+/** A row without `on` is on every app. */
+export type SpecRow = { label: string; on?: Platform[]; why?: string };
 export type SpecGroup = { title: string; rows: SpecRow[]; on?: Platform[]; why?: string };
 export type SettingsSpec = {
   groups: string[];

@@ -98,3 +98,18 @@ test('review follow-ups: another task\'s agent, a second Send, a closed card', a
   assert.equal(late.status, 409, 'a closed card posts nothing and sends nothing to the agent');
   assert.equal(br.getStored(card.report!)?.status, 'offered');
 });
+
+test('an offered report goes to GitHub once: the report dialog twice at once, a retry, then the card', async () => {
+  const t = store.createTask({ prompt: 'w', cwd: dir, model: 'opus' });
+  await callApi(agentOf(t.id), 'POST', '/api/bug-reports/offer', { task: 'self', summary: 'The login page loops after sign-in.' });
+  const card = store.getEvents(t.id).find((e): e is Ask => e.kind === 'ask' && e.proposal?.kind === 'bug')!;
+  const offer = card.proposal?.kind === 'bug' ? card.proposal.report : '';
+  const posting = () => store.listTasks().filter((x) => x.parentTaskId === t.id && /^Bug on GitHub/.test(x.title)).length;
+  // "See it first" open on two devices, Take it to GitHub on both at the same moment.
+  const both = await Promise.all([1, 2].map(() => callApi(LOCAL_CTX, 'POST', '/api/bug-reports/github', { offer, task: t.id })));
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+  // A retry after an error the client saw, and the card's own GitHub button.
+  assert.equal((await callApi(LOCAL_CTX, 'POST', '/api/bug-reports/github', { offer, task: t.id })).status, 409);
+  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/reply`, { text: 'bug-github', askId: card.id })).status, 409);
+  assert.equal(posting(), 1, 'one task posts it');
+});

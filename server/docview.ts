@@ -943,9 +943,11 @@ export async function documentPage(kind: string, name: string, buf: Buffer, shim
   return withMeta(html, name, buf.length);
 }
 
-/** A CSV's separator: comma, or semicolon (Excel in many countries), or tab, whichever the first lines use most. */
+/** A CSV's separator: comma, or semicolon (Excel in many countries), or tab, whichever the first records use most. */
 export function guessSep(head: string): string {
-  const line = head.split(/\r?\n/).slice(0, 5).join('\n').replace(/"[^"]*"/g, '');
+  // Remove quoted fields before splitting into records, including a field cut short by the sample boundary.
+  const unquoted = head.replace(/^\uFEFF/, '').replace(/(^|[,;\t\r\n])"(?:[^"]|"")*(?:"|$)/g, '$1');
+  const line = unquoted.split(/\r\n?|\n/).slice(0, 5).join('\n');
   const count = (c: string) => line.split(c).length - 1;
   const best = [',', ';', '\t'].sort((a, b) => count(b) - count(a))[0]!;
   return count(best) ? best : ',';

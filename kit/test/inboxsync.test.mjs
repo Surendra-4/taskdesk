@@ -41,6 +41,14 @@ test('bodyOf: text/plain first, html as text', () => {
   assert.equal(s.bodyOf({ mimeType: 'text/html', body: { data: enc('<p>Hi &amp; bye</p><br>x') } }).trim(), 'Hi & bye\n\nx')
 })
 
+test('bodyOf: a text part reads in the charset its Content-Type names', () => {
+  // Gmail gives each part's own bytes: a mail from Outlook in Windows-1252, or in Shift_JIS or KOI8-R, is not UTF-8.
+  const part = (type, contentType, bytes) => ({ mimeType: type, headers: contentType ? [{ name: 'Content-Type', value: contentType }] : [], body: { data: Buffer.from(bytes).toString('base64url') } })
+  assert.equal(s.bodyOf(part('text/plain', 'text/plain; charset="iso-8859-1"', Buffer.from('Viele Grüße aus Köln', 'latin1'))), 'Viele Grüße aus Köln')
+  // A charset the runtime does not know: UTF-8, as before.
+  assert.equal(s.bodyOf(part('text/plain', 'text/plain; charset=x-unknown', Buffer.from('Grüße'))), 'Grüße')
+})
+
 test('decodeWords: RFC 2047 encoded-words in header values read as text', () => {
   assert.equal(s.decodeWords('=?UTF-8?Q?J=C3=BCrgen_M=C3=BCller?= <j@example.com>'), 'Jürgen Müller <j@example.com>')
   assert.equal(s.decodeWords('=?UTF-8?B?5bCP5p6X?= <x@example.com>'), '小林 <x@example.com>')

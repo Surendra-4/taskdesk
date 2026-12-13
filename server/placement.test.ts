@@ -155,7 +155,7 @@ test('the wait note names the reason, the latest start and Start now', () => {
 });
 
 test('browser words: English and German, the first prompt and the new message', () => {
-  for (const words of ['Fix the order of the list', 'the dashboard shows 0', 'use the server browser', 'log in to the portal', 'enter the SMS code', 'use login_otp',
+  for (const words of ['Fix the order of the list', 'the dashboard shows 0', 'use the server browser', 'log in to the portal', 'log into the portal', 'sign into your account', 'logging in to the portal', 'logged into the portal', 'signing in to the portal', 'signed into the portal', 'enter the SMS code', 'use login_otp',
     'Bitte im Portal anmelden', 'Die Anmeldung schlägt fehl', 'Einloggen und Rechnung holen', 'Kannst du das bestellen?', 'Die Bestellung prüfen',
     'Flug buchen', 'Buchung stornieren', 'Tickets kaufen', 'Im Browser öffnen', 'Auf der Webseite nachsehen', 'Passwort ändern', 'Captcha lösen'])
     assert.match(serverNeed(task({ prompt: words }), clean, true)!, /server browser/, words);

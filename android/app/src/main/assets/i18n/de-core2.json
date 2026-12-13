@@ -472,5 +472,18 @@
  "Cue, e.g. my calendar link": "Stichwort, z. B. mein Kalenderlink",
  "Say the cue while dictating and its text goes in instead; a dictation of only the cue becomes the whole text.": "Sag beim Diktieren das Stichwort, dann kommt sein Text an die Stelle; ein Diktat nur aus dem Stichwort wird der ganze Text.",
  "Reopen New task to recover the saved draft.": "Öffne „Neue Aufgabe“ erneut, um den gespeicherten Entwurf wiederherzustellen.",
- "Send or clear this draft, then reopen New task to recover the previous one.": "Sende oder lösche diesen Entwurf und öffne „Neue Aufgabe“ erneut, um den vorherigen Entwurf wiederherzustellen."
+ "Send or clear this draft, then reopen New task to recover the previous one.": "Sende oder lösche diesen Entwurf und öffne „Neue Aufgabe“ erneut, um den vorherigen Entwurf wiederherzustellen.",
+ "Add provider": "Anbieter hinzufügen",
+ "Your vaults": "Deine Tresore",
+ "Connected password managers": "Verbundene Passwort-Manager",
+ "Connect a password manager": "Passwort-Manager verbinden",
+ "Where tasks run": "Wo Aufgaben laufen",
+ "Closing your computer? Move its tasks here first": "Klappst du deinen Computer zu? Verschiebe zuerst seine Aufgaben hierher",
+ "Security": "Sicherheit",
+ "Approve commands first": "Befehle erst freigeben",
+ "Add environment": "Umgebung hinzufügen",
+ "Devices on the network": "Geräte im Netzwerk",
+ "Pay-per-use costs": "Kosten pro Nutzung",
+ "Most expensive tasks": "Teuerste Aufgaben",
+ "Details": "Details"
 }

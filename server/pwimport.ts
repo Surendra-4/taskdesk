@@ -330,7 +330,9 @@ function readJson(data: Buffer): unknown {
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const splitUrls = (s: string | undefined) => (s ? s.split(/[,\n]/) : []);
+// A comma also occurs inside an address, so it separates two only when a new address follows.
+const URL_BREAK = /\n|,(?=\s*(?:[a-z][a-z0-9+.-]*:\/\/|[\w-]+(?:\.[\w-]+)+(?:[/:]|\s*(?:[,\n]|$))))/i;
+const splitUrls = (s: string | undefined) => (s ? s.split(URL_BREAK) : []);
 const isBlankRow = (row: string[]) => row.every((c) => !c.trim());
 
 // ---------- CSV formats ----------

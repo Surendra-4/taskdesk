@@ -119,7 +119,19 @@ data class MacPage(
     val refused: List<Asking> = emptyList(),
     /** Every paired computer with its `platform` (mac, windows, linux; missing: a Mac): the Computer guard is a Mac's alone. */
     val macs: List<Paired> = emptyList(),
+    /** Command history: what ran on the computer, newest first (server/macchannel.ts, the web's MacLogEntry). */
+    val log: List<LogEntry> = emptyList(),
 ) {
+    @Serializable data class LogEntry(
+        val at: Double = 0.0,
+        val taskTitle: String? = null,
+        val command: String = "",
+        val mac: String? = null,
+        val approvedBy: String = "",
+        val exitCode: Int? = null,
+        val ms: Double = 0.0,
+        val error: String? = null,
+    )
     @Serializable data class Paired(val id: String = "", val platform: String? = null)
     @Serializable data class Node(val name: String = "")
     @Serializable data class Switch(val on: Boolean = false)

@@ -568,21 +568,23 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
       used = ans.usage.prompt + ans.usage.completion;
       o.onContext?.(used, window);
     } else used = estimate(s.messages) + fixed + Math.ceil(ans.content.length / 4);
-    const wasCut = ans.finish === 'length' && !ans.toolCalls.length;
+    const wasCut = ans.finish === 'length';
+    // A truncated completion is incomplete even if its tool arguments parse. Drop its calls from the session too.
+    const toolCalls = wasCut ? [] : ans.toolCalls;
     const text = ans.content.trim() + (wasCut ? CUT_NOTE : '');
     // OpenRouter's reasoning_details (thought signatures) go back with the message; plain reasoning text does not
     // (servers that do not know the field may refuse it).
     const reasoning = ans.reasoningDetails.length ? { reasoning_details: ans.reasoningDetails } : {};
     // An empty answer without tool calls is not kept: APIs refuse an assistant message without content.
-    if (ans.toolCalls.length) s.messages.push({ role: 'assistant', content: ans.content || null, tool_calls: ans.toolCalls, ...reasoning });
+    if (toolCalls.length) s.messages.push({ role: 'assistant', content: ans.content || null, tool_calls: toolCalls, ...reasoning });
     else if (ans.content) s.messages.push({ role: 'assistant', content: ans.content, ...reasoning });
     save();
     if (text) {
       lastText = text;
       o.onText?.(text);
     }
-    if (!ans.toolCalls.length) return { lastText, steps: step + 1, stopped: 'end', sessionId: s.id };
-    for (const c of ans.toolCalls) {
+    if (!toolCalls.length) return { lastText, steps: step + 1, stopped: 'end', sessionId: s.id };
+    for (const c of toolCalls) {
       let args: Record<string, unknown> = {};
       let result: ToolResult;
       const name = c.function.name;

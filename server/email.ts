@@ -17,7 +17,7 @@ import nodemailer from 'nodemailer';
 import { readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
-import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
+import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, ownWords, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
 
 type Server = { host: string; port: number; secure: boolean };
 /**
@@ -537,7 +537,7 @@ async function onMail(person: string | null, mail: ParsedMail) {
   const id = mail.messageId ?? '';
   const refs = [...([] as string[]).concat(mail.references ?? []), ...(id ? [id] : [])].slice(-20);
   files.write(person, { to: from, thread: id ? { id, refs, subject: subject.replace(/^((re|aw|fwd?|wg)\s*:\s*)+/i, '') || 'Taskdesk' } : files.read(person).thread });
-  if (who === 'joined') return say(person, 'Linked. This mail thread is your Taskdesk agent now: write or reply to start. "help" lists the commands.', [], { via: emailChannel });
+  if (who === 'joined') return say(person, ownWords(person, 'Linked. This mail thread is your Taskdesk agent now: write or reply to start. "help" lists the commands.'), [], { via: emailChannel });
   // A new thread's subject is part of what the person says; a reply's "Re: …" is not.
   const fresh = !mail.inReplyTo && subject && !/^TD-[0-9A-F]{8}$/i.test(subject);
   const command = commandOf(parts.own) ?? (fresh && !parts.own ? commandOf(subject) : null);

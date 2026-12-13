@@ -24,7 +24,8 @@ A folder of plain Markdown files in the person's home, by default `~/.taskdesk/m
   **Why:** the person said so on 2026-12-01.
   ```
 
-- the name is lower-case kebab, made from the `name` given or else the description; text with letters of another script (Bengali, Japanese, …) gets what is left of that, or `note`, then `-` and the first 8 hex of the sha1 of the text (case, Unicode form and spaces folded), so two different notes never share a name and the same text keeps its note, and its index line shows the original words as the title;
+- a note that exists keeps its own name: a `name` that is the file name of a note in the store (with or without `.md`, also one Claude Code wrote, such as `feedback_testing`, or an import's `<name>--<project>`) updates that note;
+- a new note's name is lower-case kebab, made from the `name` given or else the description; text with letters of another script (Bengali, Japanese, …) gets what is left of that, or `note`, then `-` and the first 8 hex of the sha1 of the text (case, Unicode form and spaces folded), so two different notes never share a name and the same text keeps its note, and its index line shows the original words as the title;
 - `MEMORY.md`, the index: one line per note, `- [Title](name.md) — hook`.
 
 This is exactly the format of Claude Code's own auto memory, so Claude Code uses the folder natively and nothing has to be converted.

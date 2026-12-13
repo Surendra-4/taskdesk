@@ -229,7 +229,8 @@ struct LoginGrantItem: Codable, Identifiable {
         }
     }
 }
-struct LoginVaultInfo: Codable, Identifiable { var slug: String; var name: String; var account: String?; var tier: String; var items: Int?; var indexedAt: Double?; var sealedTo: String?; var id: String { slug } }
+/// `manager`: onepassword, bitwarden, keepassxc, or taskdesk (Taskdesk's own vaults, listed under Your vaults instead).
+struct LoginVaultInfo: Codable, Identifiable { var slug: String; var name: String; var account: String?; var tier: String; var items: Int?; var indexedAt: Double?; var sealedTo: String?; var manager: String?; var id: String { slug } }
 struct LoginKeyInfo: Codable { var publicKey: String; var code: String }
 /// A computer set up for passwords: `platform` mac, windows or linux and `presence` touchid, hello or dialog (how it
 /// asks; ComputerCheck in MacGuard.swift). Older servers send neither: a Mac with Touch ID.
@@ -339,8 +340,8 @@ func sendList(api: API, person: String, slug: String, name: String, token: Strin
 /// /api/vault's `logins` part, read on its own so a part it cannot read never breaks the rest of the page.
 struct LoginsEnvelope: Codable { var logins: WebLoginsPage? }
 
-/// The "Website logins" part of Settings › Passwords and keys: requests (Approve with Face ID / Deny), approvals now (End
-/// now), this iPhone's key and the vaults.
+/// The website-logins part of Settings › Passwords and keys: the connected password managers (this iPhone's key and
+/// their vaults), connecting one, then the requests (Approve with Face ID / Deny) and the approvals now (End now).
 struct WebLoginsSections: View {
     @EnvironmentObject var store: Store
     let page: WebLoginsPage
@@ -350,24 +351,12 @@ struct WebLoginsSections: View {
     @State private var adding = false
     @State private var removing: LoginVaultInfo?
 
+    /// The connected password managers' vaults (Taskdesk's own vaults are under Your vaults).
+    private var connected: [LoginVaultInfo] { page.vaults.filter { $0.manager != "taskdesk" } }
+
     var body: some View {
         if let note {
             Section { Label(note.text, systemImage: note.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(note.ok ? Color.green : Color.red).font(.subheadline) }
-        }
-        let open = page.grants.filter { $0.state == "pending" }
-        if !open.isEmpty {
-            Section(tr("Asks for a website login")) { ForEach(open) { g in requestRow(g) } }
-                // A task's "Approve with Face ID" (ApprovalsCard): this request's Face ID starts at once.
-                .task(id: open.map(\.id).joined(separator: ",")) {
-                    if let id = Push.shared.approveNow, let g = open.first(where: { $0.id == id }), busy == nil {
-                        Push.shared.approveNow = nil
-                        await approve(g)
-                    }
-                }
-        }
-        let active = page.grants.filter { $0.state == "active" }
-        if !active.isEmpty {
-            Section(tr("Website logins now")) { ForEach(active) { g in activeRow(g) } }
         }
         Section {
             let mine = LoginsKey.existing()
@@ -386,7 +375,8 @@ struct WebLoginsSections: View {
                 // The Mac is set up only on Settings › Your computer (pairing adds its key; unpairing removes it).
                 Text(tr("Open Settings › Your computer to let your computer approve too ({biometry} once).", ["biometry": Biometry.name])).font(.caption).foregroundStyle(.secondary)
             }
-            ForEach(page.vaults) { v in
+            if connected.isEmpty && page.key != nil { LabeledContent(tr("None connected"), value: tr("Optional")) }
+            ForEach(connected) { v in
                 HStack {
                     Image(systemName: v.tier == "free" ? "lock.open" : "faceid").foregroundStyle(v.tier == "free" ? Color.secondary : Color.green)
                     VStack(alignment: .leading, spacing: 2) {
@@ -406,20 +396,41 @@ struct WebLoginsSections: View {
                 }
                 .disabled(busy != nil)
             }
-            if page.paired != true, page.key != nil, LoginsKey.existing() == page.key?.publicKey {
-                Button { adding = true } label: { Label(tr("Add a vault"), systemImage: "plus") }.disabled(busy != nil)
-            }
             if let fills = page.fills, !fills.isEmpty {
                 DisclosureGroup(tr("Fills from free vaults")) { fillRows(fills) }
             }
         } header: {
-            Text(tr("Website logins"))
+            Text(tr(SettingsTree.Passwords.connectedManagers))
                 .sheet(isPresented: $adding) { AddVaultSheet(page: page, done: { msg in adding = false; note = msg; Task { await reload() } }).environmentObject(store) }
                 .confirmationDialog(tr("Remove {name}?", ["name": removing?.name ?? ""]), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
                     Button(tr("Remove"), role: .destructive) { if let v = removing { Task { await remove(v) } } }
                 } message: { Text(tr("Agents can no longer use its logins. The vault and its entries stay in your password manager.")) }
         } footer: {
-            Text((page.paired == true ? tr("Agents in the server browser get logins from your password manager (1Password, Bitwarden or KeePassXC) without seeing them. Protected vaults open only with your approval: here with {biometry}, or on your computer (fingerprint or face); one approval covers that task and site for {n} hours.", ["biometry": Biometry.name, "n": page.minutes / 60]) : tr("Agents in the server browser get logins from your password manager (1Password, Bitwarden or KeePassXC) without seeing them. Protected vaults open only with your approval: here with {biometry}; one approval covers that task and site for {n} hours.", ["biometry": Biometry.name, "n": page.minutes / 60])) + " " + (page.paired == true ? tr("Your computer sets the vaults up and gives this phone its own access to them, so it works on its own while the computer is offline.") : tr("Without a Mac, add the vaults here with a 1Password service-account token.")))
+            Text((page.paired == true ? tr("Agents in the server browser get logins from your password manager (1Password, Bitwarden or KeePassXC) without seeing them. Protected vaults open only with your approval: here with {biometry}, or on your computer (fingerprint or face); one approval covers that task and site for {n} hours.", ["biometry": Biometry.name, "n": page.minutes / 60]) : tr("Agents in the server browser get logins from your password manager (1Password, Bitwarden or KeePassXC) without seeing them. Protected vaults open only with your approval: here with {biometry}; one approval covers that task and site for {n} hours.", ["biometry": Biometry.name, "n": page.minutes / 60])) + (page.paired == true ? " " + tr("Your computer sets the vaults up and gives this phone its own access to them, so it works on its own while the computer is offline.") : ""))
+        }
+        // Connect a password manager: without a paired computer this phone adds a vault itself (a 1Password
+        // service-account token); with one, the computer does (its Settings › Passwords and keys).
+        if page.paired != true, page.key != nil, LoginsKey.existing() == page.key?.publicKey {
+            Section {
+                Button { adding = true } label: { Label(tr("Connect"), systemImage: "plus") }.disabled(busy != nil)
+            } header: { Text(tr(SettingsTree.Passwords.connectManager)) } footer: {
+                Text(tr("Without a Mac, add the vaults here with a 1Password service-account token."))
+            }
+        }
+        let open = page.grants.filter { $0.state == "pending" }
+        if !open.isEmpty {
+            Section(tr("Asks for a website login")) { ForEach(open) { g in requestRow(g) } }
+                // A task's "Approve with Face ID" (ApprovalsCard): this request's Face ID starts at once.
+                .task(id: open.map(\.id).joined(separator: ",")) {
+                    if let id = Push.shared.approveNow, let g = open.first(where: { $0.id == id }), busy == nil {
+                        Push.shared.approveNow = nil
+                        await approve(g)
+                    }
+                }
+        }
+        let active = page.grants.filter { $0.state == "active" }
+        if !active.isEmpty {
+            Section(tr("Website logins now")) { ForEach(active) { g in activeRow(g) } }
         }
     }
 

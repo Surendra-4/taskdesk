@@ -139,6 +139,13 @@ struct UsageReportView: View {
     @State private var days = 7
     @State private var summary: UsageSummary?
     @State private var error: String?
+    /// The Claude accounts with usage (GET /api/accounts) for the Limits block, read every minute like the web's.
+    @State private var accounts: [AccountUsage] = []
+    @State private var details = false
+    private typealias U = SettingsTree.Usage
+
+    /// The accounts the Limits block shows (web/Usage.tsx `Limits`: with usage, not expired).
+    private var limited: [AccountUsage] { accounts.filter { $0.usage != nil && $0.expired != true && ($0.mayUse ?? true) } }
 
     var body: some View {
         ScrollView {
@@ -161,6 +168,12 @@ struct UsageReportView: View {
         .background(Palette.bg)
         .refreshable { await load() }
         .task(id: days) { await load() }
+        .task {
+            while !Task.isCancelled {
+                if let api = store.api, let list = try? await api.accounts() { withAnimation(.snappy) { accounts = list } }
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
         .navigationTitle(tr(SettingsTree.entry("usage").key))
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -178,48 +191,71 @@ struct UsageReportView: View {
         Text(tr("List price: what the tokens cost at list price; for Claude accounts it shows how fast the limits fill, not money. Actually paid: the subscriptions ({subs}, spread over the days) + calls paid per use ({perUse}).", ["subs": UsageReport.money(s.total.subscriptions ?? 0), "perUse": UsageReport.money(s.total.perUse ?? 0)]) + " " + priceNote)
             .font(.caption).foregroundStyle(Palette.inkFaint)
 
-        ReportGroup(title: tr("Per day")) { DailyChart(s: s) }
+        // The blocks in the spec's order (SettingsTree.Usage, web/settings.cases.json): Limits, Per day, Per person,
+        // Subscriptions, Pay-per-use costs, Most expensive tasks, then the Details fold.
+        if !limited.isEmpty {
+            ReportGroup(title: tr(U.limits), note: tr("Claude has no daily limit: a 5-hour window that starts with your first message, and a weekly one. Until the time shown you can use all of it; then it starts again.")) {
+                ForEach(limited) { a in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(a.email).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
+                        LimitBars(account: a)
+                    }
+                }
+            }
+        }
+        ReportGroup(title: tr(U.perDay)) { DailyChart(s: s) }
         if s.scope == "all" && s.people.count > 1 {
-            ReportGroup(title: tr("Per person")) { Bars(rows: s.people, color: { UsageReport.personColor($0) }) }
+            ReportGroup(title: tr(U.perPerson)) { Bars(rows: s.people, color: { UsageReport.personColor($0) }) }
         }
         if let fees = s.fees, !fees.isEmpty {
-            ReportGroup(title: tr("Subscriptions"), note: UsageReport.subscriptionNotes(s)) {
+            ReportGroup(title: tr(U.subscriptions), note: UsageReport.subscriptionNotes(s)) {
                 ForEach(fees) { f in FeeRow(fee: f, days: s.days) }
             }
         }
         if let paid = s.paid, !paid.isEmpty {
-            ReportGroup(title: tr("Paid per use")) { Bars(rows: paid) }
+            ReportGroup(title: tr(U.paidPerUse)) { Bars(rows: paid) }
         }
-        ReportGroup(title: tr("Per kind"), note: tr("Task turns: your tasks' own sessions. Workflow runs: scheduled runs.")) { Bars(rows: s.kinds) }
-        ReportGroup(title: tr("Per category"), note: s.classifying == true ? tr("Sorting new tasks…") : tr("A small model on OpenRouter sorts each task once.")) { Bars(rows: s.categories) }
-        ReportGroup(title: tr("Why the limits fill fast")) {
-            Line(label: tr("Opus and Fable"), value: tr("{share} of cost", ["share": UsageReport.pct(s.stats.opusShare)]))
-            Line(label: tr("Calls above 400k context"), value: tr("{calls} of calls · {cost} of cost", ["calls": UsageReport.pct(s.stats.over400kCalls), "cost": UsageReport.pct(s.stats.over400k)]))
-            Line(label: tr("Average context per call"), value: UsageReport.kTok(s.stats.avgContext))
-            Line(label: tr("Cache hits"), value: UsageReport.pct(s.stats.cacheHit))
-            Bars(rows: UsageReport.contextRows(s))
-        }
-        if s.stats.parts != nil {
-            ReportGroup(title: tr("What the cost pays for"), note: tr("A long session pays mostly for reading and writing its prompt cache, not for the answers.")) {
-                Bars(rows: UsageReport.costParts(s))
-                if let night = s.stats.night { Line(label: tr("Night work (00:00–07:00)"), value: UsageReport.pct(night)) }
-            }
-        }
-        ReportGroup(title: tr("Top tasks")) {
-            ForEach(s.top) { t in
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        if s.scope == "all", let p = t.person { Circle().fill(UsageReport.personColor(p)).frame(width: 7, height: 7) }
-                        Text(t.title).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(2)
-                        Spacer(minLength: 4)
-                        Text(UsageReport.money(t.cost)).font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Palette.ink)
+        if !s.top.isEmpty {
+            ReportGroup(title: tr(U.topTasks)) {
+                ForEach(s.top) { t in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            if s.scope == "all", let p = t.person { Circle().fill(UsageReport.personColor(p)).frame(width: 7, height: 7) }
+                            Text(t.title).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(2)
+                            Spacer(minLength: 4)
+                            Text(UsageReport.money(t.cost)).font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Palette.ink)
+                        }
+                        Text("\(s.categories.first { $0.id == t.category }?.label ?? t.category) · \(t.why) · " + tr("{n} calls · {ctx} avg · {hits} cache hits", ["n": Int(t.calls).formatted(), "ctx": UsageReport.kTok(t.avgContext), "hits": UsageReport.pct(t.cacheHit)]))
+                            .font(.caption).foregroundStyle(Palette.inkFaint)
                     }
-                    Text("\(s.categories.first { $0.id == t.category }?.label ?? t.category) · \(t.why) · " + tr("{n} calls · {ctx} avg · {hits} cache hits", ["n": Int(t.calls).formatted(), "ctx": UsageReport.kTok(t.avgContext), "hits": UsageReport.pct(t.cacheHit)]))
-                        .font(.caption).foregroundStyle(Palette.inkFaint)
+                    .padding(.vertical, 2)
                 }
-                .padding(.vertical, 2)
             }
         }
+        // Details: folded by default, like the web's.
+        DisclosureGroup(isExpanded: $details) {
+            VStack(alignment: .leading, spacing: 18) {
+                ReportGroup(title: tr(U.perKind), note: tr("Task turns: your tasks' own sessions. Workflow runs: scheduled runs.")) { Bars(rows: s.kinds) }
+                ReportGroup(title: tr(U.perCategory), note: s.classifying == true ? tr("Sorting new tasks…") : tr("A small model on OpenRouter sorts each task once.")) { Bars(rows: s.categories) }
+                ReportGroup(title: tr(U.whyFast)) {
+                    Line(label: tr("Opus and Fable"), value: tr("{share} of cost", ["share": UsageReport.pct(s.stats.opusShare)]))
+                    Line(label: tr("Calls above 400k context"), value: tr("{calls} of calls · {cost} of cost", ["calls": UsageReport.pct(s.stats.over400kCalls), "cost": UsageReport.pct(s.stats.over400k)]))
+                    Line(label: tr("Average context per call"), value: UsageReport.kTok(s.stats.avgContext))
+                    Line(label: tr("Cache hits"), value: UsageReport.pct(s.stats.cacheHit))
+                    Bars(rows: UsageReport.contextRows(s))
+                }
+                if s.stats.parts != nil {
+                    ReportGroup(title: tr(U.costParts), note: tr("A long session pays mostly for reading and writing its prompt cache, not for the answers.")) {
+                        Bars(rows: UsageReport.costParts(s))
+                        if let night = s.stats.night { Line(label: tr("Night work (00:00–07:00)"), value: UsageReport.pct(night)) }
+                    }
+                }
+            }
+            .padding(.top, 10)
+        } label: {
+            Text(tr(U.details)).font(.footnote.weight(.semibold)).foregroundStyle(Palette.inkMuted)
+        }
+        .tint(Palette.inkMuted)
     }
 
     private func load() async {

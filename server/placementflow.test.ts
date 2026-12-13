@@ -343,3 +343,26 @@ test('a task that must stay says why in the task, once per reason', async () => 
     placement.placementDeps.folder = folder;
   }
 });
+
+test('a turn that waits for room holds the task: Run now and a due scheduled run both wait', async () => {
+  busy = true;
+  asPerson('ann', () => saveSettings({ useMac: 'busy' }));
+  agent.stopMacAgent();
+  await until('offline', () => !mc.macConnected('ann'));
+  const t = newTask();
+  await say(t.id, t.prompt);
+  assert.ok(store.getTask(t.id)?.placeWait, 'waiting for room');
+  assert.equal(store.getTask(t.id)?.busy, false);
+  store.updateTask(t.id, { workflow: { jobs: [
+    { id: 'now', cron: '0 * * * *', prompt: 'RUN NOW CHECK', nextRunAt: Date.now() + 3_600_000 },
+  ] } } as never);
+  assert.equal(runner.runJobNow(t.id, 'now'), 'It is busy now. Try again when this run has ended.');
+  store.updateTask(t.id, { workflow: { jobs: [
+    { id: 'due', cron: '0 * * * *', prompt: 'DUE CHECK', nextRunAt: Date.now() - 1000 },
+  ] } } as never);
+  runner.tick();
+  await new Promise((r) => setTimeout(r, 500)); // allow: negative check that no scheduled run starts within 500 ms
+  assert.equal(texts(t.id).some((x) => x.includes('RUN NOW CHECK') || x.includes('DUE CHECK')), false, 'a scheduled run took the waiting turn\'s place');
+  assert.ok(store.getTask(t.id)?.placeWait, 'still waiting for room');
+  runner.stop(t.id);
+});

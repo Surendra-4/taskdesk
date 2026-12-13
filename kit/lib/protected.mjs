@@ -86,8 +86,14 @@ export function readOnlyTool(cache, tool) {
   return cache?.tools?.find(t => t.name === tool)?.annotations?.readOnlyHint === true
 }
 
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
+
+/** Only loopback requests come from Taskdesk itself; remote clients (e.g. Tailscale) cannot send approvals. */
+export const isLoopback = req => LOOPBACK.has(req?.socket?.remoteAddress)
+
 /** The approval headers Taskdesk sends with a call, or null. */
 export function grantOf(req) {
+  if (req.socket !== undefined && !isLoopback(req)) return null
   const id = req.headers['x-taskdesk-grant']
   const token = req.headers['x-taskdesk-grant-token']
   const mode = req.headers['x-taskdesk-grant-mode'] === 'write' ? 'write' : 'read'

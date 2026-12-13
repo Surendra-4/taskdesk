@@ -52,6 +52,10 @@ test("readable: mail text without entities, invisible filler or blank runs", () 
   assert.equal(readable("Hallo &#x1F44B;, &zwnj;&zwnj; es gibt &amp; mehr"), "Hallo 👋, es gibt & mehr");
   assert.equal(readable("  Hi \n \u00a0\u200c\u00a0\u200c\n\n\n\n   Ende  "), "Hi\n\nEnde");
   assert.equal(readable("&bogus; stays"), "&bogus; stays");
+  // Emoji sequences and Persian words keep their joiners; a lone surrogate reference stays as written.
+  assert.equal(readable("👨&zwj;👩 family"), "👨\u200d👩 family");
+  assert.equal(readable("می‌خواهم"), "می‌خواهم");
+  assert.equal(readable("a &#xD800; b"), "a &#xD800; b");
   assert.equal(
     readable("&constructor; &toString; &valueOf; &hasOwnProperty; &isPrototypeOf; &__proto__;"),
     "&constructor; &toString; &valueOf; &hasOwnProperty; &isPrototypeOf; &__proto__;",

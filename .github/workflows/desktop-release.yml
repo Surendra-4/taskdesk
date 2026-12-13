@@ -503,9 +503,9 @@ jobs:
           # The build is an annotated tag (no release): its message names the run whose artifact holds the files.
           msg="$(node --input-type=module -e "import { tagMessage } from './../src/scripts/desktop-files.mjs'; process.stdout.write(tagMessage({ shown: process.argv[1], commit: process.env.GITHUB_SHA, run: Number(process.env.GITHUB_RUN_ID), fingerprint: process.argv[2], mac: process.argv[3] === 'true', branch: process.argv[4] }))" "$shown" "${{ needs.decide.outputs.fingerprint }}" "$mac" "${{ needs.decide.outputs.hotfix_branch }}")"
           # A re-run of this job finds its own tag: going on is fine when it is on this commit.
-          have="$(gh api "repos/$R/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)"
-          if [ -n "$have" ]; then
-            on="$(gh api "repos/$R/git/tags/$have" --jq .object.sha 2>/dev/null || echo "$have")"
+          # Decide by gh's exit code: on a 404 gh api still prints the error body to stdout.
+          if have="$(gh api "repos/$R/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null)"; then
+            on="$(gh api "repos/$R/git/tags/$have" --jq .object.sha 2>/dev/null)" || on="$have"
             [ "$on" = "$GITHUB_SHA" ] || { echo "::error::$tag exists already on $on, not on this commit."; exit 1; }
             echo "$tag exists already on this commit (a re-run)."
           else

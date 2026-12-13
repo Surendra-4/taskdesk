@@ -237,15 +237,20 @@ export function Logins({
     }
   };
   // The catalog's search box: Enter searches every connector, or adds a pasted URL.
+  // Only the newest search shows: an older one that answers later (a slow registry) never replaces it, and results
+  // closed (or a connector added) do not come back.
+  const searchSeq = useRef(0);
+  const closeHits = () => (searchSeq.current++, setHits(null));
   const searchAll = (text: string) => {
     setQ(text);
     if (/^https?:\/\//i.test(text)) return void add(text);
-    void run('search', () => api.kitSearch(text).then((r) => setHits(r.results)));
+    const n = ++searchSeq.current;
+    void run('search', () => api.kitSearch(text).then((r) => void (n === searchSeq.current && setHits(r.results))));
   };
   const add = (input: string) =>
     run(`add:${input}`, async () => {
       await api.kitAdd(input);
-      setHits(null);
+      closeHits();
       setQ('');
       setData(await api.logins());
       setNote({ ok: true, text: tr('Added. Your sessions get it from their next turn; a key or sign-in it needs shows in its row.') });
@@ -655,7 +660,7 @@ export function Logins({
         <div className="mgroup">
           <div className="mgroup-head logins-found">
             <span>{tr('Found for “{q}”', { q: q.trim() })}</span>
-            <IconButton size="sm" tip={tr('Close · esc')} label={tr('Close the results')} onClick={() => setHits(null)}>
+            <IconButton size="sm" tip={tr('Close · esc')} label={tr('Close the results')} onClick={closeHits}>
               <I.close />
             </IconButton>
           </div>

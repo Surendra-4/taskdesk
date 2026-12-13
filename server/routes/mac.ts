@@ -3,7 +3,7 @@
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
 import { isServer } from '../mode.ts';
-import { answerPairing, forgetRefused, macAuto, macGuardShown, macLog, macStatus, setMacAuto, resolveMac, setPrimaryMac, unpair } from '../macchannel.ts';
+import { answerPairing, forgetRefused, macAuto, macGuardShown, macLog, macStatus, setMacAuto, resolveMac, setPrimaryMac, renameMac, unpair } from '../macchannel.ts';
 import { macAgentStatus } from '../macagent.ts';
 import { ACTIONS } from '../macactions.ts';
 import { forgetMacPhone, setMacGuard, unpairQueued } from '../macguard.ts';
@@ -89,6 +89,11 @@ export function register(router: Router) {
       if (parts[2] === 'refused' && parts[3] === 'forget') {
         if (typeof body.mac !== 'string') return json(res, 400, { error: 'mac must be a computer id' });
         forgetRefused(ctx.person, body.mac);
+        return json(res, 200, macStatus(ctx.person));
+      }
+      if (parts[2] === 'rename') {
+        if (typeof body.mac !== 'string' || typeof body.name !== 'string') return json(res, 400, { error: 'mac and name are needed' });
+        renameMac(ctx.person, body.mac, body.name);
         return json(res, 200, macStatus(ctx.person));
       }
       if (parts[2] === 'unpair') {

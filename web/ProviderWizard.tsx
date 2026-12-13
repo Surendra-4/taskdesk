@@ -9,7 +9,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api, logoKey, type CatalogEntry, type LoginMethod, type ProviderCatalog, type ProviderKind, type ProviderStatus, type ProviderStub } from './api.ts';
 import { KIND_INFO } from './dialogs.tsx';
 import { Logo } from './Logo.tsx';
-import { TerminalPane, type TermSpec } from './Terminal.tsx';
+import { TerminalPane } from './TerminalLazy.tsx';
+import type { TermSpec } from './Terminal.tsx';
 import { TourSignIn } from './TourSignIn.tsx';
 import { CopySignInLink } from './CopySignInLink.tsx';
 import { reserveLoginTab } from './tourSignIn.ts';

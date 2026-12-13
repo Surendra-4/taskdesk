@@ -279,7 +279,7 @@ function load(): Saved {
   try {
     const v = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved;
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
-    saved = { people: v.people ?? {}, grants: Array.isArray(v.grants) ? v.grants : [] };
+    saved = { people: v.people ?? {}, grants: Array.isArray(v.grants) ? v.grants : [], ...(Array.isArray(v.fills) ? { fills: v.fills } : {}) };
   } catch (e) {
     // Only a missing file is a first start; a file that does not read is kept aside, not saved over.
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(FILE, e);

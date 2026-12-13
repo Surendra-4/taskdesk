@@ -287,10 +287,14 @@ export class Store {
     const secret = secretIn(`${description}\n${text}`)
     if (secret) throw new Error(`the note seems to hold ${secret}. Secrets never go into memory: keep them in the password manager or the key store and note only where they are`)
     const from = input.name || description
-    const name = noteName(from)
+    const all = this.notes()
+    // A note that exists keeps its own file name: Claude Code writes names like `feedback_testing.md` into the store,
+    // the import renames a clash to `<name>--<project>`, and the slug of such a name is another note (a second copy,
+    // or a near-duplicate refusal that names the note it cannot reach). Only a new note's name is made from the text.
+    const given = typeof input.name === 'string' ? input.name.trim().replace(/\.md$/, '') : ''
+    const name = given && all.some((n) => n.name === given) ? given : noteName(from)
     if (!name) throw new Error('name is required')
     const existing = this.get(name)
-    const all = this.notes()
     if (!existing) {
       if (!input.new) {
         const twin = all.map((n) => ({ n, s: sameFact(n, { description, body: text }) })).filter((x) => x.s >= DUPLICATE).sort((a, b) => b.s - a.s)[0]
@@ -312,7 +316,7 @@ export class Store {
     const f = `${name}.md`
     if (input.title || !lines.has(f)) {
       // A hashed name says little: the index line keeps the words it came from.
-      const line = indexLine({ ...meta, file: f, title: input.title || (name === slugOf(from) ? undefined : [...oneLine(from)].slice(0, 80).join('')) })
+      const line = indexLine({ ...meta, file: f, title: input.title || (name === given || name === slugOf(from) ? undefined : [...oneLine(from)].slice(0, 80).join('')) })
       const idx = this.indexText()
       const next = lines.has(f) ? idx.replace(lines.get(f), () => line) : `${idx.replace(/\n*$/, idx ? '\n' : '')}${line}\n`
       writeAtomic(path.join(this.dir, INDEX), next)

@@ -52,6 +52,11 @@ test('cleanTitle: refuses empty and too long titles', () => {
   assert.equal(cleanTitle('Title: `Explain  task naming`'), 'Explain task naming');
 });
 
+test('cleanTitle: keeps _, # and * that belong to the text, Markdown marks still go', () => {
+  for (const t of ['Fix user_id lookup', 'Review PR #123', 'Lint *.ts and *.js files']) assert.equal(cleanTitle(`Title: ${t}`), t);
+  for (const t of ['**Fix login**', '## Fix login', 'Fix `login`']) assert.equal(cleanTitle(t), 'Fix login', t);
+});
+
 test('mayRetitle: only while the title is the automatic one', () => {
   assert.equal(mayRetitle({ title: 'fix the login', prompt: 'fix the login\nplease' }), true);
   assert.equal(mayRetitle({ title: 'Login fix', prompt: 'fix the login\nplease' }), false);

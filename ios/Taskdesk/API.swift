@@ -258,6 +258,23 @@ struct PersonalSettings: Decodable, Equatable {
     var fullContext: Bool
     /// A path in the person's home (`~/…`), nil: none (their projects folder).
     var defaultFolder: String?
+    /// Settings › AI models: how Automatic picks (economy, balanced, quality) and the order of the subscriptions
+    /// (`by`: order or room). Optional: a server before them does not send them.
+    var routeMode: String?
+    var fallback: Fallback?
+    /// Settings › Your computer: when new tasks go to the computer (off, busy, prefer), how many at once (nil: no
+    /// limit) and retrying failed server-browser steps there first. `macTasks` null and missing both read as nil.
+    var useMac: String?
+    var macTasks: Int?
+    var captchaOnComputer: Bool?
+    /// Settings › Memory and Optional features (FeaturesView): how agents remember (taskdesk, native, off), the
+    /// person's own feature switches (a missing one is automatic), and what turns Developer and the Inbox on by
+    /// themselves. Optional: a server before them does not send them.
+    var memory: String?
+    var features: [String: Bool]?
+    var gitSeen: Bool?
+    var inboxUsed: Bool?
+    struct Fallback: Decodable, Equatable { var by: String; var order: [String] }
 }
 /// GET /api/speech/prefs: the person's dictation choices that Settings › Dictation edits on the phone.
 struct DictationPrefs: Decodable, Equatable {
@@ -468,6 +485,8 @@ struct MeshDevice: Decodable, Identifiable, Hashable {
     var place: String?
 }
 /// POST /api/mesh/shares: the share made for a port of the server (only its id is needed here).
+/// GET /api/mesh/shares: one shared link (web/api.ts `MeshShare`); `link` is its `taskdesk://netshare/<id>`.
+struct MeshShareItem: Decodable, Identifiable, Equatable { var id: String; var port: Int; var label: String; var people: [String]; var link: String }
 struct MeshShareMade: Decodable { var share: Share; struct Share: Decodable { var id: String } }
 /// POST /api/mesh/join: the one-time code (valid once, until `expires`).
 struct MeshJoin: Decodable { var code: String; var expires: String }
@@ -1313,8 +1332,9 @@ struct API {
     func personalSettings() async throws -> PersonalSettings {
         try JSONDecoder().decode(PersonalSettings.self, from: await send("/api/settings/personal", timeout: 15))
     }
-    /// Saves one of them (`key`: smartOrder, bots, onlyMine, sameTask, quietFyi, fullContext with a Bool; defaultFolder with a
-    /// path or NSNull) and answers all of them as the server has them.
+    /// Saves one of them (`key`: smartOrder, bots, onlyMine, sameTask, quietFyi, fullContext, captchaOnComputer with a Bool;
+    /// defaultFolder with a path or NSNull; routeMode and useMac with a String; macTasks with an Int or NSNull; fallback with
+    /// `["by": …]` or `["order": […]]`) and answers all of them as the server has them.
     func setPersonal(_ key: String, _ value: Any) async throws -> PersonalSettings {
         try JSONDecoder().decode(PersonalSettings.self, from: await send("/api/settings/personal", method: "POST", body: [key: value], timeout: 15))
     }
@@ -1361,6 +1381,13 @@ struct API {
     /// `kind`: "desktop" (a code to paste into the desktop app) or "phone" (a QR code another phone app scans).
     func meshJoin(_ kind: String) async throws -> MeshJoin { try JSONDecoder().decode(MeshJoin.self, from: await send("/api/mesh/join", method: "POST", body: ["kind": kind], timeout: 20)) }
     func meshRemove(_ id: String) async throws { _ = try await send("/api/mesh/devices/\(id)", method: "DELETE", timeout: 20) }
+    /// Settings › Environments › Shared links: the share links the person sees (GET /api/mesh/shares, server/meshshare.ts).
+    func meshShares() async throws -> [MeshShareItem] {
+        struct R: Decodable { var shares: [MeshShareItem] }
+        return try JSONDecoder().decode(R.self, from: await send("/api/mesh/shares", timeout: 15)).shares
+    }
+    /// Stops sharing a port (owner or admin; DELETE /api/mesh/shares/<id>).
+    func stopMeshShare(_ id: String) async throws { _ = try await send("/api/mesh/shares/\(id)", method: "DELETE", timeout: 20) }
 
     /// `note`: "option + note", the person's own text along with a picked option (server asks.ts withNote).
     /// `voice`: the id of a recording from `voice(wav:)`; `text` is then only the typed part (may be empty).

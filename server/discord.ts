@@ -15,7 +15,7 @@ import path from 'node:path';
 import { MEDIA_MAX, readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
-import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
+import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, ownWords, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
 
 /** `names`: how each allowed user is called ("Ada"), shown next to their id in Settings. */
 type Config = { allow: string[]; names?: Record<string, string>; chatId: string | null; bot: string | null; botUserId: string | null; appId: string | null };
@@ -386,7 +386,7 @@ async function onMessage(person: string | null, token: string, msg: Message) {
     return;
   }
   if (cfg.chatId !== msg.channel_id) files.write(person, { chatId: msg.channel_id });
-  if (who === 'joined') return say(person, 'Linked. This chat is your Taskdesk agent now. Write to start. /help shows the commands.', [], { via: discordChannel });
+  if (who === 'joined') return say(person, ownWords(person, 'Linked. This chat is your Taskdesk agent now. Write to start. /help shows the commands.'), [], { via: discordChannel });
   let audio: Buffer | undefined;
   const got: string[] = [];
   for (const a of msg.attachments ?? []) {

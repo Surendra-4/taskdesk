@@ -1,8 +1,9 @@
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-/// Settings › Environments, as the web's Settings › Environments: the server (one per Taskdesk network), then My devices, each machine
-/// once: the person's devices on the server's own Taskdesk network (server/mesh.ts, docs/mesh.md; a one-time code to add one,
+/// Settings › Environments, as the web's Settings › Environments and the spec's blocks (SettingsTree.Places): Map or List with Add
+/// environment, in the list the server (one per Taskdesk network) and My devices, then Taskdesk network (Add a phone, Add a
+/// computer) and Shared links. My devices shows each machine once: the person's devices on the server's own Taskdesk network (server/mesh.ts, docs/mesh.md; a one-time code to add one,
 /// removing one) and the computers and SSH machines that run tasks (an admin adds an SSH machine, removes one and picks the default, as on the
 /// web). A computer that is both is one row (DeviceGroups.swift). Android's DevicesScreen is the same page.
 /// Like the web's Settings › Taskdesk network: a computer's code is text to paste into the desktop app, a phone's is a
@@ -23,12 +24,16 @@ struct DevicesView: View {
     @State private var checking = false
     /// Map (the default) or List, kept like the web's `taskdesk-environments-view`.
     @AppStorage("taskdesk-environments-view") private var viewMode = "map"
+    /// Shared links (GET /api/mesh/shares): local ports of the server shared on its network; nil: not loaded.
+    @State private var shares: [MeshShareItem]?
+    @Environment(\.openURL) private var openURL
+    private typealias P = SettingsTree.Places
     private var admin: Bool { !store.multiplayer || store.me?.admin == true }
     private let timer = Timer.publish(every: 4, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        // The code (or an error) shows at the top, while Add a computer / Add a phone sit below My devices: scroll up to
-        // it, or the tap looks like it did nothing.
+        // The code (or an error) shows at the top, while Add a phone / Add a computer sit further down: scroll up to it, or
+        // the tap looks like it did nothing.
         ScrollViewReader { proxy in
             List {
                 if let error { Section { Text(error).foregroundStyle(.red).font(.subheadline) }.id("top-error") }
@@ -38,6 +43,9 @@ struct DevicesView: View {
                         Text(tr("Map")).tag("map")
                         Text(tr("List")).tag("list")
                     }.pickerStyle(.segmented)
+                    if admin {
+                        Button { placeName = ""; placeSSH = ""; addingPlace = true } label: { Label(tr(P.addEnvironment), systemImage: "plus") }
+                    }
                 }
                 if viewMode == "list" {
                     serverSection
@@ -45,6 +53,8 @@ struct DevicesView: View {
                 } else {
                     mapSection
                 }
+                networkSection
+                sharesSection
             }
             .onChange(of: join?.code) { _, code in if code != nil { withAnimation { proxy.scrollTo("top-join", anchor: .top) } } }
             .onChange(of: error) { _, e in if e != nil { withAnimation { proxy.scrollTo("top-error", anchor: .top) } } }
@@ -85,11 +95,51 @@ struct DevicesView: View {
         Section {
             EnvMapView(places: places, admin: admin, route: route, onDefault: { p in Task { await makeDefault(p) } }, onRemove: { p in Task { await removePlace(p) } })
                 .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-            if admin {
-                Button { placeName = ""; placeSSH = ""; addingPlace = true } label: { Label(tr("Add a machine over SSH"), systemImage: "plus") }
-            }
         } footer: {
             Text(admin ? tr("Tap a machine for its details. An admin makes one the default for new tasks or removes one no task runs on.") : tr("An admin of the server adds machines and picks the default."))
+        }
+    }
+
+    /// Taskdesk network: a one-time code for a phone (QR code) or a computer (pasted into the desktop app), as the web's.
+    @ViewBuilder private var networkSection: some View {
+        Section {
+            if let m = mesh {
+                if m.on {
+                    Button { Task { await add("phone") } } label: { Label(tr(P.addPhone), systemImage: "iphone") }.disabled(busy)
+                    Button { Task { await add("desktop") } } label: { Label(tr(P.addComputer), systemImage: "laptopcomputer") }.disabled(busy)
+                } else {
+                    Text(tr("The Taskdesk network is off on this server. Devices reach it through Tailscale.")).foregroundStyle(.secondary).font(.subheadline)
+                }
+            } else {
+                ProgressView()
+            }
+        } header: { Text(tr(P.network)) }
+    }
+
+    /// Shared links: local ports of the server shared only on its network (an agent's share_port, a preview), as on
+    /// the web (web/Network.tsx): Open (in the app's preview, NetLinks), Copy link, Stop.
+    @ViewBuilder private var sharesSection: some View {
+        Section {
+            if let shares {
+                if shares.isEmpty { Text(tr("No shared links open.")).foregroundStyle(.secondary) }
+                ForEach(shares) { s in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(s.label)
+                        Text(s.people.isEmpty ? tr("Port {port} · Only you", ["port": s.port]) : tr("Port {port} · {people}", ["port": s.port, "people": s.people.joined(separator: ", ")]))
+                            .font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 16) {
+                            Button(tr("Open")) { if let u = URL(string: s.link) { openURL(u) } }
+                            Button(tr("Copy link")) { UIPasteboard.general.string = s.link }
+                            Button(tr("Stop"), role: .destructive) { Task { await stopShare(s) } }
+                        }
+                        .buttonStyle(.borderless).font(.subheadline)
+                    }
+                }
+            } else {
+                ProgressView()
+            }
+        } header: { Text(tr(P.sharedLinks)) } footer: {
+            Text(tr("Local ports shared only on this server's network. They do not work outside the network."))
         }
     }
 
@@ -100,7 +150,7 @@ struct DevicesView: View {
             } else {
                 ProgressView()
             }
-        } header: { Text(tr("Server")) }
+        } header: { Text(tr(P.server)) }
     }
 
     @ViewBuilder private var devicesSection: some View {
@@ -111,20 +161,13 @@ struct DevicesView: View {
                         .foregroundStyle(.secondary).font(.subheadline)
                 }
                 ForEach(g.rows) { r in machineRow(place: r.place, device: r.device, name: r.name) }
-                if mesh?.on == true {
-                    Button { Task { await add("desktop") } } label: { Label(tr("Add a computer"), systemImage: "laptopcomputer") }.disabled(busy)
-                    Button { Task { await add("phone") } } label: { Label(tr("Add a phone"), systemImage: "iphone") }.disabled(busy)
-                }
-                if admin {
-                    Button { placeName = ""; placeSSH = ""; addingPlace = true } label: { Label(tr("Add a machine over SSH"), systemImage: "plus") }
-                }
                 Button { Task { await checkAll() } } label: {
                     HStack { Label(tr("Check again"), systemImage: "arrow.clockwise"); Spacer(); if checking { ProgressView() } }
                 }.disabled(checking)
             } else {
                 ProgressView()
             }
-        } header: { Text(tr("My devices")) } footer: {
+        } header: { Text(tr(P.myDevices)) } footer: {
             Text(admin
                 ? tr("Swipe left on a machine to make it the default for new tasks, or to remove it. Each device reaches only this server, never another person's devices.")
                 : tr("An admin of the server adds machines and picks the default. Each device reaches only this server, never another person's devices."))
@@ -238,7 +281,23 @@ struct DevicesView: View {
     private func load() async {
         async let a: Void = loadMesh()
         async let b: Void = loadPlaces()
-        _ = await (a, b)
+        async let c: Void = loadShares()
+        _ = await (a, b, c)
+    }
+
+    private func loadShares() async {
+        guard let api = store.api else { return }
+        if let r = try? await api.meshShares() { shares = r } else if shares == nil { shares = [] }
+    }
+
+    private func stopShare(_ s: MeshShareItem) async {
+        guard let api = store.api else { return }
+        do {
+            try await api.stopMeshShare(s.id)
+            shares?.removeAll { $0.id == s.id }
+            error = nil
+        } catch { self.error = error.localizedDescription }
+        await loadShares()
     }
 
     private func loadMesh() async {

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.taskdesk.mobile.ConnectorRules
 import dev.taskdesk.mobile.ConnectorRules.Action
+import dev.taskdesk.mobile.SettingsTree
 import dev.taskdesk.mobile.Store
 import dev.taskdesk.mobile.api.Api
 import dev.taskdesk.mobile.api.LoginCatalogItem
@@ -93,6 +95,7 @@ fun ConnectorsScreen(
     var note by remember { mutableStateOf<Note?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var replacing by remember { mutableStateOf<Pair<LoginSecret, Boolean>?>(null) }
+    var keysOpen by remember { mutableStateOf(false) }
     val ago = { iso: String -> runCatching { ago(java.time.Instant.parse(iso).toEpochMilli()) }.getOrDefault("").replaceFirstChar { it.lowercase() } }
 
     suspend fun load() {
@@ -135,7 +138,26 @@ fun ConnectorsScreen(
         EarlierAccessScreen(vaultPage) { earlier = false }
         return
     }
-    Page(tr("Connectors"), onBack) {
+    // Connectors › Keys and tokens: every key with its state, Replace key on each (the web's row opens Settings › Keys).
+    if (keysOpen) {
+        androidx.activity.compose.BackHandler { keysOpen = false }
+        Page(tr(SettingsTree.Connectors.KEYS), { keysOpen = false }) {
+            note?.let { n -> item { NoteRow(n) } }
+            val pg = page
+            if (pg == null || pg.secrets.isEmpty()) item { Foot(tr("No keys yet.")) }
+            else {
+                item {
+                    Panel {
+                        pg.secrets.sortedBy { it.label.lowercase() }.forEachIndexed { i, s ->
+                            if (i > 0) HorizontalDivider(color = p.line)
+                            SecretRow(s, pg, busy == s.id, offline, ago) { replacing = s to false }
+                        }
+                    }
+                }
+                item { Foot(tr("Keys your agents, connectors and models use. Only names show; a new value goes straight into your key store on the server.")) }
+            }
+        }
+    } else Page(tr(SettingsTree.section("connectors").key), onBack) {
         note?.let { n -> item { NoteRow(n) } }
         error?.let { e -> item { Text(e, color = p.danger, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp)) } }
         val pg = page
@@ -143,28 +165,50 @@ fun ConnectorsScreen(
             pg == null -> if (error == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
             !pg.available -> item { Foot(tr("Connectors are per person on a shared server. This Taskdesk uses the computer's own sign-ins.")) }
             else -> {
-                // Status: what needs you, each with the one button that fixes it.
-                item { Head(if (pg.broken.isEmpty()) tr("Status") else tr("Needs you")) }
-                item {
-                    Panel {
-                        if (pg.broken.isEmpty()) Text(tr("Everything works"), color = p.live)
-                        pg.broken.forEachIndexed { i, b ->
-                            if (i > 0) HorizontalDivider(color = p.line)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(b.name, color = p.ink, fontWeight = FontWeight.SemiBold)
-                                    Text(b.reason, style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                // Needs you (the spec's blocks: Needs you, Connected, Connect a service): what does not work now, each with
+                // the one button that fixes it. Shown only while something needs you, as on the web.
+                if (pg.broken.isNotEmpty()) {
+                    item { Head(tr(SettingsTree.Connectors.NEEDS_YOU)) }
+                    item {
+                        Panel {
+                            pg.broken.forEachIndexed { i, b ->
+                                if (i > 0) HorizontalDivider(color = p.line)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(b.name, color = p.ink, fontWeight = FontWeight.SemiBold)
+                                        Text(b.reason, style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                                    }
+                                    val fix = ConnectorRules.fix(b, pg)
+                                    if (busy == b.name || busy == b.id) Spinner()
+                                    else if (fix != null) TextButton(onClick = { run(fix) }, enabled = !offline) { Text(fix.label, fontWeight = FontWeight.SemiBold) }
                                 }
-                                val fix = ConnectorRules.fix(b, pg)
-                                if (busy == b.name || busy == b.id) Spinner()
-                                else if (fix != null) TextButton(onClick = { run(fix) }, enabled = !offline) { Text(fix.label, fontWeight = FontWeight.SemiBold) }
                             }
                         }
                     }
                 }
-                item { Foot(tr("Connectors give your agents access to services: mail, payments, code, files. Each signs in one of the ways below.")) }
+                // Connected: every connector that works now, by name; each row says how it gets in.
+                item { Head(tr(SettingsTree.Connectors.CONNECTED)) }
+                item {
+                    Panel {
+                        val ok = pg.connectors.filter { !ConnectorRules.isBad(it, pg) }.sortedBy { it.name.lowercase() }
+                        if (ok.isEmpty()) Text(tr("None yet"), color = p.inkFaint)
+                        ok.forEachIndexed { i, c ->
+                            if (i > 0) HorizontalDivider(color = p.line)
+                            ConnectorRow(c, pg, busy == c.name, offline, ago, ::run)
+                        }
+                        if (ok.isNotEmpty()) HorizontalDivider(color = p.line)
+                        Row(Modifier.fillMaxWidth().clickable { keysOpen = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(tr(SettingsTree.Connectors.KEYS), color = p.ink, fontWeight = FontWeight.Medium)
+                                Text(tr("Every key, with its level and what uses it"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                            }
+                            Text("›", color = p.inkFaint) // i18n-ignore: a chevron
+                        }
+                    }
+                }
+                item { Foot(tr("Every connector that works now, by name; each row says how it gets in")) }
                 if (pg.catalog.isNotEmpty()) {
-                    item { Head(tr("Connect a service")) }
+                    item { Head(tr(SettingsTree.Connectors.CONNECT_SERVICE)) }
                     item {
                         Panel {
                             pg.catalog.forEachIndexed { i, e ->
@@ -185,36 +229,9 @@ fun ConnectorsScreen(
                     }
                     item { Foot(tr("A Taskdesk task connects it with you and opens right away. Every other service: Settings › Connectors on the web or in the desktop app.")) }
                 }
-                ConnectorRules.groups.forEach { g ->
-                    val rows = pg.connectors.filter { it.group == g.id }
-                    if (rows.isNotEmpty()) {
-                        item(key = "h-" + g.id) { Head(g.title) }
-                        item(key = "g-" + g.id) {
-                            Panel {
-                                rows.forEachIndexed { i, c ->
-                                    if (i > 0) HorizontalDivider(color = p.line)
-                                    ConnectorRow(c, pg, busy == c.name, offline, ago, ::run)
-                                }
-                            }
-                        }
-                        item(key = "f-" + g.id) { Foot(g.about) }
-                    }
-                }
-                val other = ConnectorRules.otherKeys(pg)
-                if (other.isNotEmpty()) {
-                    item { Head(tr("Other keys")) }
-                    item {
-                        Panel {
-                            other.forEachIndexed { i, s ->
-                                if (i > 0) HorizontalDivider(color = p.line)
-                                SecretRow(s, pg, busy == s.id, offline, ago) { replacing = s to false }
-                            }
-                        }
-                    }
-                    item { Foot(tr("Keys your agents use in scripts and deploys, not through a connector. Only names show; a new value goes straight into your key store on the server.")) }
-                }
             }
         }
+        // The phone's own blocks at the page's end (the spec: approvals happen on the phone).
         if (vault != null && vaultPage != null) asksYouSection(vault, vaultPage, vaultBusy, now, onEarlier = { earlier = true }) { removingAccount = it }
     }
     removingAccount?.let { a -> if (vault != null) AsksYouRemoveDialog(vault, a) { removingAccount = null } }

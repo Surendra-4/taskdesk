@@ -22,7 +22,9 @@ if ($p -match '^~[\\\\/]') { $p = Join-Path $env:USERPROFILE $p.Substring(2) }
 $dir = Join-Path ([IO.Path]::GetTempPath()) 'td-import-${token}'
 if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { [Console]::Error.WriteLine('not a file'); exit 2 }
 $f = Get-Item -LiteralPath $p -Force
+if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { [Console]::Error.WriteLine('not a file'); exit 2 }
 if ($f.FullName -match '${OWN_PS}') { [Console]::Error.WriteLine('Taskdesk''s own files stay on the computer'); exit 4 }
+$cur = $f.Directory; while ($cur) { if (($cur.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($cur.FullName -match '${OWN_PS}')) { [Console]::Error.WriteLine('Taskdesk''s own files stay on the computer'); exit 4 }; $cur = $cur.Parent }
 if ($f.Length -gt ${Math.floor(max)}) { [Console]::Error.WriteLine('larger than ${Math.round(max / 1024 / 1024)} MB'); exit 3 }
 try {
   $bytes = [IO.File]::ReadAllBytes($f.FullName)
@@ -49,8 +51,12 @@ export function recyclePs(file: string): string {
   return `$p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(file)}'))
 if ($p -match '^~[\\\\/]') { $p = Join-Path $env:USERPROFILE $p.Substring(2) }
 if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { exit 2 }
+$f = Get-Item -LiteralPath $p -Force
+if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 2 }
+if ($f.FullName -match '${OWN_PS}') { exit 4 }
+$cur = $f.Directory; while ($cur) { if (($cur.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($cur.FullName -match '${OWN_PS}')) { exit 4 }; $cur = $cur.Parent }
 Add-Type -AssemblyName Microsoft.VisualBasic
-[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile((Get-Item -LiteralPath $p -Force).FullName, 'OnlyErrorDialogs', 'SendToRecycleBin')
+[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($f.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin')
 `;
 }
 

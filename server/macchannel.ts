@@ -1187,6 +1187,20 @@ export function setPrimaryMac(person: string | null, macId: string) {
   changed(person);
 }
 
+/** Give a paired computer a name of the person's own (the list shows it; a live connection still shows its host name). */
+export function renameMac(person: string | null, macId: string, name: string) {
+  const clean = name.trim().slice(0, 80);
+  if (!clean) throw new Error('The name is empty.');
+  const d = load();
+  const key = keyOf(person);
+  const m = pairedList(d, key).find((x) => x.id === macId);
+  if (!m) throw new Error('That computer is not paired.');
+  m.name = clean;
+  syncLegacy(d, key);
+  save(d);
+  changed(person);
+}
+
 /** Forget one paired Mac (when `macId` is given) or all paired Macs of the person (its connection closes; it may ask again). */
 export function unpair(person: string | null, macId?: string) {
   const d = load();

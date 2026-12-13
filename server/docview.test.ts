@@ -98,6 +98,22 @@ test('columns, CSV and links', () => {
   assert.ok(!page.includes('<b>,'));
 });
 
+function populatedPreviewRows(page: string): string[][] {
+  return Array.from(page.matchAll(/<tr>(.*?)<\/tr>/gs), ([, row]) =>
+    Array.from(row!.matchAll(/<td\b[^>]*>([^<]+)<\/td>/g), ([, cell]) => cell!),
+  ).filter((row) => row.length > 0);
+}
+
+test('CSV preview ignores quoted separators when the sample ends inside a cell', async () => {
+  const note = 'done, archived, invoiced, confirmed, filed';
+  const csv = `id;notes\n42;"${'one, two, '.repeat(500)}"\n43;${note}`;
+  const page = await documentPage('csv', 'notes.csv', Buffer.from(csv), '');
+  const rows = populatedPreviewRows(page);
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows[0], ['id', 'notes']);
+  assert.deepEqual(rows[2], ['43', note]);
+});
+
 test('viewer libraries: only the files the viewer pages load', () => {
   assert.ok(libFile('pdfjs/build/pdf.min.mjs'));
   assert.ok(libFile('pdfjs/web/pdf_viewer.css'));

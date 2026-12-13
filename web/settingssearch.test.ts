@@ -74,10 +74,13 @@ test("single adjacent-letter transposition in 4-6 char words matches with distan
 });
 
 test("connectors of the catalog are found by name", () => {
-  const h = first("slack");
-  assert.equal(h?.label, "Slack");
+  const h = first("linear");
+  assert.equal(h?.label, "Linear");
   assert.equal(h?.section, "logins");
-  assert.equal(settingsRows(SECTIONS.concat({ id: "connectors", label: "Connectors" }), { server: false, mp: false, electron: true }, catalogEntries(false)).find((r) => r.label === "Slack")?.section, "connectors");
+  // Slack is both a connector and a chat app (Settings › Chat apps): "slack" finds both.
+  const slack = searchSettings("slack", rows).filter((x) => x.label === "Slack");
+  assert.deepEqual(new Set(slack.map((x) => x.section)), new Set(["logins", "chats"]));
+  assert.equal(settingsRows(SECTIONS.concat({ id: "connectors", label: "Connectors" }), { server: false, mp: false, electron: true }, catalogEntries(false)).find((r) => r.label === "Slack" && r.section !== "chats")?.section, "connectors");
 });
 
 test("every typed word must fit; nothing found is empty", () => {

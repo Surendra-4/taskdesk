@@ -51,7 +51,21 @@ const clip = s => String(s ?? '').replace(/\r/g, '').trim().slice(0, MAX_TEXT)
 
 // ---- Gmail ----
 
-const b64 = s => Buffer.from(String(s ?? '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')
+/** A text part's body as text, in the charset its Content-Type names: Gmail gives the part's own bytes, so a mail in
+ * ISO-8859-1, Windows-1252, Shift_JIS or KOI8-R read as UTF-8 lost its letters ("Grüße" showed two U+FFFD for "üß").
+ * No charset, or one the runtime does not know: UTF-8, as before. */
+function partText(p) {
+  const bytes = Buffer.from(String(p.body.data).replace(/-/g, '+').replace(/_/g, '/'), 'base64')
+  const charset = /charset\s*=\s*"?([^";\s]+)/i.exec(header(p, 'Content-Type'))?.[1]
+  if (charset) {
+    try {
+      return new TextDecoder(charset).decode(bytes)
+    } catch {
+      /* a charset the runtime does not know */
+    }
+  }
+  return bytes.toString('utf8')
+}
 
 /** One RFC 2047 encoded-word ("=?charset?B?…?=" / "=?charset?Q?…?=") as text; a word that is malformed or in a
  * charset we do not read stays as it came. */
@@ -143,7 +157,7 @@ function htmlToText(h) {
 export function bodyOf(payload) {
   const walk = (p, type) => {
     if (!p) return null
-    if (p.mimeType === type && p.body?.data) return b64(p.body.data)
+    if (p.mimeType === type && p.body?.data) return partText(p)
     for (const c of p.parts ?? []) {
       const t = walk(c, type)
       if (t) return t
@@ -1104,8 +1118,8 @@ export function mailParts(payload) {
       const f = { name: p.filename, size: p.body?.size ?? 0, mime: type, id: p.body?.attachmentId }
       if (cid && type.startsWith('image/') && !disp.startsWith('attachment')) out.inline.push({ ...f, cid })
       else out.files.push(f)
-    } else if (type === 'text/html' && p.body?.data && out.html == null) out.html = b64(p.body.data)
-    else if (type === 'text/plain' && p.body?.data && out.text == null) out.text = b64(p.body.data)
+    } else if (type === 'text/html' && p.body?.data && out.html == null) out.html = partText(p)
+    else if (type === 'text/plain' && p.body?.data && out.text == null) out.text = partText(p)
     for (const c of p.parts ?? []) walk(c)
   }
   walk(payload)

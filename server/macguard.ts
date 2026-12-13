@@ -237,9 +237,14 @@ export async function approveMacGrant(person: string | null, id: string, text: u
   if (typeof text !== 'string' || typeof signature !== 'string') throw new Error('No signed grant.');
   const m = matches(g, text);
   if (!m) throw new Error('The signed grant does not match the request.');
+  const rev = revOf(g);
   const r = await guardCall(person, { t: 'guard-grant', text, signature }, 30_000, 'guard', g.mac);
   if (!r.ok) throw new Error(r.error ?? 'The computer refused the grant.');
-  activate(g, { ...m, by: 'phone' });
+  // Re-check after the roundtrip: the request may have been denied, ended, or replaced by another command.
+  if (g.state !== 'pending') throw new Error(`This request is ${g.state} already.`);
+  const after = matches(g, text);
+  if (!after || (after.once && revOf(g) !== rev)) throw new Error('The signed grant does not match the request.');
+  activate(g, { ...after, by: 'phone' });
   return g;
 }
 

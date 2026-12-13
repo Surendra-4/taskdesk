@@ -36,7 +36,11 @@ class SettingsTreeTest {
 
     @Test
     fun pages() {
-        val pages = spec["pages"]!!.jsonObject
+        // Only the pages of the sections Android shows: a section still to be built here (`why: "later"`) has none
+        // yet; once it is on "android", every row of its page is checked.
+        val shown = setOf(s(spec["profile"]!!.jsonObject, "id")) +
+            spec["sections"]!!.jsonArray.map { it.jsonObject }.filter(::onAndroid).map { s(it, "id") }
+        val pages = spec["pages"]!!.jsonObject.filterKeys { it in shown }
         assertEquals(pages.keys, SettingsTree.pages.keys)
         for ((name, groups) in pages) {
             val want = groups.jsonArray.map { it.jsonObject }.filter(::onAndroid).map { g ->

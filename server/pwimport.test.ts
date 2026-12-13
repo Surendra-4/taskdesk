@@ -526,3 +526,9 @@ test('the format can be given instead of detected, and every format has a label 
   assert.equal(new Set(FORMATS.map((f) => f.id)).size, 18);
   for (const f of FORMATS) { assert.ok(f.label); assert.match(f.how, /\.$/); }
 });
+
+test('CSV: a comma inside an address stays, a comma before a new address splits', () => {
+  const urls = (cell: string) => parseImport('1p.csv', Buffer.from(`Title,Url,Username,Password,Archived\nW,"${cell}",jane@example.com,fake-pw,\n`)).items[0].urls;
+  assert.deepEqual(urls('https://example.com/a?scope=openid,profile&ids=1,2'), ['https://example.com/a?scope=openid,profile&ids=1,2']);
+  assert.deepEqual(urls('https://example.com,example.org/login'), ['https://example.com', 'example.org/login']);
+});

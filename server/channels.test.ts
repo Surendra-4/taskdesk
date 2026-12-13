@@ -170,3 +170,28 @@ test('repeatsAsk: the question or every choice in the text; the repeat hint in t
   assert.equal(ch.cardAsk(ev, false, 'en', true), '_Answer with a number, or write._');
   assert.equal(ch.cardAsk({ ...ev, multi: true }, false, 'de', true), '_Antworte mit einer oder mehreren Zahlen (z. B. 1, 3) oder schreib._');
 });
+
+test('Taskdesk’s own replies in the chat follow the person’s language: a command, a closed question, a login notice', async () => {
+  const { saveSettings } = await import('./settings.ts');
+  const { chatText } = await import('./logins.ts');
+  const closed = store.addEvent(task.id, { kind: 'ask', question: 'Done?', options: [{ label: 'Yes' }] } as never);
+  store.patchEvent(task.id, closed.id, { answered: 'Yes' });
+  await settle();
+  sent.length = 0;
+  saveSettings({ language: 'de' }, null);
+  try {
+    await ch.inbound(null, 'email', { text: '/help' });
+    await ch.inbound(null, 'email', { text: '1', pick: true, card: closed.id });
+    await ch.notifyChat(null, chatText([{ kind: 'connector', id: 'connector:files', name: 'files', reason: 'Not signed in' }]));
+  } finally {
+    saveSettings({ language: 'en' }, null);
+  }
+  assert.deepEqual(
+    sent.map((m) => m.parts.join('\n')),
+    [
+      'Schreib oder sprich mit mir wie in jedem Chat. Mit Zahlen beantwortest du meine Fragen und wählst nächste Schritte.\n/new: einen neuen Chat starten\n/stop: stoppen, was ich gerade tue',
+      'Diese Frage ist schon geschlossen.',
+      '🔑 files: Nicht angemeldet. Melde dich unter Einstellungen › Konnektoren erneut an.',
+    ],
+  );
+});

@@ -534,11 +534,9 @@ export async function answerDraft(ctx: Ctx, task: Task, card: AskEv, post: boole
     return { status: 200, body: { ok: true } };
   }
   if (!s?.draft) return { status: 410, body: { error: 'This text is gone (older than 7 days). Ask the agent to put it up again.' } };
-  // Taken in the same tick as the check: two Sends at once (web and phone, a double tap) start one task, not two.
-  if (s.status !== 'offered' || posting.has(s.id)) return { status: 409, body: { error: 'This text was already sent.' } };
-  posting.add(s.id);
+  if (s.status !== 'offered') return { status: 409, body: { error: 'This text was already sent.' } };
   // The note is the person's own text, but it goes into a public issue: masked like the draft.
-  const g = await startGithubReport(ctx, s.report, task, s.id, mask(note)).finally(() => posting.delete(s.id));
+  const g = await startGithubReport(ctx, s.report, task, s.id, mask(note));
   if ('error' in g) return { status: g.status, body: { error: g.error } };
   activity(task.id, 'report', 'Taken to GitHub', { ref: refOf(g.task) });
   updateTask(task.id, { notes: [...(getTask(task.id)?.notes ?? notes), `${ownerName(task)} approved your GitHub card with Send. Taskdesk started the task ${g.task} that posts exactly that text${note ? ' with their note' : ''} on GitHub; do not post it yourself.`] });
@@ -1834,6 +1832,19 @@ export function register(router: Router) {
  * masked one, without the screenshot (an issue cannot take it from here). `storedId`: an offered report, now marked.
  */
 export async function startGithubReport(ctx: Ctx, report: Report, from?: Task | null, storedId?: string, note = ''): Promise<{ task: string } | { error: string; status: number }> {
+  const offered = storedId ? getStored(storedId) : null;
+  // An offered report goes to GitHub once, taken in the same tick as the check: two clicks at once (web and phone, a
+  // double tap, the card and the report dialog) or a retry start one task, not two (the card, answerDraft, the dialog).
+  if (offered && (offered.status === 'github' || posting.has(offered.id))) return { error: 'This report was already taken to GitHub.', status: 409 };
+  if (offered) posting.add(offered.id);
+  try {
+    return await githubTask(ctx, report, from, storedId, note);
+  } finally {
+    if (offered) posting.delete(offered.id);
+  }
+}
+
+async function githubTask(ctx: Ctx, report: Report, from: Task | null | undefined, storedId: string | undefined, note: string): Promise<{ task: string } | { error: string; status: number }> {
   const owner = from?.owner ?? ctx.person ?? undefined;
   const me = owner ? getPerson(owner) : undefined;
   const home = me ? personHome(me) : os.homedir();

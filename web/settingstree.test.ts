@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { SETTINGS_SPEC, labelKey, specPage, specSections, webSettingsSections, type Platform } from "./settingstree.ts";
+import { SETTINGS_SPEC, labelKey, specIdOf, specPage, specSections, webSettingsSections, type Platform } from "./settingstree.ts";
 import { SETTINGS_INDEX } from "./settingssearch.ts";
 import { DE } from "./i18n/de.ts";
 import { englishOf } from "./i18n.ts";
@@ -50,17 +50,22 @@ test("every section label of the spec has German", () => {
 
 test("each page's rows and blocks on the web follow the spec's order (SETTINGS_INDEX in page order)", () => {
   for (const page of Object.keys(SETTINGS_SPEC.pages)) {
-    const entries = SETTINGS_INDEX.filter((e) => e.section === page);
+    // Several people: Connectors is `logins` on the web (specIdOf).
+    const entries = SETTINGS_INDEX.filter((e) => specIdOf(e.section) === page);
     assert.ok(entries.length, `no SETTINGS_INDEX rows for ${page}`);
     const blocks = specPage(page, "web");
-    // Rows: each spec row of the web is in the index, in its block, and the rows come in the spec's order.
+    // Rows: each spec row of the web is in the index, in its block, and the rows come in the spec's order (a label may
+    // be in two blocks, like Agent browser's “Add a site”: each is the entry of its own block).
     let last = -1;
     for (const b of blocks) {
       for (const label of b.rows) {
-        const i = entries.findIndex((e) => e.label === label);
-        assert.ok(i >= 0, `${page}: the row “${label}” is not in SETTINGS_INDEX`);
-        assert.equal(entries[i].group ?? "", b.title, `${page}: “${label}” sits in the block “${b.title}”`);
-        assert.ok(i > last, `${page}: “${label}” comes before the row above it in the spec`);
+        const i = entries.findIndex((e, j) => j > last && e.label === label && (e.group ?? "") === b.title);
+        if (i < 0) {
+          const any = entries.findIndex((e) => e.label === label);
+          assert.ok(any >= 0, `${page}: the row “${label}” is not in SETTINGS_INDEX`);
+          assert.equal(entries[any].group ?? "", b.title, `${page}: “${label}” sits in the block “${b.title}”`);
+          assert.fail(`${page}: “${label}” comes before the row above it in the spec`);
+        }
         last = i;
       }
     }
@@ -76,12 +81,18 @@ test("each page's rows and blocks on the web follow the spec's order (SETTINGS_I
 });
 
 test("every page row of the spec on the web is a label in web/", () => {
-  const files = readdirSync(new URL(".", import.meta.url)).filter((f) => f.endsWith(".tsx")).map((f) => src(`./${f}`)).join("\n");
+  // The UI's files: .tsx, and the .ts lists a page translates at render (Optional features' FEATURES); not the
+  // search index itself or the tests.
+  const files = readdirSync(new URL(".", import.meta.url))
+    .filter((f) => f.endsWith(".tsx") || (f.endsWith(".ts") && !f.endsWith(".test.ts") && !["settingssearch.ts", "settingstree.ts"].includes(f)))
+    .map((f) => src(`./${f}`))
+    .join("\n");
   for (const page of Object.keys(SETTINGS_SPEC.pages))
     for (const b of specPage(page, "web"))
       for (const label of [b.title, ...b.rows].filter(Boolean)) {
-        const esc = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        assert.ok(new RegExp(`(?:label|title)="${esc}"|\\b(?:tr|t)\\(\\s*["']${esc}(?:##[^"']*)?["']|title = "${esc}"`).test(files), `${page}: “${label}” is not shown in web/`);
+        // The computer's word is a placeholder in the source (“Run on my {cw} without asking”: computer, Mac or PC).
+        const esc = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/computer/g, "(?:computer|\\{cw\\})");
+        assert.ok(new RegExp(`(?:label|title)="${esc}"|\\b(?:tr|t)\\(\\s*["']${esc}(?:##[^"']*)?["']|title = "${esc}"|\\blabel: ["']${esc}["']`).test(files), `${page}: “${label}” is not shown in web/`);
       }
 });
 

@@ -2,7 +2,8 @@ import CryptoKit
 import LocalAuthentication
 import SwiftUI
 
-/// Taskdesk's own vaults on the phone (server/pwstore.ts, docs/passwords.md): Settings › Passwords and keys › Your vaults. One Face ID
+/// Taskdesk's own vaults on the phone (server/pwstore.ts, docs/passwords.md): Settings › Passwords and keys › Your vaults
+/// (OwnVaultsSection in PasswordSettings.swift). One Face ID
 /// opens this phone's keep copy of every vault's key; then the vaults read and change here, and the secrets never pass
 /// the server in the clear (the phone seals every changed field itself). A lower level needs the vault's key, so only
 /// this phone can make a vault less protected. Opening also hands the logins to iOS AutoFill (TaskdeskAutoFill).
@@ -179,64 +180,6 @@ enum PwLevel {
     static func icon(_ l: String) -> String { l == "free" ? "lock.open" : l == "approval" ? "faceid" : "hand.raised" }
     static func detail(_ l: String) -> String {
         l == "free" ? tr("Agents fill its logins at once.") : l == "approval" ? tr("Agents ask, you approve here with {biometry}.", ["biometry": Biometry.name]) : tr("Only you, here and in Taskdesk; agents never get them.")
-    }
-}
-
-/// The row in Settings › Passwords and keys.
-struct PasswordVaultsLink: View {
-    var body: some View {
-        Section {
-            NavigationLink { PasswordVaultsView() } label: { Label(tr("Your vaults"), systemImage: "key.horizontal") }
-        } footer: {
-            Text(tr("Your vaults in Taskdesk: open, change, and set how much agents may use them."))
-        }
-    }
-}
-
-struct PasswordVaultsView: View {
-    @EnvironmentObject var store: Store
-    @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var s = PwSession()
-
-    var body: some View {
-        List {
-            if let e = s.error { Section { Text(e).foregroundStyle(.red).font(.subheadline) } }
-            if let page = s.page {
-                Section {
-                    if page.vaults.isEmpty { Text(tr("No vaults yet. Make one in Taskdesk: Settings › Passwords and keys.")).foregroundStyle(.secondary) }
-                    ForEach(page.vaults) { v in
-                        NavigationLink { PwVaultView(s: s, slug: v.slug) } label: {
-                            HStack {
-                                Image(systemName: PwLevel.icon(v.level)).frame(width: 24).foregroundStyle(v.level == "free" ? Color.secondary : Color.green)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(v.name).font(.subheadline.weight(.medium))
-                                    Text("\(PwLevel.name(v.level)) · " + tr("{n} items", ["n": v.items.filter { !$0.archived }.count]) + (v.from?.sync == true ? " · " + tr("synced") : "")).font(.caption).foregroundStyle(.secondary) // i18n-ignore
-                                }
-                            }
-                        }
-                    }
-                } footer: {
-                    Text(s.unlocked ? tr("Open until you leave this page.") : tr("To fill passwords in Safari and other apps: iOS Settings › General › AutoFill & Passwords › turn on Taskdesk."))
-                }
-                Section {
-                    if s.unlocked {
-                        Button(tr("Lock")) { s.lock() }
-                    } else {
-                        Button { Task { await s.unlock() } } label: { Label(tr("Open with {biometry}", ["biometry": Biometry.name]), systemImage: "faceid") }
-                    }
-                }
-                // Secrets (docs/secrets.md): keys for programs live on the web page; their approvals come here.
-                Section { } footer: { Text(tr("Keys and tokens for agents, connectors and models are on Settings › Keys in Taskdesk on your computer or the web. Keys that ask you are approved here.")) }
-            } else if s.error == nil {
-                ProgressView()
-            }
-        }
-        .navigationTitle(tr("Your vaults"))
-        .task { await s.load(store.api) }
-        .refreshable { await s.load(store.api) }
-        .onAppear { s.appeared() }
-        .onDisappear { s.disappeared() }
-        .onChange(of: scenePhase) { _, p in if p == .background { s.lock() } }
     }
 }
 

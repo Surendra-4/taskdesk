@@ -126,6 +126,35 @@ test('"every time": a grant covers exactly one job', async () => {
   guard.denyMacGrant('ann', pendingOf()[0].id);
 });
 
+test('approveMacGrant rejects a one-job approval if another command replaces the request during the roundtrip', async () => {
+  const job1 = run(t1.id, 'echo safe');
+  await until('safe request', () => pendingOf().length === 1);
+  const p = pendingOf()[0];
+  const text = phoneSigns(p, 0);
+  // Start phone approval (WS roundtrip to Mac is in flight), then immediately replace the pending request with a new command.
+  const approving = guard.approveMacGrant('ann', p.id, text, signText(text));
+  const job2 = run(t1.id, 'echo swapped');
+  await assert.rejects(approving, /does not match the request/);
+  assert.equal(guard.getMacGrant(p.id)?.state, 'pending', 'request stays pending for the new command');
+  assert.match(guard.getMacGrant(p.id)?.reason ?? '', /echo swapped/);
+  // Clean up both waiting jobs by denying the replaced request.
+  guard.denyMacGrant('ann', p.id);
+  const [r1, r2] = await Promise.all([job1, job2]);
+  assert.match(r1.error ?? '', /denied/);
+  assert.match(r2.error ?? '', /denied/);
+  mac.endAll();
+});
+
+test('approveMacGrant does not resurrect a request denied while the Mac roundtrip is in flight', async () => {
+  const p = guard.requestMacGrant('ann', t1.id, 'shell', 'echo race-deny');
+  const text = phoneSigns(p, 15);
+  const approving = guard.approveMacGrant('ann', p.id, text, signText(text));
+  guard.denyMacGrant('ann', p.id);
+  await assert.rejects(approving, /denied already/);
+  assert.equal(guard.getMacGrant(p.id)?.state, 'denied');
+  mac.endAll();
+});
+
 test('the Mac refuses what the phone did not sign: a reused one-job grant, a grant longer than a day', async () => {
   const p = guard.requestMacGrant('ann', t2.id, 'shell', 'x');
   const long = JSON.stringify({ v: 1, kind: 'grant', id: p.id, mac: p.mac, task: '*', scopes: ['shell'], notAfter: Date.now() + 25 * 3600_000, reason: 'x' });

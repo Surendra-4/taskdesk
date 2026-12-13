@@ -104,11 +104,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "voice", label: "Clean up transcripts", group: "Advanced", words: "cleanup clean-up polish punctuation ai sonnet haiku model" }, // i18n-ignore
   { section: "voice", label: "Clean-up model", group: "Advanced", words: "cleanup clean-up model sonnet haiku openrouter recommended" }, // i18n-ignore
   { section: "features", label: "Optional features", words: "features modules side products on off" }, // i18n-ignore
-  { section: "features", label: "Developer", group: "Optional features", words: "developer coding code git folders branches terminal changes places models compact programmer" }, // i18n-ignore
-  { section: "features", label: "Inbox", group: "Optional features", words: "mail triage chats drafts" }, // i18n-ignore
-  { section: "features", label: "Personal assistant", group: "Optional features", words: "whatsapp telegram slack discord email messenger chat" }, // i18n-ignore
-  { section: "features", label: "Passwords", group: "Optional features", words: "vaults logins passkeys password manager autofill", only: ["server"] }, // i18n-ignore
-  { section: "features", label: "Computer use", group: "Optional features", words: "cua driver apps mac computer click type accessibility screen recording permissions" }, // i18n-ignore
+  { section: "features", label: "Developer", words: "developer coding code git folders branches terminal changes places models compact programmer" }, // i18n-ignore
+  { section: "features", label: "Inbox", words: "mail triage chats drafts" }, // i18n-ignore
+  { section: "features", label: "Personal assistant", words: "whatsapp telegram slack discord email messenger chat" }, // i18n-ignore
+  { section: "features", label: "Passwords", words: "vaults logins passkeys password manager autofill", only: ["server"] }, // i18n-ignore
+  { section: "features", label: "Computer use", words: "cua driver apps mac computer click type accessibility screen recording permissions" }, // i18n-ignore
   // General
   { section: "general", label: "Updates", words: "update upgrade new version reload build number about release desktop app server which version behind" }, // i18n-ignore
   { section: "general", label: "Keep the computer awake while tasks work", words: "sleep awake caffeinate lid closed battery", only: ["mac"] }, // i18n-ignore
@@ -150,11 +150,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "care", label: "Offer a report when Taskdesk hits an error", group: "Advanced", words: "error crash automatic report" }, // i18n-ignore
   // Models (accounts)
   { section: "accounts", label: "AI models", words: "models providers accounts page", find: "AI models" }, // i18n-ignore
+  { section: "accounts", label: "Add provider", words: "add provider model api key agent acp coding agent sign in login wizard add a provider", find: "Add provider" }, // i18n-ignore
   { section: "accounts", label: "Preferred AI model", words: "new tasks use default model opus sonnet haiku fable choose model" }, // i18n-ignore
   { section: "accounts", label: "Automatic choice prefers", words: "automatic leans to automatic auto routing cheaper faster quality" }, // i18n-ignore
-  { section: "accounts", label: "Your subscriptions", words: "subscriptions order next one most room left usage fallback limit runs out claude chatgpt codex google antigravity grok supergrok xai" }, // i18n-ignore
-  { section: "accounts", label: "Claude accounts", words: "claude anthropic account login subscription max pro plan usage limit switch", find: "Claude" }, // i18n-ignore
-  { section: "accounts", label: "Add a provider", words: "add provider model api key agent acp coding agent sign in login wizard", find: "Add provider" }, // i18n-ignore
+  { section: "accounts", label: "Priority of usage of subscriptions", words: "subscriptions order next one most room left usage fallback limit runs out claude chatgpt codex google antigravity grok supergrok xai" }, // i18n-ignore
+  { section: "accounts", label: "Claude", words: "claude accounts anthropic account login subscription max pro plan usage limit switch", find: "Claude" }, // i18n-ignore
   { section: "accounts", label: "Add a Claude account", words: "add claude account new email sign in browser second another", find: "Add a Claude account" }, // i18n-ignore
   { section: "accounts", label: "Get more usage", words: "fable weekly limit extra usage reset limits credits buy more usage claude.ai out of usage limited", find: "Claude" }, // i18n-ignore
   { section: "accounts", label: "Google Antigravity", group: "Providers", words: "gemini google agy antigravity", find: "Google" }, // i18n-ignore
@@ -163,27 +163,34 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "accounts", label: "Ollama and LM Studio", group: "Providers", words: "ollama lm studio local models offline llama", find: "Open source" }, // i18n-ignore
   { section: "accounts", label: "Custom endpoint", group: "Providers", words: "custom anthropic compatible endpoint base url proxy", find: "Add" }, // i18n-ignore
   // Places
-  { section: "places", label: "Where agents run", words: "places server my devices ssh machine host add a place default remove device network" }, // i18n-ignore
+  { section: "places", label: "Add environment", words: "where agents run environments places map list ssh machine host add a place default" }, // i18n-ignore
+  { section: "places", label: "Server", words: "this server where new tasks run default place" }, // i18n-ignore
+  { section: "places", label: "My devices", words: "my devices computers phones machines remove device network runs agents" }, // i18n-ignore
   // Memory
   { section: "memory", label: "Memory", words: "remember notes facts what agents know about me" }, // i18n-ignore
   { section: "memory", label: "How agents remember", words: "mode taskdesk memory native own off claude code codex antigravity" }, // i18n-ignore
-  { section: "memory", label: "Notes", words: "search edit forget import claude code memory" }, // i18n-ignore
-  { section: "memory", label: "Notes to clean up", group: "Advanced", words: "to tidy duplicates clean up lint stale" }, // i18n-ignore
-  { section: "memory", label: "Import from Claude Code", group: "Advanced", words: "import claude code memory folders" }, // i18n-ignore
   { section: "memory", label: "New note", words: "add remember write note" }, // i18n-ignore
+  { section: "memory", label: "Notes", words: "search edit forget import claude code memory" }, // i18n-ignore
+  { section: "memory", label: "Import from Claude Code", group: "Advanced", words: "import claude code memory folders" }, // i18n-ignore
+  { section: "memory", label: "Notes to clean up", group: "Advanced", words: "to tidy duplicates clean up lint stale" }, // i18n-ignore
   { section: "memory", label: "Trash", group: "Advanced", words: "restore forgotten deleted undo" }, // i18n-ignore
   // Usage
-  { section: "usage", label: "Per person", words: "people team cost", only: ["mp"] }, // i18n-ignore
   { section: "usage", label: "Limits", words: "reset resets 5 hour week weekly limit when until time claude account remaining left", find: "Limits" }, // i18n-ignore
-  { section: "usage", label: "Pay-per-use costs", words: "paid per use api cost paid money spend" }, // i18n-ignore
+  { section: "usage", label: "Per day", words: "daily month calendar chart history day by day" }, // i18n-ignore
+  { section: "usage", label: "Per person", words: "people team cost", only: ["mp"] }, // i18n-ignore
   { section: "usage", label: "Subscriptions", words: "plan subscription max pro price set plan", find: "Subscriptions" }, // i18n-ignore
+  { section: "usage", label: "Pay-per-use costs", words: "paid per use api cost paid money spend" }, // i18n-ignore
+  { section: "usage", label: "Most expensive tasks", words: "top tasks expensive biggest tasks" }, // i18n-ignore
   { section: "usage", label: "Per kind", group: "Details", words: "tasks workflows subagents orchestrator" }, // i18n-ignore
   { section: "usage", label: "Per category", group: "Details", words: "coding ops research category" }, // i18n-ignore
   { section: "usage", label: "Why the limits fill fast", group: "Details", words: "limits why usage high context cache" }, // i18n-ignore
   { section: "usage", label: "What the cost pays for", group: "Details", words: "cache read write output input night" }, // i18n-ignore
   { section: "load", label: "CPU and memory", words: "cpu memory ram chart busy limit history upgrade size" }, // i18n-ignore
-  { section: "usage", label: "Most expensive tasks", words: "top tasks expensive biggest tasks" }, // i18n-ignore
   // Connectors (several people: one page)
+  { section: "logins", label: "Needs you", words: "broken connector sign in again failed check needs you", only: ["mp"] }, // i18n-ignore
+  { section: "logins", label: "Connected", words: "connected connectors working list", only: ["mp"] }, // i18n-ignore
+  { section: "logins", label: "Keys and tokens", group: "Connected", words: "keys tokens open keys api key secrets", only: ["mp"] }, // i18n-ignore
+  { section: "logins", label: "Connect a service", words: "add connect service catalog popular search", only: ["mp"] }, // i18n-ignore
   { section: "logins", label: "Add a connector", words: "add search connect url mcp integration", find: "Add a connector", only: ["mp"] }, // i18n-ignore
   { section: "logins", label: "Browser logins", group: "Connectors", words: "oauth sign in again login broken", only: ["mp"] }, // i18n-ignore
   { section: "logins", label: "API keys", group: "Connectors", words: "key replace key token secret", only: ["mp"] }, // i18n-ignore
@@ -204,36 +211,39 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "connector-github", label: "Client ID", group: "Use your own GitHub App", words: "github app client id iv23 oauth" }, // i18n-ignore
   { section: "connector-github", label: "Back to Taskdesk Agents", group: "Use your own GitHub App", words: "default reset github app" }, // i18n-ignore
   // Passwords (server)
-  { section: "passwords", label: "Your devices", group: "Website logins", words: "devices phone computer mac key link linked set up this computer approve", find: "Your devices", only: ["server"] }, // i18n-ignore
-  { section: "passwords", label: "Computers", group: "Your devices", find: "Your devices", words: "computer computers mac windows pc linux set up remove passwords vaults key secure enclave windows hello device", only: ["server"] }, // i18n-ignore
+  { section: "passwords", label: "Your vaults", words: "vault new vault level free approval never", find: "Your vaults", only: ["server"] }, // i18n-ignore
+  { section: "passwords", label: "New vault", group: "Your vaults", words: "new vault create add vault level", only: ["server"] }, // i18n-ignore
+  { section: "passwords", label: "Import", group: "Your vaults", words: "import passwords export file csv 1password bitwarden chrome firefox apple lastpass dashlane keepass proton nordpass keeper enpass roboform", find: "Where each app exports", only: ["server"] }, // i18n-ignore
+  { section: "passwords", label: "Your devices", words: "devices phone computer mac key link linked set up this computer approve", find: "Your devices", only: ["server"] }, // i18n-ignore
   { section: "passwords", label: "Phone", group: "Your devices", words: "phone iphone android face id passwords vaults key", only: ["server"] }, // i18n-ignore
-  { section: "passwords", label: "Your vaults", group: "Website logins", words: "vault new vault level free approval never", find: "Website logins", only: ["server"] }, // i18n-ignore
-  { section: "passwords", label: "Import passwords", group: "Website logins", words: "import export file csv 1password bitwarden chrome firefox apple lastpass dashlane keepass proton nordpass keeper enpass roboform", find: "Where each app exports", only: ["server"] }, // i18n-ignore
+  { section: "passwords", label: "Computers", group: "Your devices", find: "Your devices", words: "computer computers mac windows pc linux set up remove passwords vaults key secure enclave windows hello device", only: ["server"] }, // i18n-ignore
   { section: "passwords", label: "Copy a connected vault in", words: "copy sync connected vault", only: ["server"] }, // i18n-ignore
-  { section: "passwords", label: "Connect a password manager", group: "Website logins", words: "connect a vault that fills at once 1password bitwarden vaultwarden keepassxc password manager service account token connect free", find: "Connected password managers", only: ["server"] }, // i18n-ignore
-  { section: "passwords", label: "Connected password managers", group: "Website logins", words: "1password bitwarden keepassxc connected vaults", only: ["server"] }, // i18n-ignore
+  { section: "passwords", label: "Connected password managers", words: "1password bitwarden keepassxc connected vaults", only: ["server"] }, // i18n-ignore
+  { section: "passwords", label: "Connect a password manager", words: "connect a vault that fills at once 1password bitwarden vaultwarden keepassxc password manager service account token connect free", find: "Connected password managers", only: ["server"] }, // i18n-ignore
   { section: "passwords", label: "More", group: "Website logins", words: "more options", only: ["server"] }, // i18n-ignore
   { section: "passwords", label: "Sites with “Sign in with Google”", group: "More", words: "google sign in sso microsoft apple", only: ["server"] }, // i18n-ignore
   // Secrets (every mode)
   { section: "secrets", label: "New key", words: "add key token api key store save new secret", find: "New key" }, // i18n-ignore
-  { section: "secrets", label: "Needs you", group: "Keys##api keys", words: "missing key failed check broken no value", find: "Needs you" }, // i18n-ignore
+  { section: "secrets", label: "Needs you", words: "missing key failed check broken no value", find: "Needs you" }, // i18n-ignore
+  { section: "secrets", label: "In use", words: "keys in use connector provider model", find: "In use" }, // i18n-ignore
+  { section: "secrets", label: "Agents and scripts", words: "keys agents scripts deploys taskdesk secret", find: "Agents and scripts" }, // i18n-ignore
   { section: "secrets", label: "Level", group: "Keys##api keys", words: "fills at once asks you never for agents approval protect", find: "Level" }, // i18n-ignore
   { section: "secrets", label: "Used by", group: "Keys##api keys", words: "connector provider model voice messenger which uses", find: "Used by" }, // i18n-ignore
   { section: "secrets", label: "Environment variable name", group: "Keys##api keys", words: "name for scripts taskdesk secret get env variable script command", find: "Environment variable name" }, // i18n-ignore
   // Your computer (server)
   { section: "mac", label: "Paired computers", group: "Your computer", words: "mac pc pair forget default connected offline", find: "Your computer", only: ["server"] }, // i18n-ignore
+  { section: "mac", label: "Import from your computer", words: "import move bring setup connectors keys memory claude.md rules git export-to migrate copy", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Where tasks run", words: "placement where tasks run server computer", only: ["server"] }, // i18n-ignore
-  { section: "mac", label: "Security", words: "security guard permissions approve without asking", only: ["server"] }, // i18n-ignore
-  { section: "mac", label: "Run on my computer without asking", group: "Security", words: "auto approve commands run_on_mac without asking", find: "without asking", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Use my computer for tasks", group: "Where tasks run", words: "placement server busy prefer my computer offload", find: "for tasks", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Tasks on my computer at once", group: "Where tasks run", words: "limit max maximum unlimited no limit how many tasks parallel computer placement", find: "at once", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Retry failed browser steps on my computer", group: "Where tasks run", words: "captcha bot check cloudflare fallback server browser browser_mac retry failed blocked computer pc", find: "Retry failed browser", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Closing your computer? Move its tasks here first", group: "Where tasks run", words: "closing lid move tasks to server leave", find: "Closing your", only: ["server"] }, // i18n-ignore
+  { section: "mac", label: "Security", words: "security guard permissions approve without asking", only: ["server"] }, // i18n-ignore
+  { section: "mac", label: "Run on my computer without asking", group: "Security", words: "auto approve commands run_on_mac without asking", find: "without asking", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Approve commands first", group: "Security", words: "computer guard guard touch id approval face id security mac guard", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Your Chrome", group: "Security", words: "chrome extension browser_mac tabs bridge connect install web store add to chrome connect code pair", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Website logins", group: "Security", words: "approve logins touch id 1password", only: ["server"] }, // i18n-ignore
   { section: "mac", label: "Command history", words: "what ran log history commands ran", only: ["server"] }, // i18n-ignore
-  { section: "mac", label: "Import from your computer", words: "import move bring setup connectors keys memory claude.md rules git export-to migrate copy", only: ["server"] }, // i18n-ignore
   // Import from your computer
   { section: "import", label: "Connect your computer", group: "Import from your computer", words: "pair desktop app connect", only: ["server"] }, // i18n-ignore
   { section: "import", label: "Or from a terminal on your computer", group: "Import from your computer", words: "export-to ssh command line fallback", only: ["server"] }, // i18n-ignore
@@ -241,13 +251,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   // Phone app
   { section: "phone", label: "Connect the phone app", words: "iphone android qr code pair connect scan testflight install", find: "Phone app" }, // i18n-ignore
   // People (People.tsx, admins of a shared server)
-  { section: "people", label: "People on this server", words: "people team members users list", only: ["mp"] }, // i18n-ignore
-  { section: "people", label: "Tailscale login", words: "login email sign in new person", only: ["mp"] }, // i18n-ignore
-  { section: "people", label: "Admin", words: "admin new person may manage people accounts", only: ["mp"] }, // i18n-ignore
+  { section: "people", label: "People on this server", words: "people team members users admins list", only: ["mp"] }, // i18n-ignore
   { section: "people", label: "Add a person", words: "invite new user teammate colleague member invite link join code login tailscale", only: ["mp"] }, // i18n-ignore
-  { section: "people", label: "People on this server", words: "users members team admins list", only: ["mp"] }, // i18n-ignore
+  { section: "people", label: "Name", group: "Add a person", words: "person name new person", only: ["mp"] }, // i18n-ignore
+  { section: "people", label: "Tailscale login", group: "Add a person", words: "login email sign in new person", only: ["mp"] }, // i18n-ignore
+  { section: "people", label: "Admin", group: "Add a person", words: "admin new person may manage people accounts", only: ["mp"] }, // i18n-ignore
   // Taskdesk network
-  { section: "places", label: "Add a device", group: "Taskdesk network", words: "invite link join code connect add computer add phone", find: "Taskdesk network" }, // i18n-ignore
+  { section: "places", label: "Add a phone", group: "Taskdesk network", words: "invite link join code connect add phone qr add a device", find: "Taskdesk network" }, // i18n-ignore
+  { section: "places", label: "Add a computer", group: "Taskdesk network", words: "invite link join code connect add computer desktop app add a device", find: "Taskdesk network" }, // i18n-ignore
   { section: "places", label: "SSH over the Taskdesk network", words: "ssh port 22 lockdown mesh terminal" }, // i18n-ignore
   { section: "places", label: "Shared links", words: "share links port preview network" }, // i18n-ignore
   // Telegram (Messenger.tsx)
@@ -286,6 +297,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "email", label: "Privacy", group: "Email", words: "data privacy password log off", find: "Email" }, // i18n-ignore
   // Personal assistant
   { section: "chats", label: "Chat apps", words: "personal assistant messengers whatsapp telegram slack discord email" }, // i18n-ignore
+  { section: "chats", label: "WhatsApp", find: "WhatsApp" }, // i18n-ignore
+  { section: "chats", label: "Telegram", find: "Telegram" }, // i18n-ignore
+  { section: "chats", label: "Slack", find: "Slack" }, // i18n-ignore
+  { section: "chats", label: "Discord", find: "Discord" }, // i18n-ignore
+  { section: "chats", label: "Email", find: "Email" }, // i18n-ignore
   // WhatsApp
   { section: "whatsapp", label: "Step 1: Your own WhatsApp number", words: "own personal number my whatsapp", find: "Step 1: Your own WhatsApp number" }, // i18n-ignore
   { section: "whatsapp", label: "Your WhatsApp number", group: "Step 1: Your own WhatsApp number", words: "own personal phone number" }, // i18n-ignore
@@ -313,14 +329,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   // Webhooks
   { section: "webhooks", label: "Webhooks", words: "incoming webhook url token ci sentry form funnel" }, // i18n-ignore
   { section: "webhooks", label: "New webhook URL", group: "Webhooks", words: "secret url token copy curl" }, // i18n-ignore
+  { section: "webhooks", label: "Active webhooks", group: "Webhooks", words: "list revoke active tokens" }, // i18n-ignore
   { section: "webhooks", label: "New webhook", group: "Active webhooks", words: "add new create incoming webhook token", find: "Active webhooks" }, // i18n-ignore
-  { section: "webhooks", label: "Create webhook", group: "Active webhooks", words: "add new incoming webhook token form", find: "Active webhooks" }, // i18n-ignore
+  { section: "webhooks", label: "No incoming webhooks yet", group: "Active webhooks", words: "empty off" }, // i18n-ignore
+  { section: "webhooks", label: "Create webhook", words: "add new incoming webhook token form", find: "Active webhooks" }, // i18n-ignore
   { section: "webhooks", label: "Name", group: "Create webhook", words: "webhook label title", find: "Active webhooks" }, // i18n-ignore
   { section: "webhooks", label: "Default folder", group: "Create webhook", words: "cwd directory path repo", find: "Active webhooks" }, // i18n-ignore
   { section: "webhooks", label: "May reply to existing tasks", group: "Create webhook", words: "reply taskId existing task allowReply link pull request deploy route same task", find: "Active webhooks" }, // i18n-ignore
   { section: "webhooks", label: "Secret token", group: "Create webhook", words: "generate create token key", find: "Active webhooks" }, // i18n-ignore
-  { section: "webhooks", label: "Active webhooks", group: "Webhooks", words: "list revoke active tokens" }, // i18n-ignore
-  { section: "webhooks", label: "No incoming webhooks yet", group: "Active webhooks", words: "empty off" }, // i18n-ignore
 ];
 
 /** The connectors one click adds (Connectors page): "slack" finds Slack. */

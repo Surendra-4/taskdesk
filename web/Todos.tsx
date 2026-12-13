@@ -414,6 +414,7 @@ function NewGroupInput({ onDone, onError }: { onDone: (g: TodoGroup | null) => v
       onBlur={save}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if (e.nativeEvent.isComposing) return;
         if (e.key === "Enter") save();
         if (e.key === "Escape") onDone(null);
       }}

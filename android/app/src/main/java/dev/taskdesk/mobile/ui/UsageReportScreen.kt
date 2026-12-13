@@ -54,11 +54,27 @@ import kotlinx.coroutines.delay
  *  the breakdowns (GET /api/usage, read only; picking an account's plan stays on the web). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun UsageReportScreen(load: suspend (Int) -> UsageSummary, onBack: () -> Unit, onOpenTask: (String) -> Unit) {
+fun UsageReportScreen(
+    load: suspend (Int) -> UsageSummary,
+    onBack: () -> Unit,
+    onOpenTask: (String) -> Unit,
+    /** Limits: the Claude accounts with their 5-hour and weekly windows (GET /api/accounts, the web's Limits). */
+    loadAccounts: (suspend () -> List<dev.taskdesk.mobile.api.AccountUsage>)? = null,
+) {
     val p = LocalPalette.current
     var days by rememberSaveable { mutableIntStateOf(7) }
     var s by remember { mutableStateOf<UsageSummary?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var accounts by remember { mutableStateOf<List<dev.taskdesk.mobile.api.AccountUsage>>(emptyList()) }
+    var details by rememberSaveable { mutableStateOf(false) }
+    // Limits: read again every minute while the page is open, as on the web.
+    LaunchedEffect(loadAccounts) {
+        val l = loadAccounts ?: return@LaunchedEffect
+        while (true) {
+            runCatching { l() }.onSuccess { a -> accounts = a.filter { it.usage != null && it.expired != true } }
+            delay(60_000)
+        }
+    }
     LaunchedEffect(days) {
         while (true) {
             val r = runCatching { load(days) }
@@ -72,7 +88,7 @@ fun UsageReportScreen(load: suspend (Int) -> UsageSummary, onBack: () -> Unit, o
         containerColor = p.bg,
         topBar = {
             TopAppBar(
-                title = { Text(tr("Cost"), fontWeight = FontWeight.SemiBold) },
+                title = { Text(tr(dev.taskdesk.mobile.SettingsTree.section("usage").key), fontWeight = FontWeight.SemiBold) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = p.bg),
             )
@@ -91,28 +107,25 @@ fun UsageReportScreen(load: suspend (Int) -> UsageSummary, onBack: () -> Unit, o
                 return@LazyColumn
             }
             item { Figures(sum) }
-            item { Section(tr("Per day")) { Daily(sum) } }
-            if (sum.scope == "all" && sum.people.size > 1) item { Section(tr("Per person")) { Bars(sum.people) { Color(0xff000000 or UsageRules.personColor(it)) } } }
-            if (sum.fees.isNotEmpty()) item { Section(tr("Subscriptions"), UsageRules.subscriptionNotes(sum)) { sum.fees.forEach { FeeLine(it) } } }
-            if (sum.paid.isNotEmpty()) item { Section(tr("Paid per use")) { Bars(sum.paid) } }
-            item { Section(tr("Per kind"), tr("Task turns: your tasks' own sessions. Workflow runs: scheduled runs.")) { Bars(sum.kinds) } }
-            item { Section(tr("Per category"), if (sum.classifying) tr("Sorting new tasks…") else tr("A small model on OpenRouter sorts each task once.")) { Bars(sum.categories) } }
-            item {
-                Section(tr("Why the limits fill fast")) {
-                    Line(tr("Opus and Fable"), tr("{share} of cost", "share" to UsageRules.pct(sum.stats.opusShare)))
-                    Line(tr("Calls above 400k context"), tr("{calls} of calls · {cost} of cost", "calls" to UsageRules.pct(sum.stats.over400kCalls), "cost" to UsageRules.pct(sum.stats.over400k)))
-                    Line(tr("Average context per call"), UsageRules.kTok(sum.stats.avgContext))
-                    Line(tr("Cache hits"), UsageRules.pct(sum.stats.cacheHit))
-                    Bars(UsageRules.contextRows(sum))
+            // The spec's blocks (web/settings.cases.json "usage"): Limits, Per day, Per person, Subscriptions, Pay-per-use
+            // costs, Most expensive tasks, then Details folded.
+            val U = dev.taskdesk.mobile.SettingsTree.Usage
+            if (accounts.isNotEmpty()) item {
+                Section(tr(U.LIMITS), tr("Claude has no daily limit: a 5-hour window that starts with your first message, and a weekly one. Until the time shown you can use all of it; then it starts again.")) {
+                    accounts.forEach { a ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(a.email, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (a.usage?.noFiveHour != true) UsageBar(tr("5 hours"), a.usage?.fiveHour?.pct, a.usage?.fiveHour?.resetsAt)
+                            UsageBar(tr("Week"), a.usage?.sevenDay?.pct, a.usage?.sevenDay?.resetsAt)
+                        }
+                    }
                 }
             }
-            if (sum.stats.parts != null) item {
-                Section(tr("What the cost pays for"), tr("A long session pays mostly for reading and writing its prompt cache, not for the answers.")) {
-                    Bars(UsageRules.costParts(sum))
-                    sum.stats.night?.let { Line(tr("Night work (00:00–07:00)"), UsageRules.pct(it)) }
-                }
-            }
-            item { Head2(tr("Top tasks")) }
+            item { Section(tr(U.PER_DAY)) { Daily(sum) } }
+            if (sum.scope == "all" && sum.people.size > 1) item { Section(tr(U.PER_PERSON)) { Bars(sum.people) { Color(0xff000000 or UsageRules.personColor(it)) } } }
+            if (sum.fees.isNotEmpty()) item { Section(tr(U.SUBSCRIPTIONS), UsageRules.subscriptionNotes(sum)) { sum.fees.forEach { FeeLine(it) } } }
+            if (sum.paid.isNotEmpty()) item { Section(tr(U.PAID_PER_USE)) { Bars(sum.paid) } }
+            item { Head2(tr(U.TOP_TASKS)) }
             items(sum.top, key = { "t-" + it.id }) { t ->
                 // An id with ":" is a session outside Taskdesk: nothing to open.
                 val open = !t.id.contains(":")
@@ -126,6 +139,32 @@ fun UsageReportScreen(load: suspend (Int) -> UsageSummary, onBack: () -> Unit, o
                     Text("$cat · ${t.why} · " + tr("{n} calls · {ctx} avg · {hits} cache hits", "n" to t.calls.toLong(), "ctx" to UsageRules.kTok(t.avgContext), "hits" to UsageRules.pct(t.cacheHit)), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                 }
                 HorizontalDivider(color = p.line, modifier = Modifier.padding(start = 16.dp))
+            }
+            // Details: folded, as the web's Advanced fold.
+            item {
+                Row(Modifier.fillMaxWidth().clickable { details = !details }.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr(U.DETAILS), style = MaterialTheme.typography.labelLarge, color = p.inkFaint, modifier = Modifier.weight(1f))
+                    Text(if (details) "▾" else "▸", color = p.inkFaint) // i18n-ignore: a fold arrow
+                }
+            }
+            if (details) {
+                item { Section(tr(U.PER_KIND), tr("Task turns: your tasks' own sessions. Workflow runs: scheduled runs.")) { Bars(sum.kinds) } }
+                item { Section(tr(U.PER_CATEGORY), if (sum.classifying) tr("Sorting new tasks…") else tr("A small model on OpenRouter sorts each task once.")) { Bars(sum.categories) } }
+                item {
+                    Section(tr(U.WHY_FAST)) {
+                        Line(tr("Opus and Fable"), tr("{share} of cost", "share" to UsageRules.pct(sum.stats.opusShare)))
+                        Line(tr("Calls above 400k context"), tr("{calls} of calls · {cost} of cost", "calls" to UsageRules.pct(sum.stats.over400kCalls), "cost" to UsageRules.pct(sum.stats.over400k)))
+                        Line(tr("Average context per call"), UsageRules.kTok(sum.stats.avgContext))
+                        Line(tr("Cache hits"), UsageRules.pct(sum.stats.cacheHit))
+                        Bars(UsageRules.contextRows(sum))
+                    }
+                }
+                if (sum.stats.parts != null) item {
+                    Section(tr(U.COST_PARTS), tr("A long session pays mostly for reading and writing its prompt cache, not for the answers.")) {
+                        Bars(UsageRules.costParts(sum))
+                        sum.stats.night?.let { Line(tr("Night work (00:00–07:00)"), UsageRules.pct(it)) }
+                    }
+                }
             }
             item { Spacer(Modifier.height(24.dp)) }
         }

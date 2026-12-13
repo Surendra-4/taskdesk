@@ -143,7 +143,7 @@ export function highlight(text: string, words: string[]): { text: string; hit: b
     const ch = String.fromCodePoint(cp);
     for (const c of norm(ch)) {
       flat += c;
-      from.push(i);
+      for (let k = 0; k < c.length; k++) from.push(i);
     }
     i += ch.length;
   }

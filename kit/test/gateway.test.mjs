@@ -878,6 +878,71 @@ test('a connector at "Asks you": not listed; without an approval only its tool l
   }
 })
 
+test('forged approval headers from a non-loopback address (e.g. Tailscale) are ignored for "Asks you" and protected connectors', async () => {
+  const { Readable } = await import('node:stream')
+  const { g } = await start(
+    {
+      asks: { type: 'stdio', command: process.execPath, args: [fakeServer], level: 'approval' },
+      priv: { type: 'stdio', command: 'x', protected: { provider: 'microsoft', email: 'a@b.example' } },
+    },
+    { runCommand: () => [process.execPath, protFake] },
+  )
+  const invoke = (remoteAddress, url, body, extraHeaders = {}) =>
+    new Promise((resolve, reject) => {
+      const payload = Buffer.from(JSON.stringify(body))
+      const req = Readable.from([payload])
+      req.method = 'POST'
+      req.url = url
+      req.headers = {
+        authorization: `Bearer ${TOKEN}`,
+        'content-type': 'application/json',
+        ...extraHeaders,
+      }
+      req.socket = { remoteAddress }
+      let status = 200
+      const chunks = []
+      const res = {
+        headersSent: false,
+        writeHead(code) {
+          status = code
+          this.headersSent = true
+        },
+        end(chunk) {
+          if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))
+          resolve({ status, json: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
+        },
+        destroy(err) {
+          reject(err ?? new Error('destroyed'))
+        },
+      }
+      g.servers[0].emit('request', req, res)
+    })
+  try {
+    const forged = {
+      'x-taskdesk-grant': 'grant_forged01',
+      'x-taskdesk-grant-token': 'k'.repeat(40),
+      'x-taskdesk-grant-mode': 'write',
+      'x-taskdesk-grant-expires': String(Date.now() + 60_000),
+    }
+    const call = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'echo', arguments: { text: 'hi' } } }
+    // From a Tailscale peer: forged approval headers must be ignored for "Asks you" connectors.
+    const asksRemote = await invoke('100.64.0.5', '/u/alice/mcp/asks', call, forged)
+    assert.match(asksRemote.json.error?.message ?? '', /asks you first/)
+    // From a Tailscale peer: forged approval headers must also be ignored for protected connectors.
+    const privRemote = await invoke('100.64.0.5', '/u/alice/mcp/priv', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'peek', arguments: {} } }, forged)
+    assert.match(privRemote.json.error?.message ?? '', /asks you first/)
+    // From a Tailscale peer: /grant endpoint still returns 403.
+    const grantRemote = await invoke('100.64.0.5', '/u/alice/grant', { id: 'grant_forged01' })
+    assert.equal(grantRemote.status, 403)
+    // From loopback: the same approval headers work on "Asks you".
+    const asksLocal = await invoke('127.0.0.1', '/u/alice/mcp/asks', call, forged)
+    assert.equal(asksLocal.json.error, undefined)
+    assert.ok(asksLocal.json.result)
+  } finally {
+    await g.close()
+  }
+})
+
 test('ensureToken: a server set up without a Mac makes its own gateway key, once; never without a gateway of its own', () => {
   let kept = null
   const store = { get: () => kept, set: v => (kept = v) }

@@ -141,20 +141,24 @@ struct EnvMapView: View {
     }
 
     private var footer: some View {
-        HStack {
-            ForEach([EnvMap.LinkState.use, .standby, .off], id: \.rawValue) { s in
-                HStack(spacing: 4) {
-                    Path { p in p.move(to: CGPoint(x: 0, y: 3)); p.addLine(to: CGPoint(x: 20, y: 3)) }
-                        .stroke(lineColor(s), style: StrokeStyle(lineWidth: 2, dash: s == .off ? [4, 3] : [])).frame(width: 20, height: 6)
-                    Text(tr(stateText(s))).font(.caption2).foregroundStyle(Palette.inkMuted)
+        VStack(spacing: 8) {
+            HStack(spacing: 14) {
+                ForEach([EnvMap.LinkState.use, .standby, .off], id: \.rawValue) { s in
+                    HStack(spacing: 4) {
+                        Path { p in p.move(to: CGPoint(x: 0, y: 3)); p.addLine(to: CGPoint(x: 20, y: 3)) }
+                            .stroke(lineColor(s), style: StrokeStyle(lineWidth: 2, dash: s == .off ? [4, 3] : [])).frame(width: 20, height: 6)
+                        Text(tr(stateText(s))).font(.caption2).foregroundStyle(Palette.inkMuted).lineLimit(1).fixedSize()
+                    }
                 }
+                Spacer(minLength: 0)
             }
-            Spacer()
-            Button { zoom(1 / 1.2) } label: { Image(systemName: "minus").frame(width: 32, height: 32) }.accessibilityLabel(tr("Zoom out"))
-            Button { zoom(1.2) } label: { Image(systemName: "plus").frame(width: 32, height: 32) }.accessibilityLabel(tr("Zoom in"))
-            Button { fit() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 32, height: 32) }.accessibilityLabel(tr("Fit the map"))
+            HStack(spacing: 8) {
+                Button { zoom(1 / 1.2) } label: { Image(systemName: "minus").frame(maxWidth: .infinity) }.accessibilityLabel(tr("Zoom out"))
+                Button { zoom(1.2) } label: { Image(systemName: "plus").frame(maxWidth: .infinity) }.accessibilityLabel(tr("Zoom in"))
+                Button { fit() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").frame(maxWidth: .infinity) }.accessibilityLabel(tr("Fit the map"))
+            }
+            .buttonStyle(.bordered).controlSize(.small).tint(Palette.inkMuted)
         }
-        .buttonStyle(.bordered).controlSize(.small).tint(Palette.inkMuted)
     }
 
     @ViewBuilder private var detail: some View {

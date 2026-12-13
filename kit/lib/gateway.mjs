@@ -21,7 +21,7 @@ import readline from 'node:readline'
 import { Readable } from 'node:stream'
 import { GATEWAY_TOKEN, asksFirst, offForAgents, secretsOf } from './connectors.mjs'
 import { BIN, CONFIG_DIR, NODE, fill, readJson, writeJson } from './util.mjs'
-import { dropGrantFiles, grantDir, grantEnv, grantOf, readCache, readOnlyTool, writeCache } from './protected.mjs'
+import { dropGrantFiles, grantDir, grantEnv, grantOf, isLoopback, readCache, readOnlyTool, writeCache } from './protected.mjs'
 import { signinState } from './signin.mjs'
 import { collect, defOf, exportCred, materialize } from './credseal.mjs'
 import { LINK_NAME, parseLink } from './vaultlink.mjs'
@@ -600,7 +600,7 @@ async function protectedCall(store, name, c, req, res, body, { locals, runComman
     return send(res, 400, rpcError(null, 'Parse error', -32700))
   }
   const list = Array.isArray(j) ? j : [j]
-  const grant = grantOf(req)
+  const grant = isLoopback(req) ? grantOf(req) : null
   const cache = readCache(store, name)
   const answer = async m => {
     if (m.id === undefined) return null
@@ -815,7 +815,7 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
     if (m[2] === 'connectors') return send(res, 200, { connectors: Object.entries(store.connectors()).filter(([, c]) => !offForAgents(c) && !asksFirst(c)).map(([n]) => n).sort() })
     // A sealed connector's credential for one approval (Taskdesk, server/vaultmcp.ts), loopback only.
     if (m[2] === 'grant') {
-      if (req.method !== 'POST' || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) return send(res, 403, { error: 'forbidden' })
+      if (req.method !== 'POST' || !isLoopback(req)) return send(res, 403, { error: 'forbidden' })
       const chunks = []
       for await (const ch of req) chunks.push(ch)
       try {
@@ -840,9 +840,9 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
     for await (const ch of req) chunks.push(ch)
     const body = Buffer.concat(chunks)
     if (c.protected) return protectedCall(store, name, c, req, res, body, { locals, runCommand })
-    // "Asks you" (asksFirst): without an approval's headers only initialize, ping and tools/list (the tool names, no
-    // data); with them the call runs as usual, with the key or sign-in the kit keeps (nothing is minted).
-    const grant = asksFirst(c) ? grantOf(req) : null
+    // "Asks you" (asksFirst): without an approval's headers (loopback only, from Taskdesk) only initialize, ping and
+    // tools/list (the tool names, no data); with them the call runs as usual, with the key or sign-in the kit keeps.
+    const grant = asksFirst(c) && isLoopback(req) ? grantOf(req) : null
     // Sealed: its sign-in is in the person's vault that asks, none here. A new sign-in since (Sign in again) is in the
     // clear here until Taskdesk seals it: that one is used as usual.
     const sealed = !!c.sealed && !exportCred(name, c, { dir: store.dir })

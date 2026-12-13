@@ -72,14 +72,23 @@ export function pickWebhookBase(o: { server: boolean; publicHosts: string[]; req
   return { url: `http://${o.rawHost || '127.0.0.1:5270'}`, public: false };
 }
 
+/** The request came in on the phone listener (mobile.ts MOBILE_PORT). */
+export function viaPhoneListener(req: http.IncomingMessage): boolean {
+  return req.socket?.localPort === Number(process.env.TASKDESK_MOBILE_PORT ?? 5272);
+}
+
 /** Base URL shown in Settings when copying a webhook URL, and whether it is reachable from the internet. */
 export function webhookBase(req: http.IncomingMessage): { url: string; public: boolean } {
   const cfg = meshConfig();
+  // Settings › Webhooks in the phone app comes through the phone listener (mobile.ts): its address (a Tailscale IP or
+  // 127.0.0.1 behind the network's node, port 5272) is not the server's web address, so the server's own names count.
+  const phone = viaPhoneListener(req);
+  const hosts = publicHosts();
   return pickWebhookBase({
     server: isServer(),
-    publicHosts: publicHosts(),
-    requestHost: requestHost(req),
-    rawHost: typeof req.headers.host === 'string' && req.headers.host.trim() ? req.headers.host.trim() : null,
+    publicHosts: hosts,
+    requestHost: phone ? (hosts[0] ?? null) : requestHost(req),
+    rawHost: phone ? null : typeof req.headers.host === 'string' && req.headers.host.trim() ? req.headers.host.trim() : null,
     mesh: { name: process.env.TASKDESK_MESH_NAME?.trim() || null, control: cfg?.control ?? null },
   });
 }

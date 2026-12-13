@@ -391,6 +391,10 @@ struct SettingsView: View {
     @State private var serverUpdate: ServerUpdate?
     /// SERVER = DESKTOP = MOBILE: set when this app is not on the server's channel (server/track.ts).
     @State private var track: TrackReport?
+    /// The side products' switches and use: Chat apps shows while the personal assistant is on and a messenger is offered.
+    @State private var facts: FeatureFacts?
+    /// Keys that need the person (a missing value, a failed check), for the Keys row.
+    @State private var keysNeed = 0
     @Environment(\.dismiss) private var dismiss
 
     /// In the Settings tab of the list (its own stack is the list's): a large title and no Done.
@@ -423,6 +427,8 @@ struct SettingsView: View {
         .task { if Host.isServer, let api = store.api { mac = try? await api.mac() } }
         .task { if Host.isServer, !isDemo, let api = store.api { serverUpdate = try? await api.serverUpdate() } }
         .task { if !isDemo, let api = store.api { track = try? await api.track() } }
+        .task { if !isDemo, let api = store.api { facts = try? await FeatureFacts.load(api) } }
+        .task { if !isDemo, let api = store.api { keysNeed = (try? await api.secretsNeeds()) ?? 0 } }
         .navigationDestination(isPresented: $showBehavior) { BehaviorView() }
         .navigationDestination(isPresented: $showEnvironments) { DevicesView() }
         .navigationDestination(isPresented: $showProfile) { ProfileView() }
@@ -438,6 +444,14 @@ struct SettingsView: View {
         case "connectors": return store.pairing != nil && !isDemo
         // Only when the server has protected connectors or website logins (older servers: always).
         case "passwords": return store.showProtected
+        // The pages below talk to the server; the demo has none of their calls.
+        case "features", "memory", "secrets", "webhooks": return store.pairing != nil && !isDemo
+        // Like the web: only while the personal assistant is on and this server offers a messenger.
+        case "chats": return !isDemo && facts.map { !ChatApp.list($0).isEmpty } == true
+        // The server browser; a single computer's agents use that computer's own Chrome, set up there.
+        case "browser": return Host.isServer && !isDemo
+        // Admins of a shared server only (GET/POST /api/people-admin refuse everyone else).
+        case "people": return store.multiplayer && store.me?.admin == true && !isDemo
         default: return true
         }
     }
@@ -481,6 +495,38 @@ struct SettingsView: View {
             NavigationLink { UsageReportView() } label: { rowLabel(e) }
         case "care":
             NavigationLink { CareView() } label: { rowLabel(e) }
+        case "features":
+            NavigationLink { FeaturesView() } label: { rowLabel(e) }
+        case "memory":
+            NavigationLink { MemoryView() } label: { rowLabel(e) }
+        case "chats":
+            NavigationLink { ChatAppsView() } label: {
+                let apps = facts.map(ChatApp.list) ?? []
+                let linked = apps.filter { $0.state == tr("Linked") }.count
+                HStack {
+                    Label(tr(e.key), systemImage: e.icon)
+                    Spacer()
+                    if apps.contains(where: \.warn) {
+                        Text(tr("Needs you")).font(.caption.weight(.semibold)).foregroundStyle(.red)
+                    } else if linked > 0 {
+                        Text(tr("{n} linked", ["n": linked])).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        case "secrets":
+            NavigationLink { SecretsView() } label: {
+                HStack {
+                    Label(tr(e.key), systemImage: e.icon)
+                    Spacer()
+                    if keysNeed > 0 { Text(tr("{n} need you", ["n": keysNeed])).font(.caption.weight(.semibold)).foregroundStyle(.red) }
+                }
+            }
+        case "webhooks":
+            NavigationLink { WebhooksView() } label: { rowLabel(e) }
+        case "browser":
+            NavigationLink { AgentBrowserView() } label: { rowLabel(e) }
+        case "people":
+            NavigationLink { PeopleView() } label: { rowLabel(e) }
         default:
             EmptyView()
         }

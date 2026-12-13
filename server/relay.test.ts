@@ -154,7 +154,7 @@ test('RelayChild: attach exit 75 sets gone, while a relayed child exiting 75 doe
   const c1 = new RelayChild(p1 as never, { from: 42, proto: 'jsonrpc', stopUnit: () => {} });
   const end1 = exited(c1);
   p1.stderr.write('taskdesk-relay: the session is gone\n');
-  p1.emit('exit', RELAY_GONE, null);
+  p1.emit('close', RELAY_GONE, null);
   assert.equal(await end1, RELAY_GONE);
   assert.equal(c1.gone, true);
 
@@ -162,7 +162,7 @@ test('RelayChild: attach exit 75 sets gone, while a relayed child exiting 75 doe
   const c2 = new RelayChild(p2 as never, { from: 42, proto: 'jsonrpc', stopUnit: () => {} });
   const end2 = exited(c2);
   p2.stdout.write(`\0x ${RELAY_GONE}\n`);
-  p2.emit('exit', 0, null);
+  p2.emit('close', 0, null);
   assert.equal(await end2, RELAY_GONE);
   assert.equal(c2.gone, false, 'exit 75 from the relayed child itself is not a gone relay');
 });
@@ -206,7 +206,7 @@ test('RelayChild: open control requests, replay first without moving the offset,
   assert.equal(stops, 1);
   const end = exited(c);
   p.stdout.write('\0x 7\n');
-  p.emit('exit', 0, null);
+  p.emit('close', 0, null);
   assert.equal(await end, 7, 'the exit code of Claude Code, not of the attach');
 });
 
@@ -231,7 +231,7 @@ test('RelayChild: a detach neither ends the unit nor sends eof; held lines are n
   assert.ok(!written.join('').includes('\0eof'));
   let exitEvents = 0;
   c.on('exit', () => exitEvents++);
-  p.emit('exit', 0, null);
+  p.emit('close', 0, null);
   assert.equal(exitEvents, 0, 'the SDK does not see an end');
 });
 
@@ -385,4 +385,22 @@ test('relay: a last line without a newline keeps the frames after it: the exit c
   assert.equal(late.code, 3);
   assert.deepEqual(late.got, ['not signed in']);
   assert.ok(late.errs.includes('oops'), 'stderr after the last line');
+});
+
+test('RelayChild: waits for close so stdout and frames arriving after exit are not dropped', async () => {
+  // Real child_process emits 'exit' before stdout finishes draining ('close').
+  const p = fakeProc();
+  const errs: string[] = [];
+  const c = new RelayChild(p as never, { from: 0, proto: 'jsonrpc', onStderr: (d) => errs.push(d), stopUnit: () => {} });
+  const got = lines(c);
+  const end = exited(c);
+  p.stdout.write('{"id":1,"res');
+  p.emit('exit', 0, null);
+  p.stdout.write('ult":{"ok":true}}\n\0e "late err"\n\0x 3\n');
+  p.emit('close', 0, null);
+  assert.equal(await end, 3);
+  assert.deepEqual(got, ['{"id":1,"result":{"ok":true}}']);
+  assert.deepEqual(errs, ['late err']);
+  assert.equal(c.offset, Buffer.byteLength('{"id":1,"result":{"ok":true}}\n'));
+
 });

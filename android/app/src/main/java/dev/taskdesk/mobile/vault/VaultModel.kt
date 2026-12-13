@@ -77,6 +77,11 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
 
     private val api: Api? get() = pairing.value?.let(::Api)
 
+    /** A plain call of the Settings pages on this model (Your computer, Passwords and keys): the same routes as the web
+     *  (/api/settings/personal, /api/chromebridge, /api/import-computer, /api/passwords). */
+    suspend fun raw(path: String, method: String = "GET", body: Map<String, Any?>? = null, long: Boolean = false): String =
+        (api ?: throw IllegalStateException(tr("Not connected"))).call(path, method, body, long)
+
     /** The Mac guard key's public half, when this phone has one (to tell whether the computer's paired phone is this one). */
     val myGuardKey = MutableStateFlow(GuardKey.existingPublicKey())
 

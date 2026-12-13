@@ -56,6 +56,22 @@ const formatOf = (body: Record<string, unknown>) =>
   typeof body.format === 'string' && FORMATS.some((f) => f.id === body.format) ? (body.format as ImportFormat) : undefined;
 const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
+/** POSIX shell guard: must be a regular non-symlink file whose real resolved path is not under Taskdesk's own folders. */
+const POSIX_SAFE_FILE = (fileExpr: string) =>
+  `f=${fileExpr}; [ -f "$f" ] && [ ! -L "$f" ] || { echo "not a file" >&2; exit 2; }; real=$(cd -P -- "$(dirname -- "$f")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename -- "$f")") || { echo "not a file" >&2; exit 2; }; case "$(printf '%s' "$real" | tr '[:upper:]' '[:lower:]')" in */.taskdesk|*/.taskdesk/*|*/taskdesk|*/taskdesk/*) echo "Taskdesk's own files stay on the computer" >&2; exit 4 ;; esac`;
+
+/** Shell script that reads an export file on a macOS/Linux computer after verifying it is not a symlink or inside Taskdesk's own folders. */
+export function macReadScript(p: string, maxBytes = MAX_FILE): string {
+  const file = p.startsWith('~/') ? `"$HOME"/${sq(p.slice(2))}` : sq(p);
+  return `${POSIX_SAFE_FILE(file)}; [ "$(wc -c < "$real")" -le ${maxBytes} ] || { echo "larger than 30 MB" >&2; exit 3; }; cat -- "$real"`;
+}
+
+/** Shell script that moves a verified export file to Trash on a macOS/Linux computer. */
+export function macTrashScript(p: string): string {
+  const file = p.startsWith('~/') ? `"$HOME"/${sq(p.slice(2))}` : sq(p);
+  return `${POSIX_SAFE_FILE(file)}; if [ -d "$HOME/.Trash" ]; then mv -- "$real" "$HOME/.Trash/$(date +%s)-$(basename -- "$real")"; elif command -v gio >/dev/null 2>&1; then gio trash -- "$real"; else exit 4; fi`;
+}
+
 /** The export file on the person's paired computer (`macPath`, absolute or ~/…), read as bytes over the computer channel. */
 // An agent reads a file there only where it may run commands without asking (like run_on_mac without a card).
 export async function readMacFile(person: string | null, taskId: string, macPath: unknown, mac?: unknown, agent = false): Promise<{ name: string; data: Buffer }> {
@@ -77,8 +93,7 @@ export async function readMacFile(person: string | null, taskId: string, macPath
     }
   }
   if (!(p.startsWith('/') || p.startsWith('~/'))) throw new Error('macPath: an absolute path on the computer (or ~/…).');
-  const file = p.startsWith('~/') ? `"$HOME"/${sq(p.slice(2))}` : sq(p);
-  const script = `f=${file}; [ -f "$f" ] || { echo "not a file" >&2; exit 2; }; [ "$(wc -c < "$f")" -le ${MAX_FILE} ] || { echo "larger than 30 MB" >&2; exit 3; }; cat -- "$f"`;
+  const script = macReadScript(p);
   const r = await execOnMac(person, { script, cwd: '~', taskId, label: `read ${p} for a password import`, timeoutMs: 120_000, maxBytes: MAX_FILE, mac: m.id });
   if (r.code !== 0) throw new Error(`Could not read ${p} on the computer: ${r.err.trim().split('\n').pop() || `exit ${r.code}`}.`);
   return { name: p.split('/').pop() || 'export', data: r.out };
@@ -90,9 +105,9 @@ async function trashMacFile(person: string | null, taskId: string, macPath: stri
   const m = resolveMac(person, typeof mac === 'string' ? mac : null);
   if (!m.ok || !m.online) return 'the computer is not connected';
   const p = macPath.trim();
+  if (OWN_FILES.test(p)) return 'Taskdesk\'s own files stay on the computer';
   if (computerPlatform(person, m.id) === 'windows') return recycleWindowsFile({ person, taskId, mac: m.id, by: `move ${p} to the Recycle Bin after the password import` }, p).catch((e) => (e as Error).message);
-  const file = p.startsWith('~/') ? `"$HOME"/${sq(p.slice(2))}` : sq(p);
-  const script = `f=${file}; [ -f "$f" ] || exit 2; if [ -d "$HOME/.Trash" ]; then mv -- "$f" "$HOME/.Trash/$(date +%s)-$(basename -- "$f")"; elif command -v gio >/dev/null 2>&1; then gio trash -- "$f"; else exit 4; fi`;
+  const script = macTrashScript(p);
   const r = await execOnMac(person, { script, cwd: '~', taskId, label: `move ${p} to the Trash after the password import`, timeoutMs: 60_000, maxBytes: 4096, mac: m.id });
   return r.code === 0 ? null : r.code === 4 ? 'no Trash on that computer' : `exit ${r.code}`;
 }

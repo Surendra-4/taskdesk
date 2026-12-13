@@ -1486,6 +1486,18 @@ export function InboxThreadPane(props: {
   const outbox = useOutbox();
   // The thread's Gmail labels (STARRED, Label_…) from the mail read, changed at once by S and L; and their names.
   const [labels, setLabels] = useState<Set<string> | null>(null);
+  // The conversation on screen: a star or label that changes later (Z, a failure) after J/K changes only its own.
+  const shownId = useRef(id);
+  shownId.current = id;
+  const toggleLabel = useCallback((thread: string, lid: string, on: boolean) => {
+    if (shownId.current !== thread) return;
+    setLabels((l) => {
+      const n = new Set(l ?? []);
+      if (on) n.add(lid);
+      else n.delete(lid);
+      return n;
+    });
+  }, []);
   const [labelNames, setLabelNames] = useState<MailLabel[]>([]);
   const [labeling, setLabeling] = useState(false);
   const [details, setDetails] = useState<string | null>(null);
@@ -1748,20 +1760,14 @@ export function InboxThreadPane(props: {
   const star = useCallback(() => {
     if (!t || !labels) return;
     const on = !labels.has("STARRED");
-    const set = (v: boolean) =>
-      setLabels((l) => {
-        const n = new Set(l ?? []);
-        if (v) n.add("STARRED");
-        else n.delete("STARRED");
-        return n;
-      });
+    const set = (v: boolean) => toggleLabel(t.id, "STARRED", v);
     set(on);
     const name = quote(t.subject || who(t));
     flash(on ? tr("Starred") : tr("Star removed"), { undo: true });
     undoable(on ? tr("Starred {name}", { name }) : tr("Unstarred {name}", { name }), () => api.inboxGmail(t.id, on ? "star" : "unstar"), () => (set(!on), api.inboxGmail(t.id, on ? "unstar" : "star"))).catch(
       (e: Error) => (set(!on), flash(e.message)),
     );
-  }, [t, labels, flash, tr]);
+  }, [t, labels, flash, tr, toggleLabel]);
   // #: into Gmail's trash and out of the Inbox (Z brings it back from the trash).
   const trash = useCallback(() => {
     if (!t) return;
@@ -1780,13 +1786,7 @@ export function InboxThreadPane(props: {
   const setLabel = useCallback(
     (lid: string, add: boolean) => {
       if (!t) return;
-      const set = (v: boolean) =>
-        setLabels((l) => {
-          const n = new Set(l ?? []);
-          if (v) n.add(lid);
-          else n.delete(lid);
-          return n;
-        });
+      const set = (v: boolean) => toggleLabel(t.id, lid, v);
       set(add);
       const name = labelNames.find((l) => l.id === lid)?.name ?? "";
       undoable(
@@ -1795,7 +1795,7 @@ export function InboxThreadPane(props: {
         () => (set(!add), api.inboxGmail(t.id, "labels", add ? { remove: [lid] } : { add: [lid] })),
       ).catch((e: Error) => (set(!add), flash(e.message)));
     },
-    [t, flash, tr, labelNames],
+    [t, flash, tr, labelNames, toggleLabel],
   );
   const openLabels = useCallback(() => {
     setLabeling(true);

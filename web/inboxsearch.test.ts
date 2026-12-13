@@ -101,6 +101,9 @@ test("highlight and snippetOf: the found words marked, accents too", () => {
   assert.deepEqual(highlight("Café Müller", ["muller"]), [{ text: "Café ", hit: false }, { text: "Müller", hit: true }]);
   assert.deepEqual(highlight("Preis price", ["price"]), [{ text: "Preis ", hit: false }, { text: "price", hit: true }]);
   assert.deepEqual(highlight("abc", []), [{ text: "abc", hit: false }]);
+  // An emoji before the match does not shift the marked text.
+  assert.deepEqual(highlight("😀 café time", ["cafe"]), [{ text: "😀 ", hit: false }, { text: "café", hit: true }, { text: " time", hit: false }]);
+  assert.deepEqual(highlight("a 😀 b cafe", ["cafe"]), [{ text: "a 😀 b ", hit: false }, { text: "cafe", hit: true }]);
   assert.deepEqual(marksOf(parseSearch("price from:jane from:me is:unread")), ["price", "jane"]);
   const t = th("a", { messages: [{ id: "1", from: "J", at: 1, text: `${"word ".repeat(30)}the contract is ready` }, { id: "2", from: "J", at: 2, text: "thanks" }] });
   const sn = snippetOf(t, ["contract"])!;

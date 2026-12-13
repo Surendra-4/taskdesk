@@ -15,7 +15,7 @@ import path from 'node:path';
 import { MEDIA_MAX, readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
-import { botTaken, claimCode, clip, dropCodes, inOrder, inbound, keyOf, linkCode, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
+import { botTaken, claimCode, clip, dropCodes, inOrder, inbound, keyOf, linkCode, ownWords, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
 
 /** `names`: how each allowed user is called ("Ada Lovelace"), shown next to their id in Settings. */
 type Config = { allow: string[]; names?: Record<string, string>; chatId: string | null; bot: string | null; botUserId: string | null; team: string | null; teamName: string | null; appId: string | null };
@@ -340,7 +340,7 @@ async function handle(person: string | null, token: string, env: Envelope) {
   files.write(person, { chatId: ev.channel });
   if (who === 'joined') {
     void rememberName(person, token, ev.user!);
-    return say(person, 'Linked. This chat is your Taskdesk agent now. Write to start. /taskdesk help shows the commands.', [], { via: slackChannel });
+    return say(person, ownWords(person, 'Linked. This chat is your Taskdesk agent now. Write to start. /taskdesk help shows the commands.'), [], { via: slackChannel });
   }
   let audio: Buffer | undefined;
   const got: string[] = [];

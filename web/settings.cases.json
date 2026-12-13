@@ -5,22 +5,22 @@
   "sections": [
     { "id": "behavior", "label": "Tasks and replies", "group": "Preferences", "on": ["web", "ios", "android"] },
     { "id": "voice", "label": "Dictation", "group": "Preferences", "on": ["web", "ios", "android"] },
-    { "id": "features", "label": "Optional features", "group": "Preferences", "on": ["web"], "why": "later" },
+    { "id": "features", "label": "Optional features", "group": "Preferences", "on": ["web", "ios", "android"] },
     { "id": "accounts", "label": "AI models", "group": "AI", "on": ["web", "ios", "android"] },
-    { "id": "memory", "label": "Memory", "group": "AI", "on": ["web"], "why": "later" },
-    { "id": "chats", "label": "Chat apps", "group": "AI", "on": ["web"], "why": "later" },
+    { "id": "memory", "label": "Memory", "group": "AI", "on": ["web", "ios", "android"] },
+    { "id": "chats", "label": "Chat apps", "group": "AI", "on": ["web", "ios", "android"] },
     { "id": "connectors", "label": "Connectors", "group": "Access", "on": ["web", "ios", "android"] },
     { "id": "passwords", "label": "Passwords and keys", "group": "Access", "on": ["web", "ios", "android"] },
-    { "id": "secrets", "label": "Keys", "group": "Access", "on": ["web"], "why": "later" },
-    { "id": "webhooks", "label": "Webhooks", "group": "Access", "on": ["web"], "why": "later" },
-    { "id": "browser", "label": "Agent browser", "group": "Access", "on": ["web"], "why": "later" },
+    { "id": "secrets", "label": "Keys", "group": "Access", "on": ["web", "ios", "android"] },
+    { "id": "webhooks", "label": "Webhooks", "group": "Access", "on": ["web", "ios", "android"] },
+    { "id": "browser", "label": "Agent browser", "group": "Access", "on": ["web", "ios", "android"] },
     { "id": "mac", "label": "Your computer", "group": "Devices", "on": ["web", "ios", "android"] },
     { "id": "places", "label": "Environments", "group": "Devices", "on": ["web", "ios", "android"] },
     { "id": "phone", "label": "Phone app", "group": "Devices", "on": ["web"], "why": "pairs a phone; the phone is the other end" },
     { "id": "general", "label": "Updates and system", "group": "Taskdesk", "on": ["web", "ios", "android"] },
     { "id": "usage", "label": "Usage and costs", "group": "Taskdesk", "on": ["web", "ios", "android"] },
     { "id": "care", "label": "Maintenance", "group": "Taskdesk", "on": ["web", "ios", "android"] },
-    { "id": "people", "label": "Team", "group": "Taskdesk", "on": ["web"], "why": "later" }
+    { "id": "people", "label": "Team", "group": "Taskdesk", "on": ["web", "ios", "android"] }
   ],
   "pages": {
     "profile": [
@@ -114,6 +114,154 @@
         { "label": "Keyboard shortcuts", "on": ["web"], "why": "keys on a keyboard" },
         { "label": "Welcome tour" },
         { "label": "Privacy policy", "on": ["web", "ios", "android"] }
+      ] }
+    ],
+    "features": [
+      { "title": "", "rows": [
+        { "label": "Developer" },
+        { "label": "Inbox" },
+        { "label": "Personal assistant" },
+        { "label": "Passwords" },
+        { "label": "Computer use" }
+      ] }
+    ],
+    "accounts": [
+      { "title": "", "rows": [
+        { "label": "Add provider", "on": ["web", "ios", "android"] },
+        { "label": "Preferred AI model" },
+        { "label": "Automatic choice prefers" },
+        { "label": "Priority of usage of subscriptions" }
+      ] },
+      { "title": "Claude", "rows": [], "on": ["web", "ios", "android"] }
+    ],
+    "memory": [
+      { "title": "", "rows": [
+        { "label": "How agents remember" }
+      ] },
+      { "title": "New note", "rows": [] },
+      { "title": "Notes", "rows": [] },
+      { "title": "Advanced", "rows": [
+        { "label": "Import from Claude Code" },
+        { "label": "Notes to clean up" },
+        { "label": "Trash" }
+      ] }
+    ],
+    "chats": [
+      { "title": "", "rows": [
+        { "label": "WhatsApp" },
+        { "label": "Telegram" },
+        { "label": "Slack" },
+        { "label": "Discord" },
+        { "label": "Email" }
+      ] }
+    ],
+    "connectors": [
+      { "title": "Needs you", "rows": [], "on": ["web", "ios", "android"] },
+      { "title": "Connected", "on": ["web", "ios", "android"], "rows": [
+        { "label": "Keys and tokens" }
+      ] },
+      { "title": "Connect a service", "rows": [], "on": ["web", "ios", "android"] },
+      { "title": "Asks for access", "rows": [], "on": ["ios", "android"], "why": "approvals happen on the phone" },
+      { "title": "Account access now", "rows": [], "on": ["ios", "android"], "why": "approvals happen on the phone" },
+      { "title": "Connectors that ask you", "rows": [], "on": ["ios", "android"], "why": "approvals happen on the phone" },
+      { "title": "Earlier", "rows": [{ "label": "Earlier accesses" }], "on": ["ios", "android"], "why": "approvals happen on the phone" }
+    ],
+    "passwords": [
+      { "title": "Your vaults", "on": ["web", "ios", "android"], "rows": [
+        { "label": "New vault" },
+        { "label": "Import" }
+      ] },
+      { "title": "Your devices", "rows": [
+        { "label": "Phone" },
+        { "label": "Computers" }
+      ] },
+      { "title": "Copy a connected vault in", "rows": [] },
+      { "title": "Connected password managers", "rows": [], "on": ["web", "ios", "android"] },
+      { "title": "Connect a password manager", "rows": [], "on": ["web", "ios", "android"] },
+      { "title": "Asks for a website login", "rows": [], "on": ["ios", "android"], "why": "approvals happen on the phone" },
+      { "title": "Website logins now", "rows": [], "on": ["ios", "android"], "why": "approvals happen on the phone" },
+      { "title": "Asks for an SMS code", "rows": [], "on": ["ios", "android"], "why": "approvals happen on the phone" },
+      { "title": "SMS codes", "rows": [], "on": ["ios", "android"], "why": "approvals happen on the phone" },
+      { "title": "Fill in other apps", "rows": [], "on": ["android"], "why": "the phone's own autofill service" }
+    ],
+    "secrets": [
+      { "title": "", "rows": [
+        { "label": "New key" }
+      ] },
+      { "title": "Needs you", "rows": [] },
+      { "title": "In use", "rows": [] },
+      { "title": "Agents and scripts", "rows": [] }
+    ],
+    "webhooks": [
+      { "title": "New webhook URL", "rows": [] },
+      { "title": "Active webhooks", "rows": [
+        { "label": "New webhook" }
+      ] },
+      { "title": "Create webhook", "rows": [
+        { "label": "Name" },
+        { "label": "Default folder" },
+        { "label": "May reply to existing tasks" },
+        { "label": "Secret token" }
+      ] }
+    ],
+    "browser": [
+      { "title": "", "rows": [{ "label": "Live view" }, { "label": "Network exit per site" }] },
+      { "title": "Sign out after each task", "rows": [{ "label": "Add a site" }] }
+    ],
+    "mac": [
+      { "title": "", "on": ["web", "ios", "android"], "rows": [
+        { "label": "Import from your computer" }
+      ] },
+      { "title": "Where tasks run", "on": ["web", "ios", "android"], "rows": [
+        { "label": "Use my computer for tasks" },
+        { "label": "Tasks on my computer at once" },
+        { "label": "Retry failed browser steps on my computer" },
+        { "label": "Closing your computer? Move its tasks here first", "on": ["web", "ios", "android"] }
+      ] },
+      { "title": "Security", "on": ["web", "ios", "android"], "rows": [
+        { "label": "Run on my computer without asking", "on": ["web", "ios", "android"] },
+        { "label": "Approve commands first", "on": ["web", "ios", "android"] },
+        { "label": "One approval lasts", "on": ["ios", "android"], "why": "approvals happen on the phone" },
+        { "label": "Your Chrome" },
+        { "label": "Website logins", "on": ["web", "ios", "android"] }
+      ] },
+      { "title": "Asks for your computer", "rows": [], "on": ["ios", "android"], "why": "approvals happen on the phone" },
+      { "title": "Computer access now", "rows": [], "on": ["ios", "android"], "why": "approvals happen on the phone" },
+      { "title": "Command history", "rows": [] }
+    ],
+    "places": [
+      { "title": "", "on": ["web", "ios", "android"], "rows": [
+        { "label": "Add environment", "on": ["web", "ios", "android"] }
+      ] },
+      { "title": "Server", "rows": [], "on": ["web", "ios", "android"] },
+      { "title": "My devices", "rows": [], "on": ["web", "ios", "android"] },
+      { "title": "Taskdesk network", "on": ["web", "ios", "android"], "rows": [
+        { "label": "Add a phone", "on": ["web", "ios", "android"] },
+        { "label": "Add a computer", "on": ["web", "ios", "android"] }
+      ] },
+      { "title": "SSH over the Taskdesk network", "rows": [], "on": ["web"], "why": "the desktop app reaches SSH through its own network helper" },
+      { "title": "Shared links", "rows": [] }
+    ],
+    "usage": [
+      { "title": "Limits", "rows": [] },
+      { "title": "Per day", "rows": [], "on": ["web", "ios", "android"] },
+      { "title": "Per person", "rows": [], "on": ["web", "ios", "android"] },
+      { "title": "Subscriptions", "rows": [], "on": ["web", "ios", "android"] },
+      { "title": "Pay-per-use costs", "rows": [], "on": ["web", "ios", "android"] },
+      { "title": "Most expensive tasks", "rows": [], "on": ["web", "ios", "android"] },
+      { "title": "Details", "on": ["web", "ios", "android"], "rows": [
+        { "label": "Per kind", "on": ["web", "ios", "android"] },
+        { "label": "Per category", "on": ["web", "ios", "android"] },
+        { "label": "Why the limits fill fast", "on": ["web", "ios", "android"] },
+        { "label": "What the cost pays for", "on": ["web", "ios", "android"] }
+      ] }
+    ],
+    "people": [
+      { "title": "People on this server", "rows": [] },
+      { "title": "Add a person", "rows": [
+        { "label": "Name" },
+        { "label": "Tailscale login" },
+        { "label": "Admin" }
       ] }
     ]
   }

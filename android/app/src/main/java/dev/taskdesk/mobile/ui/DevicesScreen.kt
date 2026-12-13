@@ -96,10 +96,9 @@ fun DevicesScreen(api: Api, me: Me? = null, route: String = "Internet", onBack: 
     }
     // A new device shows up here once it joined.
     LaunchedEffect(join) { while (join != null) { delay(4000); loadMesh() } }
-    // The code (or an error) shows at the top of the page, while its buttons sit below Places: scroll up to it, or
-    // the tap looks like it did nothing.
+    // An error shows at the top of the page: scroll up to it, or the tap looks like it did nothing.
     val list = rememberLazyListState()
-    LaunchedEffect(join, error) { if (join != null || error != null) list.animateScrollToItem(0) }
+    LaunchedEffect(error) { if (error != null) list.animateScrollToItem(0) }
 
     fun add(kind: String) = scope.launch {
         busy = true
@@ -109,7 +108,10 @@ fun DevicesScreen(api: Api, me: Me? = null, route: String = "Internet", onBack: 
         busy = false
     }
 
-    Page(tr("Environments"), onBack, list) {
+    val P = dev.taskdesk.mobile.SettingsTree.Places
+    // The spec's blocks (web/settings.cases.json "places"): Map or List with Add environment, in the list the server and My
+    // devices, then the Taskdesk network (Add a phone, Add a computer) and Shared links.
+    Page(tr(dev.taskdesk.mobile.SettingsTree.section("places").key), onBack, list) {
         error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
         join?.let { j ->
             item { Head(if (j.kind == "phone") tr("Scan it with the other phone's Taskdesk app") else tr("Paste it into the desktop app on the computer")) }
@@ -139,6 +141,7 @@ fun DevicesScreen(api: Api, me: Me? = null, route: String = "Internet", onBack: 
             }
         }
 
+        // Map or List, with Add environment (an admin), as the web's page head.
         item {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((mode, label) in listOf("map" to tr("Map"), "list" to tr("List"))) {
@@ -147,45 +150,46 @@ fun DevicesScreen(api: Api, me: Me? = null, route: String = "Internet", onBack: 
                 }
             }
         }
+        if (admin) item {
+            OutlinedButton(onClick = { placeName = ""; placeSsh = ""; addingPlace = true }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) { Text(tr(P.ADD_ENVIRONMENT)) }
+        }
+        val m = mesh
         if (viewMode == "map") {
             item { EnvMapView(places, admin, route, onDefault = { pl -> placeAction { api.defaultPlace(pl.id) } }, onRemove = { pl -> placeAction { api.removePlace(pl.id) } }) }
-            if (admin) item {
-                OutlinedButton(onClick = { placeName = ""; placeSsh = ""; addingPlace = true }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()) { Text(tr("Add a machine over SSH")) }
-            }
             item { Foot(if (admin) tr("Tap a machine for its details. An admin makes one the default for new tasks or removes one no task runs on.") else tr("An admin of the server adds machines and picks the default.")) }
         } else {
-        val placeList = places
-        val m = mesh
-        // The server (one per Taskdesk network), then My devices: every machine once, a computer that is both a device of the network and
-        // a place for tasks as one row (DeviceGroups.kt, web/devicegroups.cases.json).
-        val groups = placeList?.let { DeviceGroups.group(it, m?.devices ?: emptyList()) }
-        item { Head(tr("Server")) }
-        if (groups == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
-        else groups.server.forEach { pl -> item(key = "s-" + pl.id) { MachinePanel(pl, null, pl.name, admin, onDefault = { placeAction { api.defaultPlace(pl.id) } }, onRemovePlace = { removingPlace = pl }, onRemoveDevice = {}) } }
+            // The server (one per Taskdesk network), then My devices: every machine once, a computer that is both a device of the network and
+            // a place for tasks as one row (DeviceGroups.kt, web/devicegroups.cases.json).
+            val groups = places?.let { DeviceGroups.group(it, m?.devices ?: emptyList()) }
+            item { Head(tr(P.SERVER)) }
+            if (groups == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+            else groups.server.forEach { pl -> item(key = "s-" + pl.id) { MachinePanel(pl, null, pl.name, admin, onDefault = { placeAction { api.defaultPlace(pl.id) } }, onRemovePlace = { removingPlace = pl }, onRemoveDevice = {}) } }
 
-        item { Head(tr("My devices")) }
-        when {
-            groups == null || m == null -> item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
-            else -> {
+            item { Head(tr(P.MY_DEVICES)) }
+            if (groups == null || m == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+            else {
                 if (groups.rows.isEmpty()) item { Foot(if (m.on) tr("No device yet. Add your computer or a phone.") else tr("The Taskdesk network is off on this server. Devices reach it through Tailscale.")) }
                 groups.rows.forEach { r -> item(key = r.key) { MachinePanel(r.place, r.device, r.name, admin, onDefault = { r.place?.let { pl -> placeAction { api.defaultPlace(pl.id) } } }, onRemovePlace = { removingPlace = r.place }, onRemoveDevice = { removing = r.device }) } }
                 item {
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (m.on) Button(onClick = { add("desktop") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(tr("Add a computer")) }
-                        if (m.on) OutlinedButton(onClick = { add("phone") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(tr("Add a phone")) }
-                    }
-                }
-                item {
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (admin) OutlinedButton(onClick = { placeName = ""; placeSsh = ""; addingPlace = true }, modifier = Modifier.weight(1f)) { Text(tr("Add a machine over SSH")) }
-                        OutlinedButton(onClick = { scope.launch { checking = true; loadPlaces(fresh = true); loadMesh(); checking = false } }, enabled = !checking) { Text(if (checking) tr("Checking…") else tr("Check again")) }
-                    }
+                    OutlinedButton(onClick = { scope.launch { checking = true; loadPlaces(fresh = true); loadMesh(); checking = false } }, enabled = !checking, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Text(if (checking) tr("Checking…") else tr("Check again")) }
                 }
                 item { Foot(if (admin) tr("Make a machine the default for new tasks, or remove one no task runs on. Each device reaches only this server, never another person's devices.") else tr("An admin of the server adds machines and picks the default. Each device reaches only this server, never another person's devices.")) }
             }
         }
-        }
 
+        // Taskdesk network: a one-time code for a phone (QR code) or a computer (pasted into the desktop app), as the web's.
+        item { Head(tr(P.NETWORK)) }
+        when {
+            m == null -> item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+            !m.on -> item { Foot(tr("The Taskdesk network is off on this server. Devices reach it through Tailscale.")) }
+            else -> item {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { add("phone") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(tr(P.ADD_PHONE)) }
+                    OutlinedButton(onClick = { add("desktop") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(tr(P.ADD_COMPUTER)) }
+                }
+            }
+        }
+        sharedLinksBlock(api)
     }
 
     removingPlace?.let { pl ->

@@ -43,12 +43,24 @@ Title: a short title for the task list, 3 to 5 words, at most 38 characters so i
 Summary: one short sentence (max 25 words) that says what the task is. ${inLang}`;
 }
 
+/** A title without Markdown's marks, but with the same characters where they belong to the text: `user_id`, `C#`, `#123`,
+ *  `*.ts`. Code marks go, so do bold and italics around words and a heading's `#` at the start. */
+const unmark = (s: string) =>
+  s
+    .replace(/`/g, '')
+    .trim()
+    .replace(/^#+(?:\s+|$)/, '')
+    .replace(/(?<!\/)\*{2,}(?!\/)/g, '') // also a single one: the label before the title may have taken its partner
+    .replace(/(?<![\p{L}\p{N}*])\*(?=[^\s*])([^*]*[^\s*])\*(?![\p{L}\p{N}*])/gu, '$1')
+    .replace(/^(__?)(?=[^\s_])([^_]*\s[^_]*[^\s_])\1$/, '$2'); // only around the whole title: `__init__` is a name
+
 /** A model title cleaned for the list; '' when it is not usable. */
 export function cleanTitle(raw: string): string {
-  const t = raw
-    .replace(/^\s*(?:[-*•]|\d+[.)])?\s*(?:\*\*)?\s*(?:title|titel)\s*(?:\*\*)?\s*:\s*(?:\*\*)?/i, '')
-    .replace(IMAGE_REF, ' ')
-    .replace(/[*_`#]/g, '')
+  const t = unmark(
+    raw
+      .replace(/^\s*(?:[-*•]|\d+[.)])?\s*(?:\*\*)?\s*(?:title|titel)\s*(?:\*\*)?\s*:\s*(?:\*\*(?!\*))?/i, '')
+      .replace(IMAGE_REF, ' '),
+  )
     .trim()
     .replace(/^["'“„«]+|["'”“»]+$/g, '')
     .replace(/[.。]+$/, '')
