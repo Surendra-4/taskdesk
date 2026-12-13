@@ -72,6 +72,29 @@ test('import brings Claude Code memory in and points Claude Code at the store', 
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).autoMemoryDirectory, '~/.taskdesk/memory');
 });
 
+// The import names the second of two notes of one name `<name>--<project>`, longer than a slug's 60 characters: the
+// nightly curator merges and cleans such a note with memory_save and its name, and Settings › Memory opens it by name.
+test('memory_save and Settings › Memory reach a note with a long name from the import, and the save updates it in place', async () => {
+  const { z } = await import('zod');
+  const { taskdeskTools, callApi } = await import('./tools.ts');
+  const { LOCAL_CTX } = await import('./ctx.ts');
+  const name = 'feedback_integration_testing--users-alice-documents-projects-payments-service-backend';
+  assert.ok(name.length > 81, 'longer than a slug and than the names the route took before');
+  const memDir = path.join(dir, '.taskdesk', 'memory');
+  fs.mkdirSync(memDir, { recursive: true });
+  fs.writeFileSync(path.join(memDir, `${name}.md`), `---\nname: ${name}\ndescription: Run the integration tests against a real database\nmetadata:\n  type: feedback\n---\nReal database.\n\n**Why:** a mock hid a broken migration.\n`);
+  assert.equal((await callApi(LOCAL_CTX, 'GET', `/api/memory/notes/${name}`)).status, 200, 'Settings › Memory opens it');
+  const task = store.createTask({ prompt: 'p', cwd: dir, model: 'm' });
+  const tool = taskdeskTools(task.id, () => ({ ask: null, done: null }) as never).find((t) => t.name === 'memory_save')!;
+  // The arguments as the session's tool call checks them (runner.ts: z.object(shape).safeParse).
+  const args = z.object(tool.shape).safeParse({ name, type: 'feedback', description: 'Run the integration tests against a real database', body: 'Real database, also for payments.\n\n**Why:** a mock hid a broken migration.' });
+  assert.equal(args.success, true, args.success ? '' : args.error.message);
+  const r = await tool.handler(args.data!);
+  assert.notEqual(r.isError, true, JSON.stringify(r));
+  assert.deepEqual(fs.readdirSync(memDir).filter((f) => f.startsWith('feedback')), [`${name}.md`], 'no copy next to it');
+  assert.match(fs.readFileSync(path.join(memDir, `${name}.md`), 'utf8'), /also for payments/);
+});
+
 test('the day: the person\'s messages with the agent text before them, newest kept over the limit', () => {
   const t = store.createTask({ prompt: 'go', cwd: dir, model: 'opus', title: 'Deploy' });
   const since = Date.now() - 1000;

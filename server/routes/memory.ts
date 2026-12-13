@@ -11,7 +11,8 @@ import { getEvents, listTasks } from '../store.ts';
 import { privateMode } from '../private.ts';
 import type { SaveInput } from '../../kit/lib/memstore.mjs';
 
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+/** A note's file name without .md: also a long one from the import (`<name>--<project>`), up to 200 characters. */
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 
 export function register(router: Router) {
   router.add(async (ctx, req, res, url) => {

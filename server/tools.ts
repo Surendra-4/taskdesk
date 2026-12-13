@@ -1060,7 +1060,7 @@ function memoryTools(taskId: string, n: string): ToolDef[] {
       'memory_save',
       `Save one fact in ${n}'s memory, which every task and every model of ${n} shares. Use it when ${n} says to remember something, corrects you, confirms a non-obvious way of working, or tells you a lasting fact. One fact per note. Same name = update that note. A near duplicate of another note is refused with its name: update that one instead. Never secrets, never what the repository already records, never what only matters to this conversation.`,
       {
-        name: z.string().max(60).optional().describe('Short kebab-case name; give an existing name to update that note. Default: made from the description.'),
+        name: z.string().max(200).optional().describe("An existing note's name exactly as listed (also one like feedback_testing or user_role--<project>) updates that note; for a new note a short kebab-case name is made from it. Default: made from the description."),
         title: z.string().max(80).optional().describe('Title of its index line (default: from the name)'),
         type: z.enum(['user', 'feedback', 'project', 'reference']).describe(`user: who ${n} is, role, preferences. feedback: how you should work. project: ongoing work, goals, decisions. reference: where something is (URL, dashboard, ticket).`),
         description: z.string().min(1).max(200).describe('One line that says what the note is and when it matters (agents decide from it whether to read the note)'),
