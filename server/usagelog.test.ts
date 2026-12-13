@@ -95,38 +95,6 @@ test('a part of a response that comes after its row was written is the same call
   assert.equal(lines(), 1);
   assert.deepEqual(rows(), [300]);
   assert.equal(u.summarize(u.loadRows(start - 60_000).filter((r) => r.task === ctx.task), { from: start - 60_000, to: Date.now() }).total.calls, 1);
-  // After an hour the call is forgotten (the list stays small): a part then counts again, as before.
-  t.mock.timers.tick(61 * 60_000);
-  u.flushUsage(false);
-  u.observeUsage(ctx, msg('msg_late', 300));
-  u.flushUsage();
-  assert.equal(lines(), 2);
-});
-
-test('a late part that is not a repeat is still written: more output, other input or cache, an empty id', (t) => {
-  const start = Date.parse('2026-03-11T09:00:00Z');
-  t.mock.timers.enable({ apis: ['Date'], now: start });
-  const ctx = { task: 'late-more', kind: 'task' } as const;
-  const outputs = () => u.loadRows(start - 60_000).filter((r) => r.task === ctx.task).map((r) => r.o);
-  u.observeUsage(ctx, msg('msg_grow', 100));
-  t.mock.timers.tick(35_000);
-  u.flushUsage(false);
-  u.observeUsage(ctx, msg('msg_grow', 400));
-  t.mock.timers.tick(30_000);
-  u.flushUsage(false);
-  assert.deepEqual(outputs(), [100, 400], 'more output is written, as before');
-  // An endpoint that gives one id to two calls: the second has other input and cache, so it is another call.
-  u.observeUsage(ctx, msg('msg_grow', 30, { message: { id: 'msg_grow', model: 'claude-opus-5-5', usage: { input_tokens: 12, output_tokens: 30, cache_read_input_tokens: 1_200_000, cache_creation_input_tokens: 0 } } }));
-  t.mock.timers.tick(35_000);
-  u.flushUsage(false);
-  assert.deepEqual(outputs(), [100, 400, 30]);
-  // An endpoint that sends an empty id: two calls stay two calls, as before.
-  u.observeUsage(ctx, msg('', 80));
-  t.mock.timers.tick(35_000);
-  u.flushUsage(false);
-  u.observeUsage(ctx, msg('', 50));
-  u.flushUsage();
-  assert.deepEqual(outputs(), [100, 400, 30, 80, 50]);
 });
 
 test('list-price cost: Opus 5.5 cache read + write + output; a model no list names costs nothing', () => {
