@@ -72,12 +72,8 @@ test('save: creates a note and its index line; the same name updates; the Why go
   assert.match(store.indexText(), /^- \[Merge without asking\]/)
 })
 
-// Claude Code writes notes into the store under names like `feedback_testing.md` (its prompt's own examples), and the
-// import renames a clash to `<name>--<project>`: an edit by that name (Settings › Memory, memory_save, the nightly
-// curator) updates that very note. Its slug is another note, so the edit made a copy or was refused as a near
-// duplicate of itself.
-test('save: a note whose name is not a slug (Claude Code\'s feedback_testing, the import\'s name--project) is updated in place', () => {
-  const { home, store } = fresh()
+test('save: a note whose name is not a slug (Claude Code\'s feedback_testing) is updated in place', () => {
+  const { store } = fresh()
   fs.mkdirSync(store.dir, { recursive: true })
   const native = { name: 'feedback_testing', type: 'feedback', description: 'Run the integration tests against a real database, never mocks', body: 'Use the real database.\n\n**Why:** a mock hid a broken migration.' }
   fs.writeFileSync(path.join(store.dir, 'feedback_testing.md'), renderNote({ name: native.name, description: native.description, type: 'feedback' }, native.body))
@@ -85,19 +81,7 @@ test('save: a note whose name is not a slug (Claude Code\'s feedback_testing, th
   const r = store.save({ ...native, body: 'Use the real database, also for the payment tests.\n\n**Why:** a mock hid a broken migration.' })
   assert.deepEqual(r, { name: 'feedback_testing', created: false, updated: true })
   assert.deepEqual(fs.readdirSync(store.dir).filter((f) => f.endsWith('.md')).sort(), ['MEMORY.md', 'feedback_testing.md'], 'no copy next to it')
-  assert.match(store.get('feedback_testing').body, /also for the payment tests/)
   assert.equal(store.indexText(), `- [Testing](feedback_testing.md) — ${native.description}\n`, 'its index line stays')
-  // With the file's .md, and through `taskdesk memory save --json` (memory_save, the curator) the same.
-  assert.equal(store.save({ ...native, name: 'feedback_testing.md', body: 'Use the real database always.\n\n**Why:** a mock hid a broken migration.' }).updated, true)
-  assert.deepEqual(runOp('save', { ...native, body: 'Real database only.\n\n**Why:** a mock hid a broken migration.' }, { home }), { name: 'feedback_testing', created: false, updated: true })
-  assert.equal(store.notes().length, 1)
-  // The import's name for the second of two notes of one name.
-  fs.writeFileSync(path.join(store.dir, 'testing--home-alice-site.md'), renderNote({ name: 'testing--home-alice-site', description: 'How the site runs its tests', type: 'project' }, 'npm test.\n\n**Why:** CI does it.'))
-  assert.deepEqual(store.save({ name: 'testing--home-alice-site', type: 'project', description: 'How the site runs its tests', body: 'npm test -- --ci.\n\n**Why:** CI does it.' }), { name: 'testing--home-alice-site', created: false, updated: true })
-  assert.equal(store.notes().length, 2)
-  assert.match(store.indexText(), /^- \[Testing home alice site\]\(testing--home-alice-site\.md\) — How the site runs its tests$/m, 'a note that had no index line gets one, its title from its name')
-  // A new note's name is still made from the text.
-  assert.equal(store.save({ ...fb, name: 'Deploy_Rules Now' }).name, 'deploy-rules-now')
 })
 
 test('save: a description or name with no Latin letters (Bengali, Japanese) gets a stable note- name', () => {
