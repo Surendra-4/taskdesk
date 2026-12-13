@@ -147,21 +147,38 @@ const pending = new Map<string | symbol, Pending>();
  */
 const written = new Map<string, { i: number; cr: number; cw: number; o: number; at: number }>();
 const WRITTEN_KEEP_MS = 3_600_000;
+/** The response each task's main thread streams now, from its `message_start` to its `message_delta`. */
+const streaming = new Map<string, string>();
 let timer: NodeJS.Timeout | null = null;
 
 /** `provider`: the provider's kind (providers.ts); a Claude account ('claude' or none) is not written. */
 export type UsageCtx = { task?: string; person?: string; kind: UsageKind; account?: string | null; provider?: string };
 
-type AnyMsg = { type?: string; parent_tool_use_id?: string | null; message?: { id?: string; model?: string; usage?: Record<string, unknown> } };
+type AnyMsg = { type?: string; parent_tool_use_id?: string | null; message?: { id?: string; model?: string; usage?: Record<string, unknown> }; event?: { type?: string; message?: { id?: string }; usage?: { output_tokens?: number } } };
 
 /**
- * Notes the usage of one SDK message (only assistant messages carry it). One response comes as several messages
+ * Notes the usage of one SDK message (assistant messages carry it; where the turn streams, the response's
+ * message_delta brings the final output count). One response comes as several messages
  * (one per content block) with the same id: the row with the most output counts, written once the id is quiet; a
  * part that comes after that (within an hour) with the same usage adds no row. A subagent's message
  * (parent_tool_use_id) counts as kind "subagent".
  */
 export function observeUsage(ctx: UsageCtx, m: unknown): void {
   const msg = m as AnyMsg;
+  // The assistant messages carry the output count of the response's start. Where the turn streams (task turns and
+  // workflow runs, main thread), the final count comes last, in the response's message_delta, and replaces it.
+  if (msg?.type === 'stream_event') {
+    const thread = `${ctx.task ?? ''}\0${msg.parent_tool_use_id ?? ''}`;
+    const e = msg.event;
+    if (e?.type === 'message_start' && e.message?.id) streaming.set(thread, e.message.id);
+    if (e?.type === 'message_delta' && typeof e.usage?.output_tokens === 'number') {
+      const id = streaming.get(thread);
+      streaming.delete(thread);
+      const p = id ? pending.get(id) : undefined;
+      if (id && p && 'o' in p.row && e.usage.output_tokens > p.row.o) queueRow(id, { ...p.row, o: e.usage.output_tokens });
+    }
+    return;
+  }
   if (msg?.type !== 'assistant' || !msg.message?.usage) return;
   const model = msg.message.model ?? '';
   if (!model || model === '<synthetic>') return;
@@ -252,8 +269,10 @@ export function recordCodexUsage(ctx: UsageCtx, threadId: string, turnId: string
 export function flushUsage(all = true): void {
   const now = Date.now();
   const out = new Map<string, string[]>();
+  // A response that still streams waits for its final count (a long tool input streams for minutes), 10 min at most.
+  const open = new Set(streaming.values());
   for (const [k, p] of pending) {
-    if (!all && now - p.seen < 20_000) continue;
+    if (!all && (now - p.seen < 20_000 || (open.has(k as string) && now - p.seen < 600_000))) continue;
     pending.delete(k);
     if (typeof k === 'string' && k && 'o' in p.row) written.set(k, { i: p.row.i, cr: p.row.cr, cw: p.row.cw, o: p.row.o, at: now });
     const day = dayOf(p.row.t);

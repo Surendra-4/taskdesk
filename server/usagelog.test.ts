@@ -115,6 +115,21 @@ test('a part of a response that comes after its row was written is the same call
   assert.equal(u.summarize(u.loadRows(start - 60_000).filter((r) => r.task === ctx.task), { from: start - 60_000, to: Date.now() }).total.calls, 1);
 });
 
+test('a streamed response counts its final output from message_delta, also when its last part comes minutes later', (t) => {
+  const start = Date.parse('2026-03-12T09:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  const ctx = { task: 'final-out', kind: 'task' } as const;
+  const ev = (event: unknown) => ({ type: 'stream_event', parent_tool_use_id: null, event });
+  u.observeUsage(ctx, ev({ type: 'message_start', message: { id: 'msg_final' } }));
+  u.observeUsage(ctx, msg('msg_final', 3));
+  t.mock.timers.tick(5 * 60_000); // a long tool input streams
+  u.flushUsage(false);
+  u.observeUsage(ctx, msg('msg_final', 3));
+  u.observeUsage(ctx, ev({ type: 'message_delta', usage: { output_tokens: 500 } }));
+  u.flushUsage();
+  assert.deepEqual(u.loadRows(start - 60_000).filter((r) => r.task === ctx.task).map((r) => r.o), [500]);
+});
+
 test('list-price cost: Opus 5.5 cache read + write + output; a model no list names costs nothing', () => {
   const r = { m: 'claude-opus-5-5', i: 0, o: 1e6, cr: 1e6, cw: 1e6, c1: 0 };
   assert.equal(Math.round(u.costOf(r) * 100) / 100, 20 + 0.2 + 5);
