@@ -375,3 +375,13 @@ test("report_done keeps the agent's own follow-up reminder; one without a reply 
   store.updateTask(plain.id, { status: 'input', busy: false, pending: 'done' });
   assert.equal(store.getTask(plain.id)!.remindAt, null);
 });
+
+test("an error after the same turn's done report still ends the agent's own reminder", () => {
+  const until = Date.now() + H;
+  const t = newTask();
+  store.updateTask(t.id, { status: 'working', busy: true, pending: null, remindAt: until, remindThen: { reply: 'Try again' } });
+  store.updateTask(t.id, { pending: 'done' });
+  assert.equal(store.getTask(t.id)!.remindAt, until);
+  store.updateTask(t.id, { status: 'input', busy: false, pending: 'error' });
+  assert.equal(store.getTask(t.id)!.remindAt, null);
+});

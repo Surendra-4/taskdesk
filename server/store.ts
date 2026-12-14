@@ -679,7 +679,9 @@ export function updateTask(id: string, patch: Partial<Task>): Task | undefined {
   // the agent wakes up as planned then, the person is not needed.
   const result = (p: Task['pending'] | undefined) => p === 'done' || p === 'error';
   const followUp = patch.pending === 'done' && !!task.remindThen?.reply && !('remindThen' in patch);
-  if ('pending' in patch && result(patch.pending) && !result(task.pending) && task.remindAt && task.remindAt > now && !('remindAt' in patch) && !followUp) patch = { ...patch, remindAt: null };
+  // An error is new unless the task already shows one: one after the same turn's done report needs the person too.
+  const isNew = patch.pending === 'error' ? task.pending !== 'error' : !result(task.pending);
+  if ('pending' in patch && result(patch.pending) && isNew && task.remindAt && task.remindAt > now && !('remindAt' in patch) && !followUp) patch = { ...patch, remindAt: null };
   if (Array.isArray(patch.commands) && patch.commands.length) patch = { ...patch, commands: intern(patch.commands) };
   Object.assign(task, patch, { updatedAt: now });
   if (typeof patch.sessionId === 'string' && patch.sessionId) rememberOwnSession(patch.sessionId);
