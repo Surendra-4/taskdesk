@@ -543,3 +543,19 @@ test('side chats: never a merge pair with their own main task or a sibling; a co
   const out = s.onMainTasks([c('m', 's1'), c('s1', 's2'), c('s1', 'o'), c('m', 'o'), c('lone', 'o')], mainOf);
   assert.deepEqual(out.map((x) => [x.a, x.b]), [['m', 'o'], ['lone', 'o']]);
 });
+
+test('a side chat at work counts for its main task: its collision gets a card while the main task waits', () => {
+  for (const t of store.listTasks()) if (t.status !== 'archived') store.updateTask(t.id, { status: 'archived', busy: false });
+  const main = work('Plans page', wt);
+  const side = store.createTask({ prompt: 'Do: tests', cwd: wt, model: 'opus', title: 'Plans tests', owner: 'ann', sideOf: main.id });
+  const other = work('Checkout flow', wt);
+  store.updateTask(other.id, { createdAt: main.createdAt - 60_000, status: 'input', busy: false });
+  store.updateTask(main.id, { status: 'input', busy: false });
+  store.updateTask(side.id, { status: 'working', busy: true });
+  edit(side.id, path.join(wt, 'src/plans.ts'));
+  edit(other.id, path.join(wt, 'src/plans.ts'));
+  assert.equal(s.checkCollisions(Date.now() + 40 * 86_400_000), 1);
+  assert.deepEqual(cards(main.id).map((c) => c.proposal), [{ kind: 'merge', other: other.id }]);
+  assert.deepEqual(cards(side.id), []);
+  for (const t of [main, side, other]) store.updateTask(t.id, { status: 'archived', busy: false });
+});
