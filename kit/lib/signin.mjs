@@ -26,6 +26,15 @@ function update(name, change, dir) {
   return all[name] ?? {}
 }
 
+/** `taskdesk rename`: the max-age limit and the sign-in time go with the connector. */
+export function renameSignin(from, to, dir = CONFIG_DIR) {
+  const all = loadSignins(dir)
+  if (!all[from]) return
+  all[to] = all[from]
+  delete all[from]
+  writeJson(file(dir), all)
+}
+
 export const emailOf = c => c?.email ?? c?.env?.USER_GOOGLE_EMAIL
 
 /** A Google account whose sign-in lives in a token file here (not a protected one: that sign-in is on the iPhone). */

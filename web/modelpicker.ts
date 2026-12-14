@@ -9,6 +9,17 @@ export const favKey = (f: Fav) => `${f.provider}\u0000${f.model}`;
 
 export type PickRow = { kind: 'model'; provider: string; id: string; label: string; isDefault?: boolean; typed?: boolean; recent?: boolean } | { kind: 'more'; provider: string; open: boolean };
 
+/** The providers as a task on `place` sees them: one whose agent cannot run there (`places`, e.g. not installed on
+ *  the person's computer, server/agentready.ts) shows as not ready, with that reason as its status, so the rail dims
+ *  it and its tab says why. Without a place (or a reason) the list stays as it is. */
+export function forPlace<T extends Pick<ProviderStatus, 'ready' | 'status' | 'places'>>(providers: T[], place: string | null | undefined): T[] {
+  if (!place) return providers;
+  return providers.map((p) => {
+    const why = p.places?.[place];
+    return why ? { ...p, ready: false, status: why } : p;
+  });
+}
+
 /** Rows of a provider tab before "Show more" (T3 folds legacy models; we fold the long tail of big lists). */
 export const SHOWN = 8;
 const AUTO_ROW: PickRow = { kind: 'model', provider: 'auto', id: 'auto', label: 'Automatic' }; // i18n-ignore: translated where shown

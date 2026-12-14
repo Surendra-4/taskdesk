@@ -794,24 +794,25 @@ test('the uninstall hook takes the taskdesk:// handler back, like the sign-in en
 
 test('setup: a failed Update Now does not force-restart on a later background download', async () => {
   const { EventEmitter } = require('node:events');
+  const { until } = require('../server/testuntil.ts');
   const { setup } = require('./updater.cjs');
   const rel = {
     tag_name: 'desktop-edge',
     body: '<!-- desktop: desktop-v0.4.2 -->',
     assets: ['RELEASES', 'RELEASES-darwin-arm64.json', 'Taskdesk-darwin-arm64.zip', 'RELEASES-darwin-x64.json', 'Taskdesk-darwin-x64.zip'].map((name) => ({ name, size: 10 })),
   };
-  const make = () => {
+  const make = (current = '0.4.1', gate = null) => {
     let installs = 0;
     const autoUpdater = Object.assign(new EventEmitter(), {
       setFeedURL: () => {},
       checkForUpdates: () => {},
       quitAndInstall: () => { installs++; },
     });
-    const app = { getVersion: () => '0.4.1', getPath: () => os.tmpdir() };
+    const app = { getVersion: () => current, getPath: () => os.tmpdir() };
     const net = {
-      fetch: async (u) => ({ ok: true, status: 200, headers: new Headers(), json: async () => (u.endsWith('/releases/tags/desktop-edge') ? rel : [rel]) }),
+      fetch: async (u) => (await gate, { ok: true, status: 200, headers: new Headers(), json: async () => (u.endsWith('/releases/tags/desktop-edge') ? rel : [rel]) }),
     };
-    const u = setup({ app, autoUpdater, net, repo: 'o/r', isInstalled: true, channel: async () => 'edge', firstAfter: null, every: null, log: () => {} });
+    const u = setup({ app, autoUpdater, net, repo: 'o/r', isInstalled: true, channel: async () => 'edge', firstAfter: gate ? 0 : null, every: null, log: () => {} });
     return { u, autoUpdater, installs: () => installs };
   };
 
@@ -831,6 +832,16 @@ test('setup: a failed Update Now does not force-restart on a later background do
   assert.equal(b.u.state(), 'latest');
   b.autoUpdater.emit('update-downloaded');
   assert.equal(b.installs(), 0);
+
+  // Update Now while a background check runs that then finds nothing newer: that request ends with the check (#3120).
+  let open;
+  const d = make('0.4.2', new Promise((r) => (open = r)));
+  await until('background check waiting on GitHub', () => d.u.state() === 'checking');
+  assert.equal(await d.u.now(), 'downloading');
+  open();
+  await until('background check ends latest', () => d.u.state() === 'latest');
+  d.autoUpdater.emit('update-downloaded');
+  assert.equal(d.installs(), 0);
 
   // A successful Update Now still restarts once, then clears installWhenReady.
   const c = make();

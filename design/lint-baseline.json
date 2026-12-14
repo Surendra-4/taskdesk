@@ -68,8 +68,7 @@
     "button-raw": 3
   },
   "web/InboxPage.tsx": {
-    "button-raw": 2,
-    "control-raw": 3
+    "button-raw": 2
   },
   "web/Issues.tsx": {
     "button-raw": 2,
@@ -210,7 +209,7 @@
     "font-size-raw": 23,
     "radius-raw": 119,
     "selector-dup": 10,
-    "styles-rule": 2483,
+    "styles-rule": 2482,
     "z-index-raw": 29
   }
 }

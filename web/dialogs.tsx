@@ -26,6 +26,8 @@ import { ProviderCard, type KeyHint } from './ProviderCard.tsx';
 import { SetTitle } from './Settings.tsx';
 import { SubscriptionOrder, type OrderHandle } from './SubscriptionOrder.tsx';
 import { serverText, uiLocale, t, useT, whenAt } from './i18n.ts';
+import { useConfirm } from './ConfirmDialog.tsx';
+import { inOverlay } from './typing.ts';
 
 const inElectron = navigator.userAgent.includes('Electron');
 
@@ -207,7 +209,7 @@ export function AccountSwitch({
   const [active, setActive] = useState(0);
   const [choose, setChoose] = useState<ProviderStatus | null>(null);
   const [adding, setAdding] = useState(false);
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [confirmUi, ask] = useConfirm();
   const [accountsLoading, setAccountsLoading] = useState(true);
   const loading = accountsLoading || providersLoading;
   // Shared server: each person types their own provider key here (no terminal, no env file).
@@ -387,15 +389,14 @@ export function AccountSwitch({
     openTerminal(isNew ? tr('Add {email}: sign in in the browser, then ⇧A again', { email: email.trim() }) : tr('{email}: sign in again', { email }), () => api.loginAccount(email.trim()));
   };
 
-  // An account added with setup-token (the phone's Add account): ⌫ twice forgets it and its token. Instant: the row goes
-  // at once; a failure brings it back with the error. Was it the active one, new tasks use the computer's own login again.
-  const removeAccount = (a: Account) => {
-    const key = `acct:${a.email}`;
-    if (removing !== key) return setRemoving(key);
-    removeAccountNow(a);
-  };
+  // An account added with setup-token (the phone's Add account): ⌫ or Remove asks first, then forgets it and its token.
+  // Instant: the row goes at once; a failure brings it back with the error. Was it the active one, new tasks use the
+  // computer's own login again.
+  const accountNote = (a: Account) => `${tr('Its token is forgotten.')}${a.active ? ` ${tr("New tasks then use this computer's own login.")}` : ''}`;
+  const providerNote = (p: ProviderStatus) => (p.key ? tr('Its key stays on Settings › Passwords and keys › Keys.') : undefined);
+  const removeAccount = (a: Account) => void ask({ title: tr('Remove {name}?', { name: a.email }), body: accountNote(a), action: tr('Remove') }).then((yes) => yes && removeAccountNow(a));
+  const removeProvider = (p: ProviderStatus) => void ask({ title: tr('Remove {name}?', { name: p.name }), body: providerNote(p), action: tr('Remove') }).then((yes) => yes && removeProviderNow(p));
   const removeAccountNow = (a: Account) => {
-    setRemoving(null);
     setActive((i) => Math.max(0, i - 1));
     setAccounts((l) => l?.filter((x) => x.email !== a.email) ?? l);
     api
@@ -406,7 +407,6 @@ export function AccountSwitch({
   };
   // Instant: the card goes at once; a failure brings it back with the error.
   const removeProviderNow = (p: ProviderStatus) => {
-    setRemoving(null);
     setActive((i) => Math.max(0, i - 1));
     setProviders((l) => l.filter((x) => x.id !== p.id));
     api
@@ -465,13 +465,12 @@ export function AccountSwitch({
   useEffect(() => {
     if (googleLogin.dialog || emailFor || choose || adding || keyFor || newEmail !== null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (keyAway() || rowMenuOpen()) return;
+      if (keyAway() || rowMenuOpen() || inOverlay(e)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const cur = rows[active];
       const prov = cur?.type === 'prov' ? cur.p : null;
       const acct = cur?.type === 'acct' && !server ? cur.a : null;
       const tokenAcct = acct?.token ? acct : null;
-      if (e.key !== 'Backspace') setRemoving(null);
       if (/^[1-9]$/.test(e.key)) pick(rows[Number(e.key) - 1]);
       else if (e.key === 'ArrowDown' || e.key === 'j') setActive((i) => Math.min(rows.length - 1, i + 1));
       else if (e.key === 'ArrowUp' || e.key === 'k') setActive((i) => Math.max(0, i - 1));
@@ -484,10 +483,8 @@ export function AccountSwitch({
       else if (e.key === 's' && prov?.loginCommand) terminal(prov, 'login');
       else if (e.key === 's' && acct && !acct.token) signIn(acct.email, false);
       else if (e.key === 'Backspace' && tokenAcct) removeAccount(tokenAcct);
-      else if (e.key === 'Backspace' && prov && amAdmin()) {
-        if (removing !== prov.id) setRemoving(prov.id);
-        else removeProviderNow(prov);
-      } else if (e.key === 'r' && !busy) load();
+      else if (e.key === 'Backspace' && prov && amAdmin()) removeProvider(prov);
+      else if (e.key === 'r' && !busy) load();
       else if (e.key === 'Escape' && !busy) onClose();
       else return;
       e.preventDefault();
@@ -551,7 +548,7 @@ export function AccountSwitch({
         const items: Item[] = server
           ? []
           : a.token
-            ? [{ label: tr('Remove'), keys: '⌫', danger: true, confirm: tr('Click again to remove'), run: () => removeAccountNow(a) }]
+            ? [{ label: tr('Remove'), keys: '⌫', danger: true, confirm: accountNote(a), run: () => removeAccountNow(a) }]
             : [{ label: tr('Sign in again'), keys: 'S', run: () => signIn(a.email, false) }];
         return (
           <ProviderCard
@@ -573,9 +570,7 @@ export function AccountSwitch({
             aside={a.usage && a.source === 'cached' ? tr('checked {when}', { when: minutesAgo(a.usage.at) }) : undefined}
             sub={[a.org, a.plan, a.token ? tr('added in the app, for tasks only') : ''].filter(Boolean).join(' · ')}
             note={
-              removing === `acct:${a.email}`
-                ? `${tr('Press ⌫ again to remove this account and its token.')}${a.active ? ` ${tr("New tasks then use this computer's own login.")}` : ''}`
-                : a.usage
+              a.usage
                   ? undefined
                   : a.expired
                     ? server
@@ -584,11 +579,10 @@ export function AccountSwitch({
                         ? tr('No token: remove it and add it again')
                         : tr('↵ sign in again in the browser')
                     : server
-                      ? tr('Usage shows after its first session')
+                      ? tr('Usage shows after its first chat')
                       : tr('Usage not known yet')
             }
-            noteBad={removing === `acct:${a.email}`}
-            bars={removing !== `acct:${a.email}` && a.usage ? <UsageBars usage={a.usage} /> : undefined}
+            bars={a.usage ? <UsageBars usage={a.usage} /> : undefined}
             keys={server ? [] : a.token ? [['⌫', tr('remove')]] : [['S', tr('sign in again')]]}
             items={items}
           />
@@ -678,7 +672,7 @@ export function AccountSwitch({
                 ...(p.ready ? [{ label: tr('Choose a model'), keys: '↵', run: () => pickProvider(p) }] : []),
                 ...(p.loginCommand ? [{ label: p.signIn ? tr('Sign in with {with}', { with: p.signIn }) : tr('Sign in'), keys: 'S', run: () => terminal(p, 'login') }] : []),
                 ...(p.key ? [{ label: p.ready && !/sign|ChatGPT/i.test(p.status) ? tr('Replace key') : tr('Enter key'), keys: 'Y', run: () => terminal(p, 'key') }] : []),
-                ...(admin ? [{ label: tr('Remove'), keys: '⌫', danger: true, confirm: tr('Click again to remove'), run: () => removeProviderNow(p) }] : []),
+                ...(admin ? [{ label: tr('Remove'), keys: '⌫', danger: true, confirm: providerNote(p) ?? true, run: () => removeProviderNow(p) }] : []),
               ];
               return (
                 <ProviderCard
@@ -700,9 +694,9 @@ export function AccountSwitch({
                     </>
                   }
                   sub={[p.email, sub].filter(Boolean).join(' · ')}
-                  note={removing === p.id ? tr('Press ⌫ again to remove this provider (its key stays on Settings › Passwords and keys › Keys).') : !p.ready && checkingIds.includes(p.id) ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !p.ready ? serverText(p.status) : undefined}
+                  note={!p.ready && checkingIds.includes(p.id) ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !p.ready ? serverText(p.status) : undefined}
                   noteBad={!p.ready && !checkingIds.includes(p.id)}
-                  bars={removing !== p.id && <WinBars wins={wins} />}
+                  bars={<WinBars wins={wins} />}
                   keys={[
                     ...(p.ready ? [['↵', tr('choose a model')] as KeyHint] : []),
                     ...(p.loginCommand ? [['S', loginLabel] as KeyHint] : []),
@@ -727,7 +721,8 @@ export function AccountSwitch({
   );
   return (
     <Surface onClose={() => !busy && onClose()} className="acct-dialog pcards-page">
-      {/* The head like T3 Code's provider settings: title and what the page does on the left, Refresh and the one
+      {confirmUi}
+      {/* The head: title and what the page does on the left, Refresh and the one
           primary action, Add provider (A), on the right. It wraps under the text on a narrow window. */}
       <SetTitle
         title="AI providers" // i18n-ignore: SetTitle translates it
@@ -781,9 +776,9 @@ export function AccountSwitch({
           <>
             <div className="acct-section pcards-vendor">{tr('From your Taskdesk server')}</div>
             {!fromServer.reachable ? (
-              <p className="acct-note acct-server-note">{tr("The server is not reachable right now. Private sessions use this computer's accounts below until it is back.")}</p>
+              <p className="acct-note acct-server-note">{tr("The server is not reachable right now. Private chats use this computer's accounts below until it is back.")}</p>
             ) : !fromServer.accounts.length ? (
-              <p className="acct-note acct-server-note">{tr("The server has no Claude account for you. Private sessions use this computer's accounts below.")}</p>
+              <p className="acct-note acct-server-note">{tr("The server has no Claude account for you. Private chats use this computer's accounts below.")}</p>
             ) : (
               fromServer.accounts.map((a) => (
                 <ProviderCard
@@ -798,7 +793,7 @@ export function AccountSwitch({
                     </>
                   }
                   sub={a.plan}
-                  note={a.usage ? undefined : tr('Usage shows after its first session')}
+                  note={a.usage ? undefined : tr('Usage shows after its first chat')}
                   bars={a.usage ? <UsageBars usage={a.usage} /> : undefined}
                 />
               ))
@@ -889,13 +884,14 @@ export function TaskModel({ task, onClose, onDone }: { task: Task; onClose: () =
   return (
     <Surface className="acct-dialog" onClose={onClose}>
         <h2>{tr('Model of this task')}</h2>
-        <p className="dialog-lede">{tr('Now: {model}.', { model: task.route && !task.provider ? (task.route.pick === 'pending' ? tr('Automatic') : tr('Automatic ({model})', { model: modelName(models, providers, { provider: 'claude', model: task.model }) })) : modelName(models, providers, { provider: task.provider ?? 'claude', model: task.model }) })} {task.incognito ? tr('An incognito task stays in its box: only agents that have one are listed.') : tr('Another provider starts a new session with a handover of the chat.')}</p>
+        <p className="dialog-lede">{tr('Now: {model}.', { model: task.route && !task.provider ? (task.route.pick === 'pending' ? tr('Automatic') : tr('Automatic ({model})', { model: modelName(models, providers, { provider: 'claude', model: task.model }) })) : modelName(models, providers, { provider: task.provider ?? 'claude', model: task.model }) })} {task.incognito ? tr('An incognito task stays in its box: only agents that have one are listed.') : tr('Another provider starts a new chat with a handover of the chat.')}</p>
         <div className="acct-models static">
           <ModelPicker
             className="pick"
             models={models}
             providers={providers}
             incognito={task.incognito}
+            place={task.place}
             auto
             current={task.route && !task.provider ? AUTO_PICK : { provider: task.provider ?? 'claude', model: task.model }}
             onClose={onClose}
@@ -979,8 +975,9 @@ export function CommandPalette({ commands, extra, onRun, onClose, placeholder }:
   let lastGroup = '';
   return (
     <Surface className="palette" onClose={onClose} aria-label={tr('Command palette')}>
-        <Input bare autoFocus className="pal-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder ?? tr('Search commands')} aria-label={placeholder ?? tr('Search commands')} spellCheck={false} />
-        <div className="pick-list pal-list" ref={listRef}>
+        <Input bare autoFocus className="pal-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder ?? tr('Search commands')} aria-label={placeholder ?? tr('Search commands')} spellCheck={false}
+          role="combobox" aria-expanded={shown.length > 0} aria-controls="palette-list" aria-activedescendant={shown[active] ? `palette-row-${active}` : undefined} aria-autocomplete="list" />
+        <div className="pick-list pal-list" ref={listRef} id="palette-list" role={shown.length > 0 ? 'listbox' : undefined} aria-label={placeholder ?? tr('Search commands')}>
           {shown.length === 0 && <Empty center>{tr('No command matches.')}</Empty>}
           {shown.map((c, i) => {
             // Typed: one head above the tasks found by a PR and the settings found (they follow the commands).
@@ -989,7 +986,7 @@ export function CommandPalette({ commands, extra, onRun, onClose, placeholder }:
             return (
               <div key={c.id}>
                 {head && <div className="pal-group">{head}</div>}
-                <button type="button" className={`pal-row ${i === active ? 'on' : ''}`} onMouseMove={() => setActive(i)} onClick={() => run(c)} aria-keyshortcuts={ariaKeys(c.keys ? paletteKeys(c.keys) ?? undefined : undefined)}>
+                <button type="button" id={`palette-row-${i}`} role="option" aria-selected={i === active} tabIndex={-1} className={`pal-row ${i === active ? 'on' : ''}`} onMouseMove={() => setActive(i)} onClick={() => run(c)} aria-keyshortcuts={ariaKeys(c.keys ? paletteKeys(c.keys) ?? undefined : undefined)}>
                   <span className="pal-label">{c.label}</span>
                   {c.hint && (i === active || c.id.startsWith('setting:')) && <span className="pal-hint">{keyText(c.hint)}</span>}
                   {c.keys && paletteKeys(c.keys) && (

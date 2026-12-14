@@ -8,8 +8,10 @@
 //   POST /api/logins/finish     { name, url } → { ok, error? }: the desktop app hands over what its listener got
 //   POST /api/logins/check      { connector } | { service, name } → the check, and the page again
 //   POST /api/logins/secret       { service, name, value } → stores it (value on the kit's stdin), checks it
-//   POST /api/logins/device       { name } → { terminalId }: a Microsoft account's sign-in (a device code) in an app
-//                               terminal as the person (`taskdesk login <name>`)
+//   POST /api/logins/device       { name } → { terminalId }: a Microsoft account's sign-in (a device code), run by the
+//                               server as the person (`taskdesk login <name>` in a terminal no app needs to show)
+//   GET  /api/logins/device/<id>  { code, url, done, ok, error? }: that sign-in's code and Microsoft's page, read from its
+//                               output (msdevice.ts); every app shows them and polls until done (the phones too)
 //   A Google or Microsoft account whose sign-in an older Taskdesk kept on the phone (until PHONE_ACCOUNTS_UNTIL in
 //   vault.ts): its login (Google) or device (Microsoft) first moves it to the server's own connector under the same
 //   name and address, at "Asks you" (`moveToServer`), then signs that one in. The person only, never an agent.
@@ -34,7 +36,8 @@ import { googleTicket } from '../googlesignin.ts';
 import { accountsOf, movedToServer, setAccountLevel, setKitAsk } from '../vault.ts';
 import { NO_DEVICE, dropSeal, sealConnector, sealOf, unsealConnector } from '../connseal.ts';
 import { hasDevice } from '../pwstore.ts';
-import { openTerminal } from '../terminal.ts';
+import { openTerminal, terminalOutput } from '../terminal.ts';
+import { msDeviceOf } from '../msdevice.ts';
 import { CATALOG, connectedAs } from '../../web/connectorCatalog.ts';
 
 function me(ctx: Ctx): Person | null {
@@ -80,10 +83,14 @@ async function moveToServer(p: Person, name: string) {
   return (await refreshLogins(p, { notify: false })).connectors.find((c) => c.name === name);
 }
 
+/** The Microsoft sign-ins POST /api/logins/device started: terminal id → whose it is. Only these answer on
+ *  GET /api/logins/device/<id>, and only to that person (never another terminal's output). */
+const deviceLogins = new Map<string, string>();
+
 export function register(router: Router) {
   router.add(async (ctx, req, res, url) => {
     const { parts, method } = route(req, url);
-    if (parts[0] !== 'api' || parts[1] !== 'logins' || parts.length > 3) return false;
+    if (parts[0] !== 'api' || parts[1] !== 'logins' || parts.length > 4 || (parts.length === 4 && parts[2] !== 'device')) return false;
     if (!isMultiplayer()) return json(res, 200, { available: false, connectors: [], secrets: [], broken: [] });
     const p = me(ctx);
     if (!p) return json(res, 403, { error: 'Forbidden' });
@@ -105,11 +112,11 @@ export function register(router: Router) {
         const body = await readBody(req);
         const name = String(body.name ?? '');
         let row = (lastLogins(p.id) ?? (await refreshLogins(p, { notify: false }))).connectors.find((c) => c.name === name);
-        // A phone-held account: "Sign in again on the server" (from any device) moves it first. Microsoft then signs in
-        // with a code in a terminal (POST /api/logins/device), which only the computer's app shows.
+        // A phone-held account: "Sign in again on the server" (from any device) moves it first. Microsoft signs in with
+        // a code instead (POST /api/logins/device), which every app shows.
         if (row?.group === 'protected') {
           if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'Only the person signs an account in again on the server, in Settings › Connectors.' });
-          if (row.provider === 'microsoft') return json(res, 409, { error: 'A Microsoft account signs in on the server with a code: open Settings › Connectors on your computer and click “Sign in again on the server”.' });
+          if (row.provider === 'microsoft') return json(res, 409, { error: 'A Microsoft account signs in on the server with a code: “Sign in again on the server” in its row in Settings › Connectors.' });
           // Nothing changes before the server can sign it in: its own address or a public name (below).
           if (!signinReturnOrigin() && !publicHost(req)) return json(res, 400, { error: noSigninHost() });
           row = await moveToServer(p, name);
@@ -199,7 +206,16 @@ export function register(router: Router) {
         forgetPersonServers(p.id);
         return json(res, 200, { ok: true, ...(await page(p, ctx)) });
       }
-      // A Microsoft account's sign-in on the server: a device code in an app terminal, as the person.
+      // A Microsoft account's sign-in on the server: its code and Microsoft's page, while it waits, then done.
+      if (what === 'device' && parts.length === 4) {
+        if (method !== 'GET') return false;
+        if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'The sign-in is the person’s own.' });
+        const out = deviceLogins.get(parts[3]) === p.id ? terminalOutput(parts[3]) : null;
+        if (!out) return json(res, 404, { error: 'No such sign-in.' });
+        res.setHeader('cache-control', 'no-store');
+        return json(res, 200, msDeviceOf(out.output, out.exitCode));
+      }
+      // A Microsoft account's sign-in on the server: a device code, as the person; the apps read it with the GET above.
       if (what === 'device' && method === 'POST') {
         if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'The sign-in is the person’s own: put `taskdesk login <name>` on a card instead.' });
         const body = await readBody(req);
@@ -213,6 +229,9 @@ export function register(router: Router) {
         if (!row || row.group !== 'account' || !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(name)) return json(res, 404, { error: 'No such account connector.' });
         const id = openTerminal({ cwd: personHome(p), command: `taskdesk login ${name}`, person: !byAgent(ctx), onExit: () => void refreshLogins(p, { notify: false }).catch(() => {}) });
         trackTerminal(id, ctx.person);
+        deviceLogins.set(id, p.id);
+        // Long past any sign-in (Microsoft's code lasts 15 minutes); the terminal itself goes by itself (terminal.ts).
+        setTimeout(() => deviceLogins.delete(id), 2 * 60 * 60_000).unref();
         return json(res, 200, { terminalId: id });
       }
     } catch (e) {

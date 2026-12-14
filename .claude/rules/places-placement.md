@@ -4,6 +4,10 @@ paths:
   - "server/auto.ts"
   - "server/macplace.ts"
   - "server/placement.ts"
+  - "server/agentready.ts"
+  - "server/agentready.test.ts"
+  - "electron/agentsready.cjs"
+  - "electron/agentsready.test.cjs"
   - "server/placement.test.ts"
   - "server/placementflow.test.ts"
   - "server/closing.ts"
@@ -22,3 +26,5 @@ See also (notes that name the same files; read them before you change shared rul
 Settings › Environments shows the Taskdesk network map above the grouped list (`web/Environments.tsx`, iPhone `DevicesView.swift`, Android `DevicesScreen.kt`). The Card map fits to the available width and grows with its rows. In the wide layout, each side is vertically centered around This device. A shield marks the Taskdesk network area. An offline card has a dashed border and a light grey fill. The fill is opaque on every client, so connector lines never show through a card. The toolbar sits above the diagram so the controls do not cover the cards. The web page header has space above the map, and the narrow map leaves room between the SSH label and the first SSH card on all clients. Fit and full size are separate controls. SSH environments sit outside the network area. The Add menu uses the existing pair, join and SSH flows. Shared links and SSH over the network sit under Advanced on the web.
 
 The web, iPhone and Android use `web/envmap.cases.json` to check the map's scale and position.
+
+Agent readiness on the person's computer (`server/agentready.ts`; `electron/agentsready.cjs`, one module for the Mac's service and the desktop app): the server names the commands a task's engine may start there with the channel's `ready` (`ENGINE_CLI` in `server/engines.ts`, the ACP agents' `bin`); the computer answers `agents: {<command>: {cli, signedIn?}}` in its hello and stats. File checks only (the login shell's PATH as the spawn resolves it, ~/.local/bin, agy's sign-in file), cached 5 min; nothing runs for a command. A computer that says nothing (an older app) counts as unknown. Not ready there: no automatic move (`serverNeed`, `fitsPlace`, the limit fallback), Run this task on…, a new task's Runs on, the move card and the model switch refuse it with one line, a turn there stops with that line (`placeSetup`: never a usage limit or provider retry, the task stays), and the pickers show the provider as not ready there (`places` on /api/providers, `forPlace` in `web/modelpicker.ts`). Tests `server/agentready.test.ts`, `electron/agentsready.test.cjs`, `server/placementflow.test.ts`.

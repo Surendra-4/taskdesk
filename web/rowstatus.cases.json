@@ -88,6 +88,36 @@
    "mark": "limit"
   },
   {
+   "name": "a failed turn waits for another subscription",
+   "task": {
+    "busy": false,
+    "status": "input",
+    "pending": "limit",
+    "limitFailed": "Claude"
+   },
+   "view": "input",
+   "needsYou": true,
+   "hasRun": false,
+   "kind": "bad",
+   "word": "turnFailed",
+   "mark": "error"
+  },
+  {
+   "name": "the task's provider was removed",
+   "task": {
+    "busy": false,
+    "status": "input",
+    "pending": "limit",
+    "limitRemoved": "gone-provider"
+   },
+   "view": "input",
+   "needsYou": true,
+   "hasRun": false,
+   "kind": "limit",
+   "word": "noModel",
+   "mark": "limit"
+  },
+  {
    "name": "working",
    "task": {
     "busy": true,

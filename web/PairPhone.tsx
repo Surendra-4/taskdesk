@@ -112,7 +112,7 @@ export function PairPhone({ onClose, serverHost }: { onClose: () => void; server
               {tn("Connects to {host}", { host: <span className="mono">{serverHost.replace(/^https?:\/\//, '')}</span> })}
             </span>
             {!showLocal && (
-              <Button variant="ghost" size="sm" onClick={() => setShowLocal(true)} tip={tr("Connects the phone to this computer's private side only (private sessions)")}>
+              <Button variant="ghost" size="sm" onClick={() => setShowLocal(true)} tip={tr("Connects the phone to this computer's private side only (private chats)")}>
                 {tr("Show this computer's code")}
               </Button>
             )}

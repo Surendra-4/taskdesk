@@ -39,7 +39,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,10 +59,13 @@ import dev.taskdesk.mobile.api.LoginSecret
 import dev.taskdesk.mobile.api.LoginsPage
 import dev.taskdesk.mobile.api.connectPrompt
 import dev.taskdesk.mobile.api.loginAgain
+import dev.taskdesk.mobile.api.loginDevice
+import dev.taskdesk.mobile.api.loginDeviceState
 import dev.taskdesk.mobile.api.logins
 import dev.taskdesk.mobile.api.replaceSecret
 import dev.taskdesk.mobile.vault.Note
 import dev.taskdesk.mobile.tr
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -96,6 +101,8 @@ fun ConnectorsScreen(
     var busy by remember { mutableStateOf<String?>(null) }
     var replacing by remember { mutableStateOf<Pair<LoginSecret, Boolean>?>(null) }
     var keysOpen by remember { mutableStateOf(false) }
+    // A Microsoft account's sign-in with a code (POST /api/logins/device): whose, its id, and the code once it is there.
+    var codeSignIn by remember { mutableStateOf<Triple<String, String, dev.taskdesk.mobile.api.CodeSignIn?>?>(null) }
     val ago = { iso: String -> runCatching { ago(java.time.Instant.parse(iso).toEpochMilli()) }.getOrDefault("").replaceFirstChar { it.lowercase() } }
 
     suspend fun load() {
@@ -119,6 +126,34 @@ fun ConnectorsScreen(
         busy = null
     }
 
+    // A Microsoft account: the server gets a code; it shows on top until the sign-in ends (every 2 s), then the list again.
+    fun codeLogin(name: String) = scope.launch {
+        if (codeSignIn != null) return@launch
+        busy = name
+        runCatching { api.loginDevice(name) }
+            .onSuccess { codeSignIn = Triple(name, it, null) }
+            .onFailure { note = Note(false, "$name: ${it.message}") }
+        busy = null
+    }
+    LaunchedEffect(codeSignIn?.second) {
+        val (name, id) = codeSignIn ?: return@LaunchedEffect
+        // A failed read is tried again (a moment offline); five in a row (the sign-in is gone) end it.
+        var misses = 0
+        while (true) {
+            val s = runCatching { api.loginDeviceState(id) }.getOrNull()
+            misses = if (s == null) misses + 1 else 0
+            if (s != null && !s.done) codeSignIn = Triple(name, id, s)
+            else if (s != null || misses >= 5) {
+                // The list first: clearing the sign-in ends this effect (its key changes).
+                note = Note(s?.ok == true, ConnectorRules.returnNote(name, s?.ok == true, s?.error))
+                load()
+                codeSignIn = null
+                return@LaunchedEffect
+            }
+            delay(2_000)
+        }
+    }
+
     // Connect a service: the same task as the web's Connect; it opens at once.
     fun connect(e: LoginCatalogItem) = scope.launch {
         busy = "connect:" + e.id
@@ -130,6 +165,7 @@ fun ConnectorsScreen(
 
     fun run(a: Action) = when (a) {
         is Action.SignIn -> { signIn(a.name); Unit }
+        is Action.CodeSignIn -> { codeLogin(a.name); Unit }
         is Action.Key -> replacing = a.secret to a.add
     }
 
@@ -160,6 +196,7 @@ fun ConnectorsScreen(
     } else Page(tr(SettingsTree.section("connectors").key), onBack) {
         note?.let { n -> item { NoteRow(n) } }
         error?.let { e -> item { Text(e, color = p.danger, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp)) } }
+        codeSignIn?.let { (name, _, s) -> item { CodeSignInPanel(name, s) } }
         val pg = page
         when {
             pg == null -> if (error == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
@@ -296,6 +333,32 @@ private fun ConnectorRow(c: LoginConnector, page: LoginsPage, busy: Boolean, off
                         actions.menu.forEach { a -> DropdownMenuItem(text = { Text(a.label) }, onClick = { open = false; run(a) }) }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** A Microsoft account's sign-in: the code from the server (a copy line) and Microsoft's page, until it ends. */
+@Composable
+private fun CodeSignInPanel(name: String, s: dev.taskdesk.mobile.api.CodeSignIn?) {
+    val p = LocalPalette.current
+    val ctx = LocalContext.current
+    val clip = LocalClipboardManager.current
+    var copied by remember(s?.code) { mutableStateOf(false) }
+    val url = s?.url.orEmpty()
+    Column {
+        Head(name)
+        Panel {
+            val code = s?.code
+            if (code == null) Row(verticalAlignment = Alignment.CenterVertically) { Spinner(); Text(tr("Getting a code from Microsoft…"), color = p.inkMuted) }
+            else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(tr("Enter this code at Microsoft:"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(code, Modifier.weight(1f), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = p.ink)
+                    TextButton(onClick = { clip.setText(AnnotatedString(code)); copied = true }) { Text(if (copied) tr("Copied") else tr("Copy")) }
+                }
+                TextButton(onClick = { dev.taskdesk.mobile.setup.openUrl(ctx, url) }) { Text(tr("Open Microsoft"), fontWeight = FontWeight.SemiBold) }
+                Row(verticalAlignment = Alignment.CenterVertically) { Spinner(); Text(tr("Waiting for Microsoft…"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
             }
         }
     }

@@ -79,6 +79,17 @@ test('new session: only on a new chat day (from 04:00) after 4 h quiet', () => {
   assert.equal(log.newDaySession(at('2026-12-03T06:00'), at('2026-12-03T20:00')), false);
 });
 
+test('the person\'s zone: times, the chat day and the tools\' dates are on their clock, not the server\'s', () => {
+  const IN = 'Asia/Kolkata';
+  const ist = (s: string) => Date.parse(`${s}+05:30`);
+  assert.equal(log.stamp(ist('2026-12-13T19:00'), IN), '2026-12-13 19:00');
+  assert.equal(log.chatDay(ist('2026-12-14T03:59'), IN), '2026-12-13');
+  assert.equal(log.newDaySession(ist('2026-12-13T23:00'), ist('2026-12-14T08:00'), IN), true);
+  assert.equal(parseWhen('2026-12-13 18:30', false, IN), ist('2026-12-13T18:30'));
+  assert.equal(parseWhen('2026-12-13', true, IN), ist('2026-12-14T00:00') - 1);
+  assert.equal(parseWhen('2026-12-13', false, 'America/Los_Angeles'), Date.parse('2026-12-13T00:00-08:00'));
+});
+
 test('context of a new session: threads (cut), last two days, hint to the tools', () => {
   const home = path.join(dir, 'home-ann');
   fs.mkdirSync(path.join(home, '.claude', 'wa'), { recursive: true });

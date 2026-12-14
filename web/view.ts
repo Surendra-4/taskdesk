@@ -13,6 +13,8 @@ export type ViewTask = {
   asking?: boolean | null;
   remindAt?: number | null;
   workflow?: { jobs: unknown[] } | null;
+  bot?: unknown;
+  channel?: unknown;
 };
 
 /**
@@ -84,4 +86,5 @@ export function needsPerson(t: PeopleTask, person: string): boolean {
 /** Archive on a task with a schedule sends it back to Scheduled (its runs go on): the buttons say so. */
 export const archiveLabel = (t: ViewTask) => (t.workflow?.jobs.length ? 'Back to Scheduled' : 'Archive');
 /** The same as a translation key for the web (web/i18n.ts): "Archive##verb" reads "Archive" in English, the verb in German. */
-export const archiveKey = (t: ViewTask) => (t.workflow?.jobs.length ? 'Back to Scheduled' : 'Archive##verb');
+// A Bot's chat goes back to the Bots list (its wake-ups go on); "End Bot" is what stops it.
+export const archiveKey = (t: ViewTask) => (t.bot && !t.channel ? 'Back to Bots' : t.workflow?.jobs.length ? 'Back to Scheduled' : 'Archive##verb');

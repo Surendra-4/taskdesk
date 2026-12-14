@@ -313,7 +313,7 @@ async function main() {
       if (sub === 'import') {
         const raw = fs.readFileSync(0, 'utf8')
         importCred(name, c, JSON.parse(raw))
-        const { sealed: _s, ...rest } = c
+        const { sealed: _s, was: _w, ...rest } = c
         all[name] = rest
         saveConnectors(all)
         return console.log(JSON.stringify({ ok: true }))
@@ -450,7 +450,8 @@ async function main() {
           // A connector with keys only is "clear" until Taskdesk moved its keys and marked it sealed.
           const clear = c.level === 'approval' && sealable(c) && (!!exportCred(n, c) || (!c.sealed && secretsOf(c).length > 0))
           const sealedNow = !!c.sealed && !clear
-          const seal = { ...(sealedNow ? { sealed: true } : {}), ...(clear ? { clear: true } : {}) }
+          // was: its names before a rename while sealed (lib/connectors.mjs renameConnector): Taskdesk moves the seal.
+          const seal = { ...(sealedNow ? { sealed: true } : {}), ...(clear ? { clear: true } : {}), ...(c.sealed && c.was?.length ? { was: c.was } : {}) }
           const google = g ? { loginable: true, signedIn: g.signedIn || sealedNow, ...(g.signedInAt ? { signedInAt: g.signedInAt } : {}), ...(g.maxAgeDays ? { maxAgeDays: g.maxAgeDays } : {}), ...(g.expiresAt ? { expiresAt: g.expiresAt } : {}) } : {}
           return { name: n, kind, ...extra, ...google, ...seal, ...(kind === 'login' ? { signedIn: !!l?.accessToken || sealedNow, state: sealedNow ? 'ok' : loginState(l), ...(l?.expiresAt ? { expiresAt: new Date(l.expiresAt).toISOString() } : {}), renews: !!(l?.refreshToken && l?.clientId), ...(l?.refreshedAt ? { refreshedAt: new Date(l.refreshedAt).toISOString() } : {}), ...(l?.error ? { error: l.error, errorAt: new Date(l.errorAt ?? Date.now()).toISOString() } : {}) } : {}) }
         })

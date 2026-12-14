@@ -214,6 +214,23 @@ export function deviceKind(name: string, joinedWith?: 'desktop' | 'phone' | null
   return 'computer';
 }
 
+/**
+ * How long a phone counts as online after its node was last seen. The phone apps run their node only while the app
+ * is open (ios MeshNet, android MeshNode) and end it in the background, so Headscale's own flag is false almost all
+ * the time for a phone in use: Settings › Environments showed "Offline · Last seen just now". A phone seen within
+ * this time is online (it gets its notifications and connects as soon as it opens); an older one (a node of an
+ * earlier install) stays offline with its date.
+ */
+export const PHONE_ONLINE_MS = 24 * 60 * 60 * 1000;
+
+/** Online as a person means it: Headscale's flag, or for a phone, seen within PHONE_ONLINE_MS. */
+export function deviceOnline(kind: DeviceKind, online: boolean, lastSeen: string | null, now = Date.now()): boolean {
+  if (online) return true;
+  if (kind !== 'phone' || !lastSeen) return false;
+  const at = Date.parse(lastSeen);
+  return Number.isFinite(at) && now - at < PHONE_ONLINE_MS;
+}
+
 /** The person's own devices on the mesh. */
 export async function meshDevices(ctx: Ctx): Promise<MeshDevice[]> {
   const user = userFor(ctx);
@@ -228,7 +245,8 @@ export async function meshDevices(ctx: Ctx): Promise<MeshDevice[]> {
       const name = n.given_name ?? n.givenName ?? n.name ?? '';
       const keyId = (n.pre_auth_key ?? n.preAuthKey)?.id;
       const note = keyId != null ? keys[String(keyId)] : undefined;
-      return { id: String(n.id), name, ip: (n.ip_addresses ?? n.ipAddresses ?? [])[0] ?? null, online: n.online === true, lastSeen, kind: deviceKind(name, note?.user === user ? note.kind : null) };
+      const kind = deviceKind(name, note?.user === user ? note.kind : null);
+      return { id: String(n.id), name, ip: (n.ip_addresses ?? n.ipAddresses ?? [])[0] ?? null, online: deviceOnline(kind, n.online === true, lastSeen), lastSeen, kind };
     });
 }
 

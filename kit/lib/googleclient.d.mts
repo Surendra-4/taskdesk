@@ -1,4 +1,10 @@
-export type GoogleClient = { phone?: string; desktop?: { id?: string; secret?: string } };
+export type GoogleClient = { phone?: string; desktop?: { id?: string; secret?: string; scopes?: string[] } };
 export function googleClient(env?: Record<string, string | undefined>): GoogleClient | null;
 export const GOOGLE_KEYS: string[];
 export function builtinSecret(name: string, stored: (name: string) => string | null, env?: Record<string, string | undefined>): string | null;
+export const CLOUD_SCOPES_DEFAULT: string[];
+export function scopeUrl(scope: string): string;
+export function servicesOf(scopes: string[]): string[];
+export function cloudScopes(c: { recipe?: string; type?: string } | null | undefined, env: Record<string, string | undefined>, processEnv?: Record<string, string | undefined>): string[] | null;
+export const SCOPES_LAUNCHER: string;
+export function launcherArgs(args: string[], scopes: string[], launcher?: string): string[] | null;

@@ -26,7 +26,6 @@ export const DE_SERVERS: Record<string, string> = {
     'Der Server, den diese App zeigt. „Server hinzufügen…“ öffnet die Startseite mit dem Adressfeld; „Abbrechen“ dort behält diesen.',
   'Every server this device was connected to. Switch with ⌥⌘1 to ⌥⌘9 or G S; the list stays on this device.':
     'Jeder Server, mit dem dieses Gerät verbunden war. Wechsle mit ⌥⌘1 bis ⌥⌘9 oder G S; die Liste bleibt auf diesem Gerät.',
-  "Remove {name} from this browser's servers? Nothing on the server is deleted.": '{name} aus den Servern dieses Browsers entfernen? Auf dem Server wird nichts gelöscht.',
   'The address of another Taskdesk server, as you open it in this browser. This browser keeps it in its list of servers.':
     'Die Adresse eines weiteren Taskdesk-Servers, so wie du ihn in diesem Browser öffnest. Dieser Browser behält ihn in seiner Serverliste.',
   "Type the server's address.": 'Gib die Adresse des Servers ein.',
@@ -37,7 +36,6 @@ export const DE_SERVERS: Record<string, string> = {
   '{n} need you there': '{n} brauchen dich dort',
   '{n} need you on your other servers · {key}': '{n} brauchen dich auf deinen anderen Servern · {key}',
   'Switch to {server} ({n} need you)': 'Zu {server} wechseln ({n} brauchen dich)',
-  "Keep these servers in this browser's list, to switch between them? {hosts}": 'Diese Server in die Liste dieses Browsers übernehmen, um zwischen ihnen zu wechseln? {hosts}',
   // The ? help (web/dialogs.tsx)
   'Switch server: your saved servers': 'Server wechseln: deine gespeicherten Server',
   'Switch to your first to ninth saved server': 'Zu deinem ersten bis neunten gespeicherten Server wechseln',

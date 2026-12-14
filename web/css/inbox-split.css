@@ -1,32 +1,7 @@
-/* The Inbox list like Superhuman's (web/InboxPage.tsx, docs/inbox.md "Splits"): split tabs as plain text across the
-   top, one thin row per conversation, quiet actions on hover, short ease-out motion that never bounces. */
+/* The Inbox list like Superhuman's (web/InboxPage.tsx): one list per inbox,
+   one thin row per conversation, quiet actions on hover, short ease-out motion that never bounces. */
 
-/* Split tabs: "Important 3 · Other 12 · Slack 4"; the active one dark, the others grey. */
-.ib-tabs { flex: none; display: flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 14px 0 22px; overflow-x: auto; scrollbar-width: none; }
-.ib-tabs::-webkit-scrollbar { display: none; }
-.ib-tab { flex: none; display: inline-flex; align-items: baseline; gap: 4px; height: 28px; padding: 0 4px; border: 0; background: none; font: inherit; font-size: var(--fs-lg); color: var(--ink-faint); cursor: pointer; border-radius: var(--radius-2xs); white-space: nowrap; line-height: 28px; }
-.ib-tab:hover { color: var(--ink-muted); }
-.ib-tab.on { color: var(--ink); font-weight: 550; }
-.ib-tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.ib-tab-n { font-size: var(--fs-xs); font-weight: 400; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
-.ib-tab-dot { flex: none; color: var(--ink-disabled); font-size: var(--fs-sm); padding: 0 3px; user-select: none; }
-.ib-tabs-tools { display: inline-flex; align-items: center; gap: 2px; margin-left: 8px; }
-.ib-tabs-tools .icon-btn { width: 26px; height: 26px; color: var(--ink-faint); }
-.ib-tabs-tools svg { width: 14px; height: 14px; }
-
-/* Edit splits: in place under the tabs, no dialog. */
-.ib-splits-edit { flex: none; display: flex; flex-direction: column; gap: 6px; margin: 0 22px 10px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-hover); font-size: var(--fs-sm); }
-.ib-se-row { display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
-.ib-se-row input { min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-xs); background: var(--bg); color: var(--ink); font: inherit; font-size: var(--fs-sm); }
-.ib-se-row input:focus { outline: none; box-shadow: var(--focus-ring); }
-.ib-se-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-faint); }
-.ib-se-acts { display: inline-flex; gap: 2px; }
-.ib-se-acts .icon-btn { width: 26px; height: 26px; }
-.ib-se-acts svg { width: 14px; height: 14px; }
-.ib-se-foot { display: flex; align-items: center; gap: 8px; padding-top: 4px; color: var(--ink-faint); font-size: var(--fs-xs); }
-@media (max-width: 640px) { .ib-se-row { grid-template-columns: minmax(0, 1fr) auto; } .ib-se-what { display: none; } }
-
-/* Group headings inside a split: small grey words, no rules. */
+/* Group headings in the list: small grey words, no rules. */
 .ib-group { position: sticky; top: 0; z-index: 1; font-size: var(--fs-xs); font-weight: 500; color: var(--ink-faint); padding: 14px 22px 6px; background: var(--bg); }
 
 /* Rows: one line of about 32 px: unread dot · logo · sender · subject + grey snippet · date (or the actions). */

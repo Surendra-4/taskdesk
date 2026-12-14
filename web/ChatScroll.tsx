@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { atBottom, cardTop, newSince, seenUpTo } from "./chatscroll.ts";
 import { isTyping } from "./typing.ts";
 import { isMacLike } from "./keys.ts";
+import { useOwns } from "./chatowner.ts";
 
 /** ⌘K "Go to the newest message" sends this; the open chat goes to its bottom. */
 export const TO_NEWEST = "taskdesk:to-newest";
@@ -133,19 +134,21 @@ export function useChatScroll(scrollRef: RefObject<HTMLDivElement | null>, event
 
   // ⌘↓ (Ctrl+↓ outside the Mac; keymap.data.ts task.newest, also ⌘K): to the newest message. In a text field only
   // when the cursor is already at its end, so ⌘↓ still moves the cursor down a longer text first.
+  const mine = useOwns();
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if (e.key !== "ArrowDown" || !(isMacLike() ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (e.key !== "ArrowDown" || !(isMacLike() ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey || !mine()) return;
       const t = e.target as HTMLTextAreaElement | HTMLInputElement | null;
       if (isTyping(e) && !(t && typeof t.value === "string" && t.selectionStart === t.value.length)) return;
       e.preventDefault();
       toBottom();
     };
     window.addEventListener("keydown", on);
-    window.addEventListener(TO_NEWEST, toBottom);
+    const newest = () => mine() && toBottom();
+    window.addEventListener(TO_NEWEST, newest);
     return () => {
       window.removeEventListener("keydown", on);
-      window.removeEventListener(TO_NEWEST, toBottom);
+      window.removeEventListener(TO_NEWEST, newest);
     };
   }, [toBottom]);
 

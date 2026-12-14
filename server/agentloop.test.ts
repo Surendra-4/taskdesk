@@ -252,6 +252,10 @@ test('guard: a PreToolUse hook that exits 2 refuses the call; the Bot level is c
   assert.equal(await g('Bash', { command: 'ls' }), null);
   assert.equal(await g('mcp__x__y', {}), null); // a hook that fails (exit 1) lets the call run
   assert.equal((await g('Edit', { file_path: 'a' }))!.block, 'no writes here');
+  // "ask" and "defer" refuse the call too: nobody can answer during a loop turn.
+  const asks = (d: string) => loopGuard({ cwd: work, env, sessionId: 'loop-g', hooks: [{ matcher: 'Write', command: `echo '{"hookSpecificOutput":{"permissionDecision":"${d}","permissionDecisionReason":"look first"}}'`, timeoutMs: 5000, source: 'test' }] });
+  assert.match((await asks('ask')('Write', { file_path: 'a' }))!.block!, /person's OK first \(look first\)/);
+  assert.match((await asks('defer')('Write', { file_path: 'a' }))!.block!, /nobody can answer/);
   // A Bot at level 1: no merge, no deploy, whatever hooks there are; level 2 may merge.
   const bot = loopGuard({ cwd: work, env, sessionId: 'loop-g', hooks: [], botLevel: '1' });
   assert.match((await bot('Bash', { command: 'gh pr merge 12 --squash' }))!.block!, /level 1: merging needs level 2/);
@@ -382,6 +386,18 @@ test('compaction: never because the system prompt and tools alone are big, at mo
   await s.close();
   assert.equal(n, 0);
   assert.equal(s.seen.length, 2); // no summary calls
+});
+
+test('compaction: an empty summary is not asked for again at every later step (#3252)', async () => {
+  const big = { prompt: 16000, completion: 5 };
+  const bash = { calls: [{ name: 'Bash', args: { command: 'true' } }], usage: big };
+  // The first summary comes back empty (only reasoning, cut at the output limit); every step stays over the window.
+  const s = await fakeServer([bash, { text: '', finish: 'length' }, bash, bash, { text: 'done', usage: big }]);
+  const r = await runLoop({ ...base(s.url, 'empty-summary'), contextWindow: 8000 }, 'x'.repeat(60000), 'loop-es');
+  await s.close();
+  const summaries = s.seen.filter((x) => x.req.messages.some((m) => typeof m.content === 'string' && m.content.includes('The conversation so far'))).length;
+  assert.equal(summaries, 1);
+  assert.equal(r.lastText, 'done');
 });
 
 test('extraBody goes into every request (OpenRouter usage)', async () => {

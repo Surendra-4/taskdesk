@@ -2,13 +2,15 @@
 // the agent starts there through the channel (macagent.ts ↔ macchannel.ts, as in placementflow.test.ts), in the
 // folder there, and its Taskdesk tools go through that computer's service and the channel back to the server
 // (/servermcp/, macagent.ts serverMcp, macchannel.ts `mcp`), which checks the task's owner and token.
-import { test, after } from "node:test";
+import { test, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { until } from "./testuntil.ts";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+
+mock.method(os, 'hostname', () => 'anns-mac');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "td-acp-computer-"));
 const data = path.join(dir, "data");
@@ -50,6 +52,7 @@ fs.writeFileSync(
   path.join(data, "providers.json"),
   JSON.stringify([
     { id: "kiro", kind: "acp", agent: "kiro", name: "Kiro", models: [""] },
+    { id: "antigravity", kind: "antigravity", name: "Google Antigravity", models: [""] },
   ]),
 );
 
@@ -237,6 +240,39 @@ test("an ACP agent on the computer runs there, with its Taskdesk tools through t
   const turn1Token = tk.env.find((e) => e.name === "TASKDESK_MCP_TOKEN")?.value ?? "";
   assert.ok(turn1Token.length >= 40);
 });
+
+for (const state of ['missing', 'signed out']) {
+  test(`Antigravity ${state} on the computer is a setup error, not a usage limit`, async () => {
+    const bin = path.join(dir, '.local', 'bin', 'agy');
+    fs.writeFileSync(bin, state === 'missing' ? '#!/bin/sh\necho "agy: not found" >&2\nexit 127\n' : `#!${process.execPath}
+const readline = require('node:readline');
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'Authentication required' } }) + '\\n');
+});
+`, { mode: 0o755 });
+    // The computer's last check (agentready.ts) found agy installed and signed in; it broke after: the runtime error is
+    // the last resort.
+    const info = mc.macStatus('ann').info!;
+    info.agents = { ...info.agents, agy: { cli: true, signedIn: true } };
+    try {
+      const t = store.createTask({ prompt: 'fix it', cwd, model: '', provider: 'antigravity', place: 'my-mac', owner: 'ann', createdBy: { kind: 'person', person: 'ann' } } as Parameters<typeof store.createTask>[0]);
+      await asPerson('ann', () => runner.send(t.id, 'hello', 'continue', 'person', undefined, { person: 'ann' }));
+      await until('the setup failure settled', () => !store.getTask(t.id)?.busy && store.getEvents(t.id).some((e) => e.kind === 'error' || e.kind === 'status'), 10_000);
+      const current = store.getTask(t.id)!;
+      assert.equal(current.pending, 'error', JSON.stringify(store.getEvents(t.id)));
+      assert.equal(current.place, 'my-mac', 'never move unpushed work silently');
+      assert.equal(current.providerRetryAt?.antigravity, undefined);
+      assert.equal(runner.providerLimitedUntil('ann', 'antigravity'), null);
+      const error = store.getEvents(t.id).find((e) => e.kind === 'error');
+      assert.ok(error && error.kind === 'error');
+      assert.match(error.text, state === 'missing' ? /not installed.*anns-mac/ : /not signed in.*anns-mac/);
+      assert.match(error.text, /Run this task on/);
+    } finally {
+      fs.unlinkSync(bin);
+    }
+  });
+}
 
 test("the channel refuses a wrong token and another person's task", async () => {
   const t = store.createTask({

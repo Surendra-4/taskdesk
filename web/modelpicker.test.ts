@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FAV, SHOWN, foldAccounts, foldPicks, initialTab, kindTags, rowsFor, score } from './modelpicker.ts';
+import { FAV, SHOWN, foldAccounts, foldPicks, forPlace, initialTab, kindTags, rowsFor, score } from './modelpicker.ts';
 
 const providers = [
   { id: 'claude', name: 'Claude', kind: 'claude' as const, ready: true },
@@ -134,4 +134,16 @@ test('foldPicks: favourites of other accounts move onto the shown one, no double
     { provider: 'codex', model: 'gpt-6.2' },
     { provider: 'claude', model: 'opus' },
   ]);
+});
+
+test('forPlace: a provider whose agent is not on the task\'s computer shows as not ready there, with the reason', () => {
+  const ps = [
+    { id: 'claude', ready: true, status: 'Ready' },
+    { id: 'agy', ready: true, status: 'Signed in', places: { 'my-mac': 'Google Antigravity is not installed on anns-laptop: install it and sign in there.' } },
+  ];
+  assert.equal(forPlace(ps, undefined), ps);
+  assert.deepEqual(forPlace(ps, 'mac'), ps);
+  const there = forPlace(ps, 'my-mac');
+  assert.equal(there[0], ps[0]);
+  assert.deepEqual(there[1], { ...ps[1], ready: false, status: 'Google Antigravity is not installed on anns-laptop: install it and sign in there.' });
 });

@@ -85,7 +85,7 @@ struct DevicesView: View {
         .confirmationDialog(removingPlace.map { tr("Remove {name}?", ["name": $0.name]) } ?? "", isPresented: Binding(get: { removingPlace != nil }, set: { if !$0 { removingPlace = nil } }), titleVisibility: .visible, presenting: removingPlace) { p in
             Button(tr("Remove"), role: .destructive) { Task { await removePlace(p) } }
         } message: { _ in
-            Text(tr("New sessions no longer run there. Add it again any time."))
+            Text(tr("New chats no longer run there. Add it again any time."))
         }
         .sheet(isPresented: $addingPlace) { addPlaceSheet }
         .sheet(isPresented: $addingServer) {
@@ -179,7 +179,7 @@ struct DevicesView: View {
         ForEach(actions, id: \.self) { action in
             switch action {
             case .use:
-                Button(tr("Use for new sessions")) {
+                Button(tr("Use for new chats")) {
                     if let place = places?.first(where: { $0.id == device.place }) { Task { await makeDefault(place) } }
                 }.disabled(device.isDefault)
             case .switchTo:

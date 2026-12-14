@@ -2,6 +2,7 @@
 // keys, labels, the board's lanes and the list's order. Tested in server/issues.test.ts.
 
 import type { Issue, IssueFields } from './api.ts';
+import { clip } from './imagerefs.ts';
 import { cleanGroupName, DAY_TIME, hasTime } from './todos.ts';
 export const ISSUE_STATUSES = ['backlog', 'todo', 'progress', 'review', 'done', 'canceled'] as const;
 export type IssueStatus = (typeof ISSUE_STATUSES)[number];
@@ -9,10 +10,10 @@ export type IssueStatus = (typeof ISSUE_STATUSES)[number];
 export const STATUS_NAMES: Record<IssueStatus, string> = { backlog: 'Backlog', todo: 'To do', progress: 'Doing', review: 'To check', done: 'Done', canceled: "Won't do" };
 export const PRIORITY_NAMES = ['No priority', 'Urgent', 'High', 'Medium', 'Low'];
 
-/** A label's name: one line, at most 30 characters. */
+/** A label's name: one line, at most 30 characters, never half an emoji (clip). */
 export function cleanLabel(v: unknown): string | null {
   if (typeof v !== 'string') return null;
-  const s = v.replace(/\s+/g, ' ').trim().slice(0, 30);
+  const s = clip(v.replace(/\s+/g, ' ').trim(), 30);
   return s || null;
 }
 

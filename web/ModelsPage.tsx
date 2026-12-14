@@ -517,7 +517,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       // A full login brings its owner's claude.ai connectors: it is never shared (server/claudelogin.ts).
       ...(admin && !a.connectors ? [{ label: tr('Sharing'), run: () => setSharing((s) => (s === a.id ? null : a.id)) }] : []),
       ...(canManage && a.hasToken ? [{ label: extra ? tr('Get more usage… ({extra})', { extra }) : tr('Get more usage…'), run: openClaudeUsage }] : []),
-      ...(canManage ? [{ label: tr('Remove'), danger: true, confirm: tr('Click again to remove'), run: () => removeAccount(a) }] : []),
+      ...(canManage ? [{ label: tr('Remove'), danger: true, confirm: true, run: () => removeAccount(a) }] : []),
     ];
     return (
       <ProviderCard
@@ -577,7 +577,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       ...(canSignIn ? [{ label: p.ready ? tr('Sign in again') : p.signIn ? tr('Sign in with {with}', { with: p.signIn }) : tr('Sign in'), run: () => signIn(p) }] : []),
       ...(admin ? [{ label: tr('Edit'), run: () => setEdit({ id: p.id, name: p.name, baseUrl: p.baseUrl ?? '', key: p.key ?? '', keyless: !!p.keyless, models: p.models.join(' ') }) }] : []),
       ...(p.key ? [{ label: p.ready ? tr('Replace key') : tr('Enter key'), run: () => (setKeyFor(p.id), setKeyValue('')) }] : []),
-      ...(admin ? [{ label: tr('Remove'), danger: true, confirm: tr('Click again to remove'), run: () => removeProvider(p) }] : []),
+      ...(admin ? [{ label: tr('Remove'), danger: true, confirm: true, run: () => removeProvider(p) }] : []),
     ];
     const checking = !p.ready && checkingIds.includes(p.id);
     return (

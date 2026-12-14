@@ -19,6 +19,10 @@ struct LoginsView: View {
     /// The connectors at "Asks you" (GET /api/vault); nil: not loaded or the server has none to tell.
     @State private var vault: VaultPage?
     @State private var confirmRemove: VaultAccount?
+    /// A Microsoft account's sign-in with a code (POST /api/logins/device): whose, its id, and the code once it is there.
+    @State private var codeSignIn: (name: String, id: String, state: CodeSignIn?)?
+    @State private var codePoll: Task<Void, Never>?
+    @State private var codeCopied = false
 
     private typealias C = SettingsTree.Connectors
     /// Keys and tokens (pushed from Connected): every stored key with Replace key.
@@ -35,6 +39,7 @@ struct LoginsView: View {
             if let error {
                 Section { Text(error).foregroundStyle(.red).font(.subheadline) }
             }
+            if let s = codeSignIn { codeSection(s.name, s.state) }
             if let page, !page.available {
                 Section { Text(tr("Connectors are per person on a shared server. This Taskdesk uses the computer's own sign-ins.")).foregroundStyle(.secondary) }
             } else if let page {
@@ -50,6 +55,13 @@ struct LoginsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
+        // The code's poll stops while the page is away (Keys pushed on top, or closed) and goes on when it shows again.
+        .onDisappear { codePoll?.cancel() }
+        .onAppear {
+            if let s = codeSignIn, let api = store.api, codePoll?.isCancelled ?? true {
+                codePoll = Task { await pollCode(api, s.name, s.id) }
+            }
+        }
         .sheet(item: $replacing) { s in replaceSheet(s) }
         .navigationDestination(isPresented: $keysOpen) { keysPage }
         .confirmationDialog(tr("Remove {name}?", ["name": confirmRemove?.email ?? ""]), isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }), titleVisibility: .visible) {
@@ -140,6 +152,30 @@ struct LoginsView: View {
 
     // MARK: - Sections
 
+    /// A Microsoft account's sign-in: the code from the server (a copy line) and Microsoft's page, until it ends.
+    @ViewBuilder private func codeSection(_ name: String, _ s: CodeSignIn?) -> some View {
+        Section {
+            if let s, let code = s.code {
+                Text(tr("Enter this code at Microsoft:")).font(.footnote).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Text(code).font(.body.monospaced().weight(.semibold)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        UIPasteboard.general.string = code
+                        codeCopied = true
+                    } label: { Label(codeCopied ? tr("Copied") : tr("Copy"), systemImage: codeCopied ? "checkmark" : "doc.on.doc") }
+                        .buttonStyle(.borderless)
+                }
+                if let u = URL(string: s.url), u.scheme == "https" {
+                    Button(tr("Open Microsoft")) { UIApplication.shared.open(u) }.buttonStyle(InkButtonStyle(small: true))
+                }
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Waiting for Microsoft…")).font(.footnote).foregroundStyle(.secondary) }
+            } else {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(tr("Getting a code from Microsoft…")).font(.footnote).foregroundStyle(.secondary) }
+            }
+        } header: { Text(name) }
+    }
+
     /// Needs you: what does not work now, each with the one button that fixes it (the badge on Settings counts these).
     @ViewBuilder private func needsYouSection(_ page: LoginsPage) -> some View {
         Section {
@@ -189,7 +225,9 @@ struct LoginsView: View {
         } else if b.kind == "secret", let s = page.secrets.first(where: { "secret:\($0.id)" == b.id }) {
             Button(tr("Replace")) { value = ""; replacing = s }.buttonStyle(InkButtonStyle(small: true))
         } else if let c = page.connectors.first(where: { "connector:\($0.name)" == b.id }) {
-            if c.canLogin {
+            if c.codeLogin == true {
+                Button(tr("Sign in again on the server")) { Task { await codeLogin(c.name) } }.buttonStyle(InkButtonStyle(small: true)).disabled(codeSignIn != nil)
+            } else if c.canLogin {
                 Button(tr("Sign in again")) { Task { await loginAgain(c.name) } }.buttonStyle(InkButtonStyle(small: true))
             } else if let k = keysOf(c, page).first(where: { stored($0, page) == nil }) {
                 Button(tr("Add key")) { value = ""; replacing = missingSecret(k) }.buttonStyle(InkButtonStyle(small: true))
@@ -210,6 +248,9 @@ struct LoginsView: View {
             Spacer()
             if busy == c.name {
                 ProgressView()
+            } else if c.codeLogin == true {
+                Button(tr("Sign in again on the server")) { Task { await codeLogin(c.name) } }
+                    .font(.caption.weight(.semibold)).buttonStyle(.borderless).tint(bad ? .accentColor : .secondary).disabled(codeSignIn != nil)
             } else if c.canLogin || (c.how == "key" && !keysOf(c, page).isEmpty) {
                 let keys = c.how == "key" ? keysOf(c, page) : []
                 // One action: the button itself, no menu with one row. "Sign in again" on a broken connector signs in
@@ -376,7 +417,7 @@ struct LoginsView: View {
             let back = try await webAuth.authenticate(using: url, callbackURLScheme: start.callbackScheme ?? "taskdesk", preferredBrowserSession: .shared)
             let q = URLComponents(url: back, resolvingAgainstBaseURL: false)?.queryItems ?? []
             if q.first(where: { $0.name == "ok" })?.value == "1" {
-                note = (true, "\(name): " + tr("signed in again. Your sessions use it from their next turn."))
+                note = (true, "\(name): " + tr("signed in again. Your chats use it from their next turn."))
             } else {
                 note = (false, "\(name): \(q.first(where: { $0.name == "error" })?.value ?? tr("the sign-in did not finish"))")
             }
@@ -386,6 +427,45 @@ struct LoginsView: View {
             note = (false, "\(name): \(error.localizedDescription)")
         }
         await load()
+    }
+
+    /// A Microsoft account: the server gets a code; it shows above until the sign-in ends (every 2 s), then the list again.
+    private func codeLogin(_ name: String) async {
+        guard let api = store.api, codeSignIn == nil else { return }
+        busy = name
+        defer { busy = nil }
+        do {
+            let id = try await api.loginDevice(name)
+            codeCopied = false
+            codeSignIn = (name, id, nil)
+            codePoll?.cancel()
+            codePoll = Task { await pollCode(api, name, id) }
+        } catch {
+            note = (false, "\(name): \(error.localizedDescription)")
+        }
+    }
+
+    private func pollCode(_ api: API, _ name: String, _ id: String) async {
+        // A failed read is tried again (a moment offline); five in a row (the sign-in is gone) end it.
+        var misses = 0
+        while !Task.isCancelled {
+            let s = try? await api.loginDeviceState(id)
+            if Task.isCancelled { return }
+            misses = s == nil ? misses + 1 : 0
+            if let s, !s.done {
+                codeSignIn = (name, id, s)
+            } else if s != nil || misses >= 5 {
+                codeSignIn = nil
+                if s?.ok == true {
+                    note = (true, "\(name): " + tr("signed in again. Your chats use it from their next turn."))
+                } else {
+                    note = (false, "\(name): \(s?.error ?? tr("the sign-in did not finish"))")
+                }
+                await load()
+                return
+            }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
     }
 
     private func replace(_ s: LoginSecret) async {

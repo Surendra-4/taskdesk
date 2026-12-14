@@ -10,6 +10,7 @@ import { Badge, Button, Notice, Segmented, Select, Skeleton, SkeletonRows } from
 import { Input } from "./components/ui/input.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
 import { serverText, uiLocale, t, useT, useTN } from "./i18n.ts";
+import { useConfirm } from "./ConfirmDialog.tsx";
 
 /** A phone number as WhatsApp keys it (the server's normalizeNumber): digits with the country code, else null. */
 export function waNumber(raw: string): string | null {
@@ -32,6 +33,7 @@ export function waStateText(s: { linked?: boolean; state: WhatsAppStatus["state"
 
 export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flash: (m: string) => void }) {
   const tr = useT();
+  const [confirmUi, ask] = useConfirm();
   const tn = useTN();
   const [st, setSt] = useState<WhatsAppStatus | null>(null);
   const [error, setError] = useState("");
@@ -109,8 +111,8 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
     if (!n) return void setError(tr("Write your number with its country code, e.g. +1 555 0100."));
     void saveAllow([n]).then((ok) => ok && setMine(""));
   };
-  const unlink = () => {
-    if (!window.confirm(tr("Unlink WhatsApp? Taskdesk logs out as a linked device of that number. Link it again any time."))) return;
+  const unlink = async () => {
+    if (!(await ask({ title: tr("Unlink WhatsApp?"), body: tr("Taskdesk logs out as a linked device of that number. Link it again any time."), action: tr("Unlink") }))) return;
     void run(api.whatsappUnlink(), tr("WhatsApp unlinked."));
   };
   const saveAllow = (list: string[]) => run(api.whatsappAllow(list), tr("Saved who may write to the assistant."));
@@ -166,9 +168,10 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
         <SetGroup title={tr("Linked number")}>
           <SetRow label={<span className="mono">{st.number ? `+${st.number}` : "—"}</span>} tip={tr("The number Taskdesk is linked to as a WhatsApp linked device")}>
             <Badge tone={state.tone || "neutral"}>{state.text}</Badge>
-            <Button size="sm" onClick={unlink} disabled={busy} tip={tr("Log Taskdesk out of this number")}>
+            <Button size="sm" onClick={() => void unlink()} disabled={busy} tip={tr("Log Taskdesk out of this number")}>
               {tr("Unlink")}
             </Button>
+            {confirmUi}
           </SetRow>
         </SetGroup>
       ) : !st.allow.length ? (

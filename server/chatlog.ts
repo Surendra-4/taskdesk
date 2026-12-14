@@ -8,6 +8,8 @@
 // (whatsapp.ts: incoming, say), read by the chat agent through the `chat_search` and `chat_read` tools (tools.ts) and
 // put into a new session of the chat (`chatContext`, runner.ts) with the person's open threads
 // (threads.md in the chat's folder, `notes` in whatsapp.ts, kept by the agent). The first start fills it once from the chat tasks' events (`backfill`).
+// What the agent reads is on the person's clock (`tz`, their `personZone`; the server's without one): the times, the
+// chat day and the dates of chat_read / chat_search. Only the file months stay on the server's clock.
 import fs from 'node:fs';
 import path from 'node:path';
 import { insideReal } from './authz.ts';
@@ -33,11 +35,22 @@ export const monthOf = (at: number) => {
   const d = new Date(at);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 };
-/** Local "2026-12-03 19:09". */
-export const stamp = (at: number) => {
-  const d = new Date(at);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
+/** The wall clock of `tz` at `at` (to the minute) as ms whose UTC fields are its fields; the server's zone without `tz`. */
+export function wallOf(at: number, tz?: string | null): number {
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: tz || undefined, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
+  const p = Object.fromEntries(f.formatToParts(at).map((x) => [x.type, Number(x.value)]));
+  const d = new Date(Date.UTC(2000, p.month - 1, p.day, p.hour, p.minute));
+  d.setUTCFullYear(p.year);
+  return d.getTime();
+}
+/** The instant that shows the wall clock `wall` (from `wallOf`) in `tz`. */
+export function instantAt(wall: number, tz?: string | null): number {
+  let t = wall - (wallOf(wall, tz) - wall);
+  t = wall - (wallOf(t, tz) - t);
+  return t;
+}
+/** "2026-12-03 19:09" in `tz` (the server's zone without one). */
+export const stamp = (at: number, tz?: string | null) => new Date(wallOf(at, tz)).toISOString().slice(0, 16).replace('T', ' ');
 
 /** Adds one message to the person's log. Never throws: a full disk must not stop the chat. */
 export function appendChat(person: string | null, e: ChatEntry) {
@@ -80,17 +93,17 @@ export function readChat(person: string | null, since = 0, until = Infinity): Ch
 }
 
 /** One message as the agent reads it: "2026-12-03 19:09 · Alex #12: …". */
-export function renderEntry(e: ChatEntry, name: string): string {
+export function renderEntry(e: ChatEntry, name: string, tz?: string | null): string {
   const who = e.from === 'person' ? `${name}${e.ref ? ` #${e.ref}` : ''}${e.voice ? ' (voice)' : ''}` : `You${e.ref ? ` (re #${e.ref})` : ''}`;
-  return `${stamp(e.at)} · ${who}: ${e.text}`;
+  return `${stamp(e.at, tz)} · ${who}: ${e.text}`;
 }
 
 /** Messages as text, the newest kept when it is longer than `max` characters. */
-export function renderChat(entries: ChatEntry[], name: string, max = 60_000): string {
+export function renderChat(entries: ChatEntry[], name: string, max = 60_000, tz?: string | null): string {
   const out: string[] = [];
   let size = 0;
   for (let i = entries.length - 1; i >= 0; i--) {
-    const line = renderEntry(entries[i], name);
+    const line = renderEntry(entries[i], name, tz);
     if (size + line.length > max) {
       out.push(`[… ${i + 1} older messages: chat_search / chat_read]`);
       break;
@@ -121,6 +134,8 @@ export type SearchOpts = {
   context?: number;
   /** Hits, newest first. */
   limit?: number;
+  /** The person's zone for the times shown. */
+  tz?: string | null;
 };
 
 /** Search over the whole log: newest hits first, each with the messages around it. */
@@ -145,7 +160,7 @@ export function searchChat(person: string | null, o: SearchOpts, name: string): 
   const shown = idx.slice(0, limit);
   const blocks = shown.map((i) => {
     const lines: string[] = [];
-    for (let j = Math.max(0, i - ctx); j <= Math.min(all.length - 1, i + ctx); j++) lines.push(`${j === i ? '>' : ' '} ${renderEntry(all[j], name)}`);
+    for (let j = Math.max(0, i - ctx); j <= Math.min(all.length - 1, i + ctx); j++) lines.push(`${j === i ? '>' : ' '} ${renderEntry(all[j], name, o.tz)}`);
     return lines.join('\n');
   });
   const more = idx.length > shown.length ? `\n\n[${idx.length - shown.length} more hits: narrow the dates or raise limit]` : '';
@@ -154,19 +169,16 @@ export function searchChat(person: string | null, o: SearchOpts, name: string): 
 
 // ---------- the context of a new session ----------
 
-/** The local start of a "chat day": 04:00, so a late evening and the night belong to the day before. */
+/** The start of a "chat day": 04:00 in `tz`, so a late evening and the night belong to the day before. */
 export const DAY_START_HOUR = 4;
-export const chatDay = (at: number) => {
-  const d = new Date(at - DAY_START_HOUR * 3600_000);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
+export const chatDay = (at: number, tz?: string | null) => new Date(wallOf(at, tz) - DAY_START_HOUR * 3600_000).toISOString().slice(0, 10);
 /** Idle time after which the first message of a new chat day starts a new session. */
 export const IDLE_FOR_NEW_SESSION = 4 * 3600_000;
 
 /** A new session for this message: the person's last message was on an earlier chat day and long enough ago. */
-export function newDaySession(lastPersonAt: number | null | undefined, now = Date.now()): boolean {
+export function newDaySession(lastPersonAt: number | null | undefined, now = Date.now(), tz?: string | null): boolean {
   if (!lastPersonAt) return false;
-  return now - lastPersonAt >= IDLE_FOR_NEW_SESSION && chatDay(lastPersonAt) !== chatDay(now);
+  return now - lastPersonAt >= IDLE_FOR_NEW_SESSION && chatDay(lastPersonAt, tz) !== chatDay(now, tz);
 }
 
 export const THREADS_MAX = 3000;
@@ -186,7 +198,7 @@ export function readThreads(notes: string, home?: string): string {
 }
 
 /** What a new (or compacted) session of the chat gets: the open threads and the last two chat days. */
-export function chatContext(person: string | null, notes: string, name: string, why: 'new' | 'compact', now = Date.now(), home?: string): string {
+export function chatContext(person: string | null, notes: string, name: string, why: 'new' | 'compact', now = Date.now(), home?: string, tz?: string | null): string {
   const since = now - 2 * 24 * 3600_000;
   const recent = readChat(person, since, now);
   const threads = readThreads(notes, home);
@@ -197,7 +209,7 @@ export function chatContext(person: string | null, notes: string, name: string, 
   return [
     `[Taskdesk: ${head} Everything older is in the chat log: when ${name} refers to something that is not below, search the chat first (\`chat_search\`, \`chat_read\`), before mail or other sources.`,
     `Open threads (${path.join(notes, 'threads.md')}):\n${threads || '(none yet)'}`,
-    `The chat, last two days (oldest first):\n${recent.length ? renderChat(recent, name) : '(no messages)'}`,
+    `The chat, last two days (oldest first):\n${recent.length ? renderChat(recent, name, 60_000, tz) : '(no messages)'}`,
     ']',
   ].join('\n\n');
 }

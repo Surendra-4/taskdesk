@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import { listSessions, ownAgy, readClaude, readCodex, showSession, splitSteps } from '../lib/sessions.mjs'
 
 const j = (o) => JSON.stringify(o)
@@ -78,6 +79,43 @@ test('agy offsets and bodies stored as bytes (BLOB) split the same; more own cal
   assert.equal(ownAgy('You summarized my notes wrong'), false)
 })
 
+test('Codex: compressed rollouts (.jsonl.zst) are listed and shown; the list reads only their head', async () => {
+  const home = fakeHome()
+  const cx = path.join(home, '.codex', 'sessions', '2026', '11', '20')
+  fs.mkdirSync(cx, { recursive: true })
+  const at = '2026-11-20T09:00:00.000Z'
+  const rollout = (id, text, pad = 0) => [
+    // Codex puts its whole base instructions into the first line: the head must reach past them.
+    j({ type: 'session_meta', timestamp: at, payload: { id, cwd: '/Users/a/web', originator: 'codex-tui', base_instructions: { text: 'x'.repeat(40_000) } } }),
+    j({ type: 'response_item', timestamp: at, payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } }),
+    j({ type: 'response_item', timestamp: at, payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Done.' }] } }),
+    // Tool output that makes the decompressed rollout far larger than the head the list reads.
+    ...Array.from({ length: pad }, (_, i) => j({ type: 'response_item', timestamp: at, payload: { type: 'function_call_output', output: `${i} ${'y'.repeat(4000)}` } })),
+    j({ type: 'response_item', timestamp: '2026-11-21T18:30:00.000Z', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Last answer.' }] } }),
+  ].join('\n')
+  const last = new Date('2026-11-21T18:30:00.000Z')
+  const big = path.join(cx, 'rollout-2026-11-20T10-00-00-gggggggg-7777.jsonl.zst')
+  fs.writeFileSync(big, zlib.zstdCompressSync(Buffer.from(rollout('gggggggg-7777', 'Fix the footer', 400))))
+  fs.utimesSync(big, last, last)
+  // Caught while Codex compresses it: both files there, listed once.
+  const plain = path.join(cx, 'rollout-2026-11-20T11-00-00-hhhhhhhh-8888.jsonl')
+  fs.writeFileSync(plain, rollout('hhhhhhhh-8888', 'Tidy the CSS'))
+  fs.writeFileSync(`${plain}.zst`, zlib.zstdCompressSync(Buffer.from(rollout('hhhhhhhh-8888', 'Tidy the CSS'))))
+  for (const f of [plain, `${plain}.zst`]) fs.utimesSync(f, last, last)
+
+  const list = await listSessions({ home, now: last.getTime() + 864e5 })
+  const codex = list.filter((s) => s.engine === 'codex')
+  assert.deepEqual(codex.map((s) => s.id).sort(), ['cccccccc-3333', 'gggggggg-7777', 'hhhhhhhh-8888'])
+  const g = codex.find((s) => s.id === 'gggggggg-7777')
+  assert.equal(g.title, 'Fix the footer')
+  assert.equal(g.cwd, '/Users/a/web')
+  assert.equal(g.at, last.getTime(), 'a compressed rollout is as new as its last entry (its mtime), not its head')
+
+  const shown = await showSession('codex', 'gggggggg-7777', { home })
+  assert.deepEqual(shown.messages.map((m) => m.text), ['Fix the footer', 'Done.\n\nLast answer.'])
+  assert.equal((await showSession('codex', 'hhhhhhhh-8888', { home })).title, 'Tidy the CSS')
+})
+
 test('list and show across all three stores', async () => {
   const home = fakeHome()
   await addAgy(home)
@@ -89,4 +127,17 @@ test('list and show across all three stores', async () => {
   const cx = await showSession('codex', 'cccccccc-3333', { home })
   assert.deepEqual(cx.messages.map((m) => m.text), ['Add rate limits', 'Added.'])
   assert.equal(await showSession('claude', '../etc/passwd', { home }), null)
+})
+
+test('Claude Code: a session copied into several folders (the desktop app\'s scratch workspaces) is listed once', async () => {
+  const home = fakeHome()
+  const src = path.join(home, '.claude/projects/-Users-a-app/aaaaaaaa-1111.jsonl')
+  for (const ws of ['-scratch-1', '-scratch-2', '-scratch-3']) {
+    const dir = path.join(home, '.claude', 'projects', ws)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.copyFileSync(src, path.join(dir, 'aaaaaaaa-1111.jsonl'))
+  }
+  const list = await listSessions({ home })
+  assert.equal(list.filter((s) => s.id === 'aaaaaaaa-1111').length, 1)
+  assert.equal((await showSession('claude', 'aaaaaaaa-1111', { home })).title, 'Login page')
 })

@@ -30,6 +30,7 @@ const { spawn, execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { t: L } = require('./i18n.cjs');
 const { DEVICE_CAPS } = require('./devicekey.cjs');
+const { createAgentsCheck } = require('./agentsready.cjs');
 
 const OUTPUT_MAX = 20_000;
 const FILE_MAX = 200_000;
@@ -183,6 +184,12 @@ function claudeHere(home = os.homedir(), env = process.env, platform = process.p
   return v;
 }
 
+/** The agent CLIs ready here (agentsready.cjs) for the hello and stats, once the server named them. */
+const agentsOf = (check) => {
+  const a = check?.now();
+  return a ? { agents: a } : {};
+};
+
 /** The loopback port of this app's Chrome relay on the Taskdesk network (chromerelay.cjs), or nothing: the phone app
  *  makes a connect code for this computer's Chrome with it (server/chromebridge.ts phoneBridgeUrl). */
 const chromePortOf = (port) => (Number.isInteger(port) && port >= 1024 && port <= 65535 ? { chromePort: port } : {});
@@ -305,7 +312,7 @@ function killTree(p, signal = 'SIGTERM') {
  * The agent. `confirm({task, command, kind})` asks the person on this computer and resolves true (allowed for the
  * task) or false; `refused` are files file.read/file.write never touch (the app's own data).
  */
-function createAgent({ server, platform = platformName(), host = os.hostname(), version = '', home = os.homedir(), confirm = async () => false, refused = [], log = () => {}, WebSocketImpl = globalThis.WebSocket, onStatus = () => {}, headers = () => ({}), cua = () => null, device = null, kitPath = [], channel = null, chromePort = () => 0 } = {}) {
+function createAgent({ server, platform = platformName(), host = os.hostname(), version = '', home = os.homedir(), confirm = async () => false, refused = [], log = () => {}, WebSocketImpl = globalThis.WebSocket, onStatus = () => {}, headers = () => ({}), cua = () => null, device = null, kitPath = [], channel = null, chromePort = () => 0, agents = createAgentsCheck({ home }) } = {}) {
   const AGENT = randomUUID();
   const status = { state: 'off', server: server || null, error: null, since: null, runs: 0 };
   const jobs = new Map();
@@ -561,7 +568,7 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
 
   const statsOf = () => {
     const ch = channel ? channelNow(channel) : null;
-    return { t: 'stats', caps: capsFor(platform, !!cua(), !!device, !!channel), ...(ch ? { channel: ch } : {}), ...(device ? { guard: device.guardInfo() } : {}), ...machine(home), claude: claudeHere(home), ...chromePortOf(chromePort()) };
+    return { t: 'stats', caps: capsFor(platform, !!cua(), !!device, !!channel), ...(ch ? { channel: ch } : {}), ...(device ? { guard: device.guardInfo() } : {}), ...machine(home), claude: claudeHere(home), ...agentsOf(agents), ...chromePortOf(chromePort()) };
   };
 
   /**
@@ -607,7 +614,7 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
     sock.addEventListener('open', () => {
       retry = 2_000;
       status.error = null;
-      send(helloOf({ platform, host, version, agent: AGENT, home, cua: !!cua(), device, claude: claudeHere(home), channel, chromePort: chromePort() }));
+      send({ ...helloOf({ platform, host, version, agent: AGENT, home, cua: !!cua(), device, claude: claudeHere(home), channel, chromePort: chromePort() }), ...agentsOf(agents) });
       // The caps go along: Cua Driver may come (or go) while the app runs.
       stats = setInterval(() => send(statsOf()), 60_000);
       beat = setInterval(() => {
@@ -631,6 +638,8 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
         log(`connected to ${server}`);
         for (const [id, j] of jobs) if (j.state === 'done' && Date.now() - j.at > KEEP_MS) jobs.delete(id);
         for (const [id, j] of jobs) if (j.state === 'done') send({ t: 'result', id, ...j.result });
+        // The agent commands the server may start here: checked now, the answer goes with the stats at once.
+        if (Array.isArray(m.agents)) void agents.setBins(m.agents).then(() => status.state === 'connected' && sendOn(sock, statsOf()), () => {});
         return;
       }
       if ((m.t === 'run' || m.t === 'action' || m.t === 'chrome-install') && typeof m.id === 'string') return onJob(m);
@@ -752,7 +761,7 @@ function commandPreview(command) {
 function confirmText({ task, command, kind, purpose }) {
   const own = typeof purpose === 'string' && Object.hasOwn(PURPOSES, purpose) ? L(PURPOSES[purpose]) : null;
   const message = own ?? (kind === 'spawn'
-    ? (/^claude\b/.test(command) ? L('A Taskdesk agent wants to start an agent session on this computer.') : command === 'cua-driver mcp' ? L('A Taskdesk agent wants to use the apps on this computer in the background (Cua Driver) on this computer.') : L('A Taskdesk agent wants to run a step on this computer.'))
+    ? (/^claude\b/.test(command) ? L('A Taskdesk agent wants to start an agent chat on this computer.') : command === 'cua-driver mcp' ? L('A Taskdesk agent wants to use the apps on this computer in the background (Cua Driver) on this computer.') : L('A Taskdesk agent wants to run a step on this computer.'))
     : kind === 'action' ? L('A Taskdesk agent wants to use a file on this computer.') : L('A Taskdesk agent wants to run a command on this computer.'));
   const p = commandPreview(command);
   const who = own ? L('You started this in Taskdesk.') : L('Task: {title}', { title: task.title || task.id || L('unknown') });

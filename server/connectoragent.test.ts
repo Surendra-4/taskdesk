@@ -101,6 +101,14 @@ test('the agent may not rewrite the person\'s folder rules', async () => {
   assert.equal(r.status, 403, `folder rules saved for an agent: ${r.status} ${r.text}`);
 });
 
+test('the agent may neither start a Microsoft sign-in with a code nor read its code (logins.ts, person only)', async () => {
+  const start = await call('POST', '/api/logins/device', { name: 'microsoft-work' });
+  assert.equal(start.status, 403, start.text);
+  const read = await call('GET', '/api/logins/device/ab12cd34');
+  assert.equal(read.status, 403, read.text);
+  assert.ok(!kitCalls().includes('login microsoft-work'), kitCalls());
+});
+
 
 test('the agent still reads the person\'s connectors', async () => {
   const r = await call('GET', '/api/connectors/list');

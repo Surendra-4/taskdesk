@@ -1,0 +1,91 @@
+/* Sidebar sections (web/App.tsx, web/BotFolders.tsx, web/Bots.tsx): the folded Later/Scheduled/Archived drawers,
+   Chats and Bots project folders, the New Bot / Manage Bots bar, and the Bots page filter. */
+.seg-title { flex: 1; padding: 0 10px; font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-muted); }
+.side-drawers { position: relative; z-index: 2; flex: none; max-height: 55%; overflow-y: auto; padding: 4px 10px; border-top: 1px solid transparent; box-shadow: none; transition: box-shadow 0.16s ease, border-color 0.16s ease; background: var(--sidebar); display: flex; flex-direction: column; gap: 0; }
+.side-drawers.cut { border-top-color: var(--line-soft); box-shadow: 0 -8px 16px -8px rgb(var(--ink-rgb) / 0.14); }
+.skeleton-drawers { gap: 4px; padding-top: 6px; padding-bottom: 6px; }
+.skeleton-drawer { height: 22px; border-radius: var(--radius-sm); background: linear-gradient(90deg, var(--surface-strong) 0%, var(--surface-hover) 50%, var(--surface-strong) 100%); background-size: 200% 100%; animation: td-shimmer 1.4s linear infinite; }
+.side-drawer { position: relative; background: transparent; padding: 0; }
+.side-drawer-head { position: relative; width: 100%; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-muted); text-align: left; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.side-drawer-head:hover { background: var(--sidebar-hover); color: var(--ink); }
+.side-drawer-head:focus, .side-drawer-head:focus-visible { outline: none; box-shadow: none; }
+.side-drawer-head:focus-visible { background: var(--sidebar-hover); }
+.side-drawer-head svg { flex: none; color: var(--ink-faint); }
+.side-drawer-label { flex: 1; }
+.side-drawer-chev { order: 10; margin-left: 2px; display: inline-grid; place-items: center; width: 12px; transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.side-drawer-chev svg { width: 11px; height: 11px; }
+.side-drawer.open .side-drawer-chev { transform: rotate(90deg); }
+.side-drawer.open .side-drawer-head { color: var(--ink); font-weight: 600; }
+.side-drawer-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.16s ease; pointer-events: none; }
+.side-drawer.open .side-drawer-body, .side-bot-group.open > .side-drawer-body { grid-template-rows: 1fr; opacity: 1; pointer-events: auto; }
+.side-bot-group { margin-top: 6px; }
+.side-bot-group:first-child { margin-top: 0; }
+.side-bot-group-head { width: 100%; display: flex; align-items: center; position: relative; height: 26px; border-radius: var(--radius-sm); color: var(--ink-muted); font-size: var(--fs-sm); font-weight: 600; }
+.phone .side-bot-group-head { font-size: var(--fs-lg); height: 36px; }
+.side-bot-group-head:hover { background: var(--sidebar-hover); color: var(--ink); }
+.side-bot-group-head:focus, .side-bot-group-head:focus-visible { outline: none; box-shadow: none; }
+.side-bot-group-head:focus-visible { background: var(--sidebar-hover); }
+.side-bot-group-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-bot-group.open .side-drawer-chev { transform: rotate(90deg); }
+.side-bot-group-head.drop { background: var(--sidebar-hover); color: var(--ink); box-shadow: inset 0 0 0 1px var(--ring); }
+.side-bot-group-list { padding: 1px 0 2px; }
+.srow.drop-before { box-shadow: inset 0 2px 0 0 var(--info); }
+.srow.drop-after { box-shadow: inset 0 -2px 0 0 var(--info); }
+.side-drawer-inner { overflow: hidden; min-height: 0; }
+.side-drawer-list { padding: 1px 0 4px; }
+.side-drawer-list .srow { padding: 5px 8px; }
+.side-drawer-list .srow-title { font-weight: 400; color: var(--ink-muted); }
+.side-drawer-list .srow.sel { background: var(--surface); }
+.side-drawer-list .srow.sel .srow-title { color: var(--ink); }
+.side-drawer-empty { padding: 4px 8px 6px; font-size: var(--fs-xs); color: var(--ink-faint); }
+.side-actions.compact > .side-sort-slot { order: 1; flex: none; flex-basis: auto; margin-top: 6px; display: flex; align-items: center; }
+.srow-when { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: var(--radius-xs); color: var(--info); font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.srow-when svg { width: 13px; height: 13px; }
+.srow:hover .srow-when { height: 22px; padding: 0 6px; border-radius: var(--radius-xs); background: var(--surface); color: var(--ink-muted); }
+.srow .srow-when:hover { background: var(--surface-hover); color: var(--ink); }
+.side-drawer .srow:has(.srow-when):hover .srow-acts { display: none; }
+.seg-row[hidden] { display: none; }
+.side-drawer-n { min-width: 20px; text-align: right; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--ink-muted); }
+.side-drawer-n.thin { font-weight: 300; color: var(--ink-disabled); }
+.srow-pin.danger { color: var(--danger); }
+.side-bots-bar { display: flex; align-items: center; gap: 6px; padding: 2px 10px 6px; flex: none; }
+.side-bots-btn { height: 26px; flex: 1 1 0; min-width: 0; padding-inline: 6px; }
+.side-bots-btn.on { background: var(--sidebar-sel); }
+.bots-filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; }
+.bots-filter-search { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; flex: 1 1 200px; max-width: 320px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); color: var(--ink-muted); }
+.bots-filter-search:focus-within { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 25%, transparent); color: var(--ink); }
+.bots-filter-search svg { width: 14px; height: 14px; flex: none; }
+.bots-filter-search input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font: inherit; font-size: var(--fs-sm); color: var(--ink); }
+.bots-filter-search input::placeholder { color: var(--ink-faint); }
+.bots-filter-chips { display: flex; align-items: center; gap: 6px; overflow-x: auto; max-width: 100%; padding-bottom: 1px; }
+.bots-filter-empty { display: flex; align-items: center; gap: 10px; padding: 24px 0; font-size: var(--fs-sm); color: var(--ink-muted); }
+/* Bots view: a six-dot grip left of a Bot row on hover says the row can be dragged (to another project or place). */
+.srow-grip { position: absolute; left: -2px; top: 50%; transform: translateY(-50%); display: flex; color: var(--ink-faint, var(--ink-muted)); opacity: 0; transition: opacity .12s; pointer-events: none; }
+.srow:hover .srow-grip { opacity: 1; }
+.srow[draggable="true"] { cursor: grab; }
+.srow[draggable="true"]:active { cursor: grabbing; }
+/* Bots view folders: a project and its subfolders (bot.unit), each with a folder icon; subfolders indent. */
+.side-bot-group-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 8px 0 calc(8px + var(--depth, 0) * 12px); border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; cursor: pointer; }
+.side-bot-group-toggle:focus-visible { outline: none; }
+.side-bot-group.sub { margin-top: 0; }
+.side-bot-group.sub .side-bot-group-list .srow, .side-bot-group.sub > .side-drawer-body .srow { padding-left: calc(8px + var(--depth, 0) * 12px); }
+/* A Bots folder's hover actions (web/BotFolders.tsx; sidebar and Bots page) are the rows' own (+ and ⋯, .srow-acts);
+   they take the count's and the chevron's place. */
+.has-acts { position: relative; }
+.has-acts .folder-acts { top: 50%; right: 6px; transform: translateY(-50%); text-transform: none; letter-spacing: 0; }
+.has-acts:hover .folder-acts, .has-acts.acting .folder-acts { display: inline-flex; }
+.side-bot-group-head.has-acts:hover .side-drawer-n, .side-bot-group-head.has-acts:hover .side-drawer-chev,
+.side-bot-group-head.acting .side-drawer-n, .side-bot-group-head.acting .side-drawer-chev { visibility: hidden; }
+.side-bot-group-head.acting { background: var(--sidebar-hover); color: var(--ink); }
+/* Bots page: folder icons on the project and subfolder headings; their hover actions take the spend's place. */
+.bots-folder-icon { display: inline-flex; color: var(--ink-muted); }
+.bots-folder-icon svg { width: var(--fs-lg); height: var(--fs-lg); }
+.bots-group-head.has-acts { display: flex; align-items: center; }
+.bots-group-head.has-acts > button { flex: 1; }
+.bots-unit-headrow .bots-unit-head { padding-right: 64px; }
+.bots-unit-headrow:hover .bots-unit-money, .bots-unit-headrow.acting .bots-unit-money { visibility: hidden; }
+.bots-group-head .folder-acts, .bots-unit-headrow .folder-acts { top: calc(50% - 3px); }
+.side-actions.compact .side-item { padding: 0 8px; }
+/* Inbox and To-dos above Search and New task. */
+.side-actions.compact > .side-item.search, .side-actions.compact > .side-item:first-child { margin-top: 6px; }
+

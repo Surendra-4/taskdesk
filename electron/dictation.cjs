@@ -104,7 +104,7 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
     sendKeys();
     onChange();
   }
-  // The person's voice input switch (Settings › Sessions, `voice`): off, the keys are let go (another tool such as
+  // The person's voice input switch (Settings › Chats, `voice`): off, the keys are let go (another tool such as
   // another dictation tool can have fn) and nothing starts. Read from GET /api/dictate (`off`); an unreachable service keeps the last.
   let voiceOff = false;
   // Also read right before Apple Speech writes something down (`fresh`), so a language just added in Settings › Voice
@@ -823,7 +823,7 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
     setMics: (order) => saveConfig({ mics: Array.isArray(order) ? order.filter((x) => typeof x === 'string').slice(0, 50) : [] }),
     /** Menu items for View › Dictation. */
     menu: () => [
-      ...(voiceOff ? [{ label: L('Voice input is off (Settings › Sessions)'), enabled: false }, { type: 'separator' }] : []),
+      ...(voiceOff ? [{ label: L('Voice input is off (Settings › Chats)'), enabled: false }, { type: 'separator' }] : []),
       ...(helperState === 'noperm'
         ? [
             {

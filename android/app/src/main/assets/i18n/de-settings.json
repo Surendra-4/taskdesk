@@ -1,5 +1,5 @@
 {
-  "New sessions no longer run there. Add it again any time.": "Neue Sitzungen laufen dort nicht mehr. Füge ihn jederzeit wieder hinzu.",
+  "New chats no longer run there. Add it again any time.": "Neue Chats laufen dort nicht mehr. Füge ihn jederzeit wieder hinzu.",
   "Linked": "Verbunden",
   "{n} linked": "{n} verbunden",
   "Set by you": "Von dir eingestellt",
@@ -199,7 +199,6 @@
   "{name} replaced.": "{name} ersetzt.",
   "Add value": "Wert hinzufügen",
   "{name} deleted (in the archive of its vault).": "{name} gelöscht (im Archiv seines Tresors).",
-  "Click again to delete": "Zum Löschen noch einmal klicken",
   "Connectors that need it connect once it is stored": "Connectoren, die ihn brauchen, verbinden sich, sobald er gespeichert ist",
   "This address is reachable only on your private network (the Taskdesk network or a tailnet), so CI, Sentry or a form on the internet cannot reach it. Put a reverse proxy with a public name in front of Taskdesk and add that name to TASKDESK_PUBLIC_HOSTS; the URLs then use it.": "Diese Adresse ist nur in deinem privaten Netzwerk erreichbar (das Taskdesk-Netzwerk oder ein Tailnet), also erreichen CI, Sentry oder ein Formular im Internet sie nicht. Stell einen Reverse Proxy mit öffentlichem Namen vor Taskdesk und trag diesen Namen in TASKDESK_PUBLIC_HOSTS ein; die URLs nutzen ihn dann.",
   "Webhook URL copied": "Webhook-URL kopiert",
@@ -320,7 +319,7 @@
   "Network": "Netzwerk",
   "On all your devices.": "Auf allen deinen Geräten.",
   "Profile settings": "Profileinstellungen",
-  "Sessions": "Sitzungen",
+  "Chats": "Chats",
   "Voice##settings section": "Spracheingabe",
   "Where new tasks run": "Wo neue Aufgaben laufen",
   "Phones": "Handys",
@@ -328,13 +327,13 @@
   "Add phone": "Handy hinzufügen",
   "Add computer": "Computer hinzufügen",
   "Add SSH environment": "SSH-Umgebung hinzufügen",
-  "Use for new sessions": "Für neue Sitzungen verwenden",
+  "Use for new chats": "Für neue Chats verwenden",
   "1 session": "1 Sitzung",
   "{n} sessions": "{n} Sitzungen",
   "Working · 1 session": "Arbeitet · 1 Sitzung",
-  "New sessions run here": "Neue Sitzungen laufen hier",
+  "New chats run here": "Neue Chats laufen hier",
   "Working · {n} sessions": "Arbeitet · {n} Sitzungen",
-  "Used for new sessions": "Für neue Sitzungen verwendet",
+  "Used for new chats": "Für neue Chats verwendet",
   "Switch to {name}": "Zu {name} wechseln",
   "Fit": "Einpassen",
   "Full size": "Vollbild",
@@ -544,5 +543,6 @@
   "Keeps the key in your keyring (or a file only you can read); approves with a confirmation, as Linux has no Touch ID": "Bewahrt den Schlüssel in deinem Schlüsselbund auf (oder in einer Datei, die nur du lesen kannst); gibt mit einer Bestätigung frei, da Linux kein Touch ID hat",
   "Keeps the key in its Secure Enclave; approves with Touch ID": "Bewahrt den Schlüssel in seiner Secure Enclave auf; gibt mit Touch ID frei",
   "{host} is set up for your vaults.": "{host} ist für deine Tresore eingerichtet.",
-  "Setting up…": "Wird eingerichtet…"
+  "Setting up…": "Wird eingerichtet…",
+  "Agents can no longer use it. It stays in the archive of its vault.": "Agenten können ihn nicht mehr nutzen. Er bleibt im Archiv seines Tresors."
 }

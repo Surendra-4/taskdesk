@@ -461,8 +461,12 @@ export function allowed(method: string, parts: string[]): boolean {
   if (parts[1] === 'mac') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && (parts[2] === 'auto' || parts[2] === 'closing' || parts[2] === 'pairing' || parts[2] === 'update-channel') && method === 'POST') || (parts.length === 4 && parts[2] === 'refused' && parts[3] === 'forget' && method === 'POST');
   // The brief of a task that connects one service of the catalog (Settings › Connectors › Connect a service).
   if (parts[1] === 'connectors' && parts.length === 3 && parts[2] === 'prompt') return method === 'GET';
-  // Logins: the person's connector logins and keys (names only), log in again, replace or check a key.
-  if (parts[1] === 'logins') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && (parts[2] === 'summary' ? method === 'GET' : ['login', 'check', 'secret'].includes(parts[2]) && method === 'POST'));
+  // Logins: the person's connector logins and keys (names only), log in again, replace or check a key, and a Microsoft
+  // account's sign-in with a code (start it, read its code; the route refuses agents and answers only its person).
+  if (parts[1] === 'logins') {
+    if (parts.length === 4) return parts[2] === 'device' && method === 'GET';
+    return (parts.length === 2 && method === 'GET') || (parts.length === 3 && (parts[2] === 'summary' ? method === 'GET' : ['login', 'check', 'secret', 'device'].includes(parts[2]) && method === 'POST'));
+  }
   // Attachments for a new task or a reply (photos, files): saved like the Mac's, the message names their paths.
   if (parts[1] === 'upload' && parts.length === 2) return method === 'POST';
   if (parts[1] === 'tasks' && parts.length === 4 && method === 'POST') return TASK_ACTIONS.has(parts[3]);

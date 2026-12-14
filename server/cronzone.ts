@@ -115,6 +115,18 @@ export function personZone(owner?: string | null): string | null {
   }
 }
 
+/** A zone name as TZ reads it. Node also takes an offset such as "+05:30" as a zone, which TZ reads otherwise. */
+const ZONE_NAME = /^[A-Za-z0-9_+-]+(\/[A-Za-z0-9_+-]+)*$/;
+
+/** The TZ of an agent turn of this task (#2864): the person's zone, so the engine's "today" and `date` in its shell are
+ *  theirs, on every engine and place. Nothing without a known zone (the machine's own, as before) and nothing in an
+ *  incognito task (it knows nothing of the person). */
+export function sessionZoneEnv(task: { owner?: string | null; incognito?: boolean }): Record<string, string> {
+  if (task.incognito) return {};
+  const tz = personZone(task.owner);
+  return tz && ZONE_NAME.test(tz) ? { TZ: tz } : {};
+}
+
 /** The time zone a job of this task runs in: its own (set when it was made or edited in the app), else the person's
  *  current one, else null (the server's). */
 export function jobZone(task: { owner?: string | null }, job: { tz?: string | null }): string | null {

@@ -43,6 +43,8 @@ export type ConnectorRow = {
   email?: string;
   /** Its sign-in lives on the person's phone: the provider (google, microsoft). */
   provider?: string;
+  /** "Sign in again on the server" goes with a code (a Microsoft account; POST /api/logins/device), not a page. */
+  codeLogin?: true;
   /** A Google account signed in for at most this many days (then expiresAt is when it ends or ended). */
   maxAgeDays?: number;
   /** Its level, as for passwords and secrets: Fills at once, Asks you, Never for agents (levelOf). */
@@ -102,8 +104,8 @@ export function summarize(status: GatewayStatus, secrets: SecretItem[], now = ne
       // maximum age, when the kit deleted the token) is broken too, and Taskdesk signs it in again (googlesignin.ts).
       const account = c.loginable === true && !c.protected;
       // A phone-held account (until PHONE_ACCOUNTS_UNTIL in vault.ts): it still works, but the person signs it in
-      // again on the server (`protect move` keeps its name and "Asks you"). Google's way works from every device, so
-      // "Sign in again" is offered everywhere; Microsoft's (a code in a terminal) in the computer's app.
+      // again on the server (`protect move` keeps its name and "Asks you"). Google signs in on its page ("Sign in
+      // again"), Microsoft with a code the server gets (`codeLogin`, POST /api/logins/device); both in every app.
       const phone = !!c.protected;
       // Sealed to devices of which none is linked now (connseal.ts): nothing opens it, a new sign-in is the way.
       const locked = !!c.locked;
@@ -123,6 +125,7 @@ export function summarize(status: GatewayStatus, secrets: SecretItem[], now = ne
         ...(c.keys?.length ? { keys: c.keys.map((k) => `${KIT_SERVICE}/${k}`) } : {}),
         ...(c.email ? { email: c.email } : {}),
         ...(c.protected && c.protected !== 'yes' ? { provider: c.protected } : {}),
+        ...(phone && c.protected === 'microsoft' ? { codeLogin: true as const } : {}),
         ...(c.sealed && !locked ? { sealed: true as const } : {}),
         ...(c.unsealing ? { unsealing: true as const } : {}),
         ...levelOf(c, isMultiplayer(), device),

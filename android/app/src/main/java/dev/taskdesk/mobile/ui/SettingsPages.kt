@@ -152,7 +152,7 @@ internal fun NotificationsPage(demo: Boolean, onBack: () -> Unit) {
     }
 }
 
-/** Settings › Sessions, like the iPhone's BehaviorView: the task list, what needs you, and how new tasks start. */
+/** Settings › Chats, like the iPhone's BehaviorView: the task list, what needs you, and how new tasks start. */
 @Composable
 internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions: SettingsActions, onBack: () -> Unit) {
     val b = SettingsTree.Behavior
@@ -173,7 +173,7 @@ internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions:
 
             item { Head(tr(b.NEW_TASKS)) }
             item { DefaultFolderRow(personal, actions.folders, offline) }
-            item { SetFoot(tr("New sessions with the Automatic folder start here when your message names no project; a project you name still wins. None: your Source folder")) }
+            item { SetFoot(tr("New chats with the Automatic folder start here when your message names no project; a project you name still wins. None: your Source folder")) }
             item { PersonalSwitch(personal, "sameTask", false, tr(b.SAME_TASK), tr("Agents keep follow-ups in the current session and skip split proposals"), offline) }
             // An older server does not say it and has no phone route for it: no switch.
             me?.namesInAppLanguage?.let { on ->

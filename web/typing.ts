@@ -10,7 +10,7 @@ const FIELD = "input, textarea, select, [contenteditable]:not([contenteditable='
 // at the end of <body>) and the older pickers (DatePick's `.select.open`) handle their own keys: arrows, Enter, typing
 // a letter, Esc closes only them. A page's key handler (most listen on the window in the capture phase, so they run
 // before Radix) leaves such a key alone: isTyping() says yes, and inOverlay() says so for Esc and the like.
-export const OVERLAY = ".select.open, [data-radix-popper-content-wrapper], [data-slot=select-content], [data-slot=dropdown-menu-content], [data-slot=context-menu-content], [data-slot=popover-content]";
+export const OVERLAY = ".select.open, [data-radix-popper-content-wrapper], [data-slot=select-content], [data-slot=dropdown-menu-content], [data-slot=context-menu-content], [data-slot=popover-content], [data-slot=alert-dialog-content]";
 
 /** Whether `el` is (or is inside) a field or an embedded page. */
 export function inField(el: EventTarget | null | undefined): boolean {

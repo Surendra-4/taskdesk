@@ -11,7 +11,7 @@ import { I } from './icons.tsx';
 import { useT } from './i18n.ts';
 import { Logo } from './Logo.tsx';
 import { barOptions, claudeOptions, columnOptions, currentValue, nextTraits, reasoningOf, triggerDetail, validTraits, type OptionDescriptor, type Traits } from './modeloptions.ts';
-import { FAV, favKey, foldAccounts, foldPicks, initialTab, kindTags, readRecents, rowsFor, saveRecent, stickyTraits, saveSticky, type Fav, type PickRow } from './modelpicker.ts';
+import { FAV, favKey, foldAccounts, foldPicks, forPlace, initialTab, kindTags, readRecents, rowsFor, saveRecent, stickyTraits, saveSticky, type Fav, type PickRow } from './modelpicker.ts';
 import { AUTO_PICK, isAutoPick, useModels, type Pick } from './Models.tsx';
 import { Badge, Chip, Segmented, Kbd } from './ui.tsx';
 import { Button as UiButton } from './components/ui/button.tsx';
@@ -83,12 +83,13 @@ const OPEN_KEY = isMac ? OPEN_KEY_MAC : 'Ctrl+Shift+M'; // i18n-ignore: key name
 
 export function ModelPicker({
   models,
-  providers,
+  providers: allProviders,
   current,
   onPick,
   onClose,
   only,
   incognito,
+  place,
   auto,
   className = 'pick right',
   docked,
@@ -105,6 +106,8 @@ export function ModelPicker({
   only?: string;
   /** An incognito task: only providers whose engine has an incognito box (caps.incognito), and no Automatic. */
   incognito?: boolean;
+  /** The task's place: a provider whose agent cannot run there shows as not ready, with the reason (forPlace). */
+  place?: string;
   /** Offer "Automatic" first (New task, New tasks use). */
   auto?: boolean;
   className?: string;
@@ -116,6 +119,7 @@ export function ModelPicker({
   focusEffort?: boolean;
 }) {
   const tr = useT();
+  const providers = useMemo(() => forPlace(allProviders, place), [allProviders, place]);
   const [allFavs, toggleFav] = useFavorites();
   const [q, setQ] = useState('');
   const [allRecents] = useState(readRecents);
@@ -474,6 +478,7 @@ export function ModelTrigger({ task, align = 'end' }: { task: Task; align?: 'sta
               docked
               auto={!task.incognito}
               incognito={task.incognito}
+              place={task.place}
               focusEffort={open === 'effort'}
               models={models}
               providers={providers}

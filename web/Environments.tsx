@@ -21,6 +21,7 @@ import { record } from "./undo.ts";
 import { agoText } from "./ago.ts";
 import { ariaKeys } from "./keys.ts";
 import { keyAway, Embedded, Surface } from "./surface.tsx";
+import { useConfirm } from "./ConfirmDialog.tsx";
 import { isTyping, inOverlay } from "./typing.ts";
 import { serverText, useT } from "./i18n.ts";
 import { Badge, Button, Card, CloseX, Dot, IconButton, Kbd, Notice, SkeletonRows } from "./ui.tsx";
@@ -82,19 +83,13 @@ export function EnvironmentsPage({ flash, servers, mesh, places: placesOn, serve
   );
   const ctx = useMemo(() => ({ admin: admin && placesOn, canForget: (id: string) => servers.available && servers.canRemove(id) }), [admin, placesOn, servers]);
   const [sel, setSel] = useState<string | null>(null);
-  const [armed, setArmed] = useState<string | null>(null);
+  const [confirmUi, ask] = useConfirm();
   const [full, setFull] = useState(false);
   const [error, setError] = useState("");
   const selected = devices.find((d) => d.id === sel) ?? null;
-  useEffect(() => setArmed(null), [sel]);
   useEffect(() => {
     if (sel && !devices.some((d) => d.id === sel)) setSel(null);
   }, [devices, sel]);
-  useEffect(() => {
-    if (!armed) return;
-    const t = setTimeout(() => setArmed(null), 4000);
-    return () => clearTimeout(t);
-  }, [armed]);
 
   // Add: the phone's QR code and the computer's code (the network), the SSH form; Add server is the app's own.
   const joiner = useMeshJoin(flash);
@@ -143,14 +138,13 @@ export function EnvironmentsPage({ flash, servers, mesh, places: placesOn, serve
     if (!p) return;
     const was = places?.find((x) => x.default)?.id ?? "mac";
     const name = d.me ? tr("this device") : d.name;
-    if (was !== p.id) record(tr("New sessions run on {name}", { name }), () => api.defaultPlace(was).then(() => reload()));
+    if (was !== p.id) record(tr("New chats run on {name}", { name }), () => api.defaultPlace(was).then(() => reload()));
     setPlaces((l) => l?.map((x) => ({ ...x, default: x.id === p.id })) ?? l);
-    flash(tr("New sessions run on {name}.", { name }), { undo: was !== p.id });
+    flash(tr("New chats run on {name}.", { name }), { undo: was !== p.id });
     api.defaultPlace(p.id).catch((e) => (setError((e as Error).message), reload()));
   };
   const remove = (d: EnvDevice) => {
     const what = removeTarget(d, ctx);
-    setArmed(null);
     if (sel === d.id) setSel(null);
     if (what === "device" && d.device) {
       setMeshDevices((l) => l.filter((x) => x.id !== d.device));
@@ -170,10 +164,7 @@ export function EnvironmentsPage({ flash, servers, mesh, places: placesOn, serve
   const act = (d: EnvDevice, a: EnvAction) => {
     if (a === "use") makeDefault(d);
     else if (a === "switch" && d.server) servers.switchTo(d.server);
-    else if (a === "remove") {
-      if (armed !== d.id) return setArmed(d.id);
-      remove(d);
-    }
+    else if (a === "remove") void ask({ title: tr("Remove {name}?", { name: d.name }), action: tr("Remove") }).then((yes) => yes && remove(d));
   };
   const subOf = (d: EnvDevice, strip = false): ReactNode => {
     const host = window.location.host;
@@ -208,15 +199,16 @@ export function EnvironmentsPage({ flash, servers, mesh, places: placesOn, serve
         ) : (
           <SkeletonRows rows={3} label={tr("Checking the environments…")} className="set-skel" />
         )}
-        <Detail d={selected} actions={selected ? actionsFor(selected, ctx) : []} armed={armed} sub={selected ? subOf(selected, true) : null} onAct={act} />
+        <Detail d={selected} actions={selected ? actionsFor(selected, ctx) : []} sub={selected ? subOf(selected, true) : null} onAct={act} />
       </div>
-      {shown && <DeviceList devices={devices} sel={sel} onSel={(id) => setSel((s) => (s === id ? null : id))} ctx={ctx} armed={armed} onAct={act} subOf={subOf} onDisarm={() => setArmed(null)} />}
+      {confirmUi}
+      {shown && <DeviceList devices={devices} sel={sel} onSel={(id) => setSel((s) => (s === id ? null : id))} ctx={ctx} onAct={act} subOf={subOf} />}
       {placement}
       <EnvAdvanced flash={flash} mesh={mesh} hubName={devices.find((d) => d.place === "mac")?.name ?? tr(hubName)} />
       {full && (
         <FullMap onClose={() => setFull(false)}>
           <EnvMap devices={devices} sel={sel} onSel={setSel} full />
-          <Detail d={selected} actions={selected ? actionsFor(selected, ctx) : []} armed={armed} sub={selected ? subOf(selected, true) : null} onAct={act} />
+          <Detail d={selected} actions={selected ? actionsFor(selected, ctx) : []} sub={selected ? subOf(selected, true) : null} onAct={act} />
         </FullMap>
       )}
     </div>
@@ -324,7 +316,7 @@ function StateBadge({ d }: { d: EnvDevice }) {
     return (
       <Badge tone="ok">
         <Dot tone="ok" size="sm" pulse />
-        {d.tasks === 1 ? tr("Working · 1 session") : tr("Working · {n} sessions", { n: d.tasks })}
+        {d.tasks === 1 ? tr("Working · 1 chat") : tr("Working · {n} chats", { n: d.tasks })}
       </Badge>
     );
   if (d.state === "online") return <Badge>{tr("Online")}</Badge>;
@@ -335,22 +327,22 @@ function StateBadge({ d }: { d: EnvDevice }) {
 const Tile = ({ d }: { d: EnvDevice }) => <span className={`env-tile ${d.me ? "me" : ""} ${d.state === "offline" ? "off" : ""}`}>{KIND_ICON[d.kind]()}</span>;
 
 /** The buttons of the strip under the map. */
-function ActionButtons({ d, actions, armed, onAct }: { d: EnvDevice; actions: EnvAction[]; armed: string | null; onAct: (d: EnvDevice, a: EnvAction) => void }) {
+function ActionButtons({ d, actions, onAct }: { d: EnvDevice; actions: EnvAction[]; onAct: (d: EnvDevice, a: EnvAction) => void }) {
   const tr = useT();
   return (
     <>
       {actions.map((a) =>
         a === "use" ? (
-          <Button key={a} size="sm" disabled={d.isDefault} onClick={() => onAct(d, a)} tip={d.isDefault ? tr("New sessions run here") : undefined}>
-            {d.isDefault ? <I.check /> : <I.arrowRight />} {d.isDefault ? tr("Used for new sessions") : tr("Use for new sessions")}
+          <Button key={a} size="sm" disabled={d.isDefault} onClick={() => onAct(d, a)} tip={d.isDefault ? tr("New chats run here") : undefined}>
+            {d.isDefault ? <I.check /> : <I.arrowRight />} {d.isDefault ? tr("Used for new chats") : tr("Use for new chats")}
           </Button>
         ) : a === "switch" ? (
           <Button key={a} size="sm" onClick={() => onAct(d, a)}>
             <I.swap /> {tr("Switch to {name}", { name: d.name })}
           </Button>
         ) : (
-          <Button key={a} size="sm" variant="danger" className={`env-remove ${armed === d.id ? "armed" : ""}`} onClick={() => onAct(d, a)}>
-            <I.trash /> {armed === d.id ? tr("Click again to remove") : tr("Remove")}
+          <Button key={a} size="sm" variant="danger" className="env-remove" onClick={() => onAct(d, a)}>
+            <I.trash /> {tr("Remove")}
           </Button>
         ),
       )}
@@ -358,7 +350,7 @@ function ActionButtons({ d, actions, armed, onAct }: { d: EnvDevice; actions: En
   );
 }
 
-function Detail({ d, actions, armed, sub, onAct }: { d: EnvDevice | null; actions: EnvAction[]; armed: string | null; sub: ReactNode; onAct: (d: EnvDevice, a: EnvAction) => void }) {
+function Detail({ d, actions, sub, onAct }: { d: EnvDevice | null; actions: EnvAction[]; sub: ReactNode; onAct: (d: EnvDevice, a: EnvAction) => void }) {
   const tr = useT();
   return (
     <div aria-live="polite">
@@ -375,7 +367,7 @@ function Detail({ d, actions, armed, sub, onAct }: { d: EnvDevice | null; action
           </div>
           {actions.length > 0 && (
             <div className="env-acts">
-              <ActionButtons d={d} actions={actions} armed={armed} onAct={onAct} />
+              <ActionButtons d={d} actions={actions} onAct={onAct} />
             </div>
           )}
         </div>
@@ -385,15 +377,13 @@ function Detail({ d, actions, armed, sub, onAct }: { d: EnvDevice | null; action
 }
 
 /** The list under the map: one box, a group per kind; a row selects its device on the map and has the same actions. */
-function DeviceList({ devices, sel, onSel, ctx, armed, onAct, subOf, onDisarm }: {
+function DeviceList({ devices, sel, onSel, ctx, onAct, subOf }: {
   devices: EnvDevice[];
   sel: string | null;
   onSel: (id: string) => void;
   ctx: { admin: boolean; canForget: (id: string) => boolean };
-  armed: string | null;
   onAct: (d: EnvDevice, a: EnvAction) => void;
   subOf: (d: EnvDevice) => ReactNode;
-  onDisarm: () => void;
 }) {
   const tr = useT();
   const groupLabels: Record<EnvKind, string> = { server: tr("Servers"), computer: tr("Computers"), phone: tr("Phones"), ssh: tr("SSH environments") };
@@ -431,14 +421,14 @@ function DeviceList({ devices, sel, onSel, ctx, armed, onAct, subOf, onDisarm }:
                   </div>
                   <div className="env-badges">
                     {d.isDefault && (
-                      <Badge tone="outline" tip={tr("New sessions run here")}>
-                        <I.arrowRight /> {tr("New sessions")}
+                      <Badge tone="outline" tip={tr("New chats run here")}>
+                        <I.arrowRight /> {tr("New chats")}
                       </Badge>
                     )}
                     <StateBadge d={d} />
                   </div>
                   <span className="env-more" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                    {actions.length > 0 && <RowActions d={d} actions={actions} armed={armed} onAct={onAct} onClose={onDisarm} />}
+                    {actions.length > 0 && <RowActions d={d} actions={actions} onAct={onAct} />}
                   </span>
                 </div>
               );
@@ -450,11 +440,11 @@ function DeviceList({ devices, sel, onSel, ctx, armed, onAct, subOf, onDisarm }:
   );
 }
 
-/** A row's ⋯ menu: the strip's actions; Remove asks once more in place (the menu stays open for the second click). */
-function RowActions({ d, actions, armed, onAct, onClose }: { d: EnvDevice; actions: EnvAction[]; armed: string | null; onAct: (d: EnvDevice, a: EnvAction) => void; onClose: () => void }) {
+/** A row's ⋯ menu: the strip's actions; Remove asks first in a dialog. */
+function RowActions({ d, actions, onAct }: { d: EnvDevice; actions: EnvAction[]; onAct: (d: EnvDevice, a: EnvAction) => void }) {
   const tr = useT();
   return (
-    <DropdownMenu onOpenChange={(o) => !o && armed === d.id && onClose()}>
+    <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <IconButton size="sm" label={tr("More for {label}", { label: d.name })} tip={tr("Actions")}>
           <I.more />
@@ -466,7 +456,7 @@ function RowActions({ d, actions, armed, onAct, onClose }: { d: EnvDevice; actio
           a === "use" ? (
             <DropdownMenuItem key={a} disabled={d.isDefault} onSelect={() => onAct(d, a)}>
               {d.isDefault ? <I.check /> : <I.arrowRight />}
-              {d.isDefault ? tr("Used for new sessions") : tr("Use for new sessions")}
+              {d.isDefault ? tr("Used for new chats") : tr("Use for new chats")}
             </DropdownMenuItem>
           ) : a === "switch" ? (
             <DropdownMenuItem key={a} onSelect={() => onAct(d, a)}>
@@ -478,14 +468,10 @@ function RowActions({ d, actions, armed, onAct, onClose }: { d: EnvDevice; actio
               {i > 0 && <DropdownMenuSeparator />}
               <DropdownMenuItem
                 variant="destructive"
-                className={armed === d.id ? "env-armed" : undefined}
-                onSelect={(e) => {
-                  if (armed !== d.id) e.preventDefault();
-                  onAct(d, a);
-                }}
+                onSelect={() => onAct(d, a)}
               >
                 <I.trash />
-                {armed === d.id ? tr("Click again to remove") : tr("Remove")}
+                {tr("Remove")}
               </DropdownMenuItem>
             </span>
           ),
@@ -630,10 +616,10 @@ function EnvMap({ devices, sel, onSel, onFull, full = false }: { devices: EnvDev
               const d = byId.get(id);
               if (!d) return null;
               const name = d.me ? tr("This device") : d.name;
-              const working = d.tasks === 1 ? tr("Working · 1 session") : tr("Working · {n} sessions", { n: d.tasks });
+              const working = d.tasks === 1 ? tr("Working · 1 chat") : tr("Working · {n} chats", { n: d.tasks });
               const sub = d.me ? (d.netName ?? (d.name !== name ? d.name : "")) : d.state === "working" ? working : d.state === "online" ? tr("Online") : tr("Offline");
               const visibleSub = !wide && !d.me && d.state === "working"
-                ? (d.tasks === 1 ? tr("1 session") : tr("{n} sessions", { n: d.tasks }))
+                ? (d.tasks === 1 ? tr("1 chat") : tr("{n} chats", { n: d.tasks }))
                 : sub;
               return (
                 <Card
@@ -643,7 +629,7 @@ function EnvMap({ devices, sel, onSel, onFull, full = false }: { devices: EnvDev
                   className={`env-node ${d.state} ${d.me ? "me" : ""}`}
                   style={{ left: p.x - L.cardW / 2, top: p.y - L.cardH / 2, width: L.cardW, height: L.cardH }}
                   aria-pressed={sel === id}
-                  aria-label={[name, sub, d.isDefault && tr("New sessions run here")].filter(Boolean).join(", ")}
+                  aria-label={[name, sub, d.isDefault && tr("New chats run here")].filter(Boolean).join(", ")}
                   data-tip={d.name}
                   onClick={() => onSel(sel === id ? null : id)}
                 >

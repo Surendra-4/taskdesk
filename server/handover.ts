@@ -167,6 +167,7 @@ function moveTask(task: Task, from: string, to: string, ctx: Ctx | null): string
     resumeAt: null,
     freshRun: null,
     freshCards: null,
+    runOn: null,
     accountPin: null,
     ...(jobs?.length ? { workflow: { jobs: jobs.map((j) => (j.paused ? j : { ...j, paused: at })) } } : {}),
   });

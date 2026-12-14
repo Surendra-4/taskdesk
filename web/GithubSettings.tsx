@@ -13,6 +13,7 @@ import { Button, Notice, Skeleton } from "./ui.tsx";
 import { I } from "./icons.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { useT } from "./i18n.ts";
+import { useConfirm } from "./ConfirmDialog.tsx";
 
 /** Where self-hosters read how to register their own app. */
 export const GITHUB_APP_DOCS = "https://github.com/taskdeskdev/taskdesk/blob/master/docs/github-app.md";
@@ -45,7 +46,7 @@ export function GithubSettings({ onSignIn, flash }: { onSignIn: () => void; flas
   const [busy, setBusy] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
   // Sign out: the first click arms the button, the second signs out (no dialog).
-  const [armed, setArmed] = useState(false);
+  const [confirmUi, ask] = useConfirm();
   const [leaving, setLeaving] = useState(false);
 
   const load = useCallback(() => {
@@ -90,8 +91,7 @@ export function GithubSettings({ onSignIn, flash }: { onSignIn: () => void; flas
   };
 
   const signOut = async () => {
-    if (!armed) return setArmed(true);
-    setArmed(false);
+    if (!(await ask({ title: tr("Sign out of GitHub?"), body: tr("Your agents lose GitHub until you sign in again."), action: tr("Sign out") }))) return;
     setLeaving(true);
     try {
       await api.githubLogout();
@@ -126,16 +126,16 @@ export function GithubSettings({ onSignIn, flash }: { onSignIn: () => void; flas
               <span className="muted">{tr("Signed in as {login}", { login })}</span>
               <Button
                 size="sm"
-                variant={armed ? "danger" : "ghost"}
+                variant="ghost"
                 busy={leaving}
                 disabled={leaving}
                 onClick={() => void signOut()}
-                onBlur={() => setArmed(false)}
                 tip={tr("Your agents lose GitHub until you sign in again")}
                 data-testid="gh-sign-out"
               >
-                {armed ? tr("Click again: agents lose GitHub") : tr("Sign out")}
+                {tr("Sign out")}
               </Button>
+              {confirmUi}
             </>
           ) : (
             <Button size="sm" icon={<I.github />} onClick={onSignIn}>

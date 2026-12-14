@@ -64,7 +64,7 @@ export const AGENT_KEY_ACTIONS: ReadonlySet<string> = new Set([
   'tasks.search', 'tasks.todos', 'tasks.todos-beside', 'tasks.inbox', 'tasks.palette', 'tasks.needs-you', 'tasks.working',
   'tasks.show-archive', 'tasks.later', 'tasks.scheduled', 'tasks.design', 'tasks.load', 'tasks.passwords', 'tasks.keys',
   'tasks.next', 'tasks.previous',
-  'inbox.next', 'inbox.previous', 'inbox.next-split', 'inbox.previous-split', 'inbox.search', 'inbox.open',
+  'inbox.next', 'inbox.previous', 'inbox.search', 'inbox.open',
   'inbox.calendar', 'inbox.day-before', 'inbox.day-after', 'inbox.today',
   'scheduled.next', 'scheduled.previous', 'scheduled.open',
   'project.next', 'project.previous', 'project.open',

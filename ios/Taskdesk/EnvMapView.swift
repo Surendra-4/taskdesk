@@ -120,7 +120,7 @@ struct EnvMapView: View {
                                         .foregroundStyle(Palette.onInk)
                                         .background(Palette.ink, in: Circle())
                                         .offset(x: -7, y: -7)
-                                        .accessibilityLabel(tr("New sessions run here"))
+                                        .accessibilityLabel(tr("New chats run here"))
                                 }
                             }
                     }

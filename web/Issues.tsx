@@ -1631,12 +1631,12 @@ function Detail({
             <>
               <div className="is-session-head">
                 <Avatar who="agent" people={data.people} task={task} />
-                {tr("Agent session")}
+                {tr("Agent chat")}
                 <AgentState task={task} />
               </div>
               <p>{task.now?.text && (task.busy || task.status === "working") ? serverText(task.now.text) : serverText(task.title)}</p>
               <Button size="sm" onClick={() => onOpenTask(task)}>
-                {tr("Open the session")}
+                {tr("Open the chat")}
               </Button>
             </>
           ) : i.status === "done" || i.status === "canceled" ? (
@@ -1644,7 +1644,7 @@ function Detail({
               <div className="is-session-head">{tr(STATUS_NAMES[i.status])}</div>
               {task && (
                 <Button size="sm" onClick={() => onOpenTask(task)}>
-                  {tr("Open its session")}
+                  {tr("Open its chat")}
                 </Button>
               )}
             </>

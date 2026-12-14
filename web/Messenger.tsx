@@ -7,6 +7,7 @@ import { SetAdvanced, SetFoot, SetGroup, SetRow, SetTitle } from "./Settings.tsx
 import { Notice, Button, Badge, Shimmer, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { t, tNodes, useT, useTN } from "./i18n.ts";
+import { useConfirm } from "./ConfirmDialog.tsx";
 
 /** What differs per messenger: the words, the key field and the steps to get it. */
 type Spec = {
@@ -206,6 +207,7 @@ export function AssistantNote({ mail }: { mail?: boolean }) {
 
 export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChanged: () => void; flash: (m: string) => void }) {
   const tr = useT();
+  const [confirmUi, ask] = useConfirm();
   const tn = useTN();
   const spec = MESSENGERS[id]!;
   const name = tr(spec.label);
@@ -284,9 +286,9 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
   const connect = async () => {
     if (await run(api.channelSetup(id, Object.fromEntries(spec.keys.map((k) => [k.name, (keys[k.name] ?? "").trim()]))), tr("{name} connected.", { name }))) setKeys({});
   };
-  const unlink = () => {
+  const unlink = async () => {
     const what = kind === "mailbox" ? tr("the mailbox's app password") : kind === "app" ? tr("the app's token") : tr("the bot's token");
-    if (!window.confirm(tr("Disconnect {name}? Taskdesk forgets {what} and who may write. Connect it again any time.", { name, what }))) return;
+    if (!(await ask({ title: tr("Disconnect {name}?", { name }), body: tr("Taskdesk forgets {what} and who may write. Connect it again any time.", { what }), action: tr("Disconnect") }))) return;
     void run(api.channelUnlink(id), tr("{name} disconnected.", { name }));
   };
   const saveAllow = (list: string[]) => run(api.channelAllow(id, list), tr("Saved who may write to the assistant."));
@@ -377,9 +379,10 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
             label={<span className="mono">{spec.botWord(st.bot)}{st.team ? <span className="ch-id"> · {st.team}</span> : null}</span>}
           >
             <Badge tone={st.state === "connected" ? "ok" : st.state === "error" ? "bad" : "neutral"}>{st.state === "connected" ? tr("Connected") : st.state === "error" ? tr("Problem") : <Shimmer>{tr("Connecting…")}</Shimmer>}</Badge>
-            <Button size="sm" onClick={unlink} disabled={busy} tip={tr("Forget the bot's token and who may write")}>
+            <Button size="sm" onClick={() => void unlink()} disabled={busy} tip={tr("Forget the bot's token and who may write")}>
               {tr("Disconnect")}
             </Button>
+            {confirmUi}
           </SetRow>
           {st.error && <Notice tone="danger" inline as="p" className="mrow">{st.error}</Notice>}
         </SetGroup>

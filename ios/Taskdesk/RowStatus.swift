@@ -5,7 +5,7 @@ import SwiftUI
 /// web and Android). Change them together.
 enum RowStatus {
     enum Kind: String { case work, need, bad, limit, done, later, flow, idle }
-    enum Word: String { case room, now, passkey, back, later, nextRun, workflow, loginExpired, noModel, limit, error, done, yourTurn, none = "" }
+    enum Word: String { case room, now, passkey, back, later, nextRun, workflow, loginExpired, noModel, limit, turnFailed, error, done, yourTurn, none = "" }
 
     /// What the rule reads of a task, plus its list ("input", "working", "reminders", "workflows", "archived").
     struct Input {
@@ -16,6 +16,8 @@ enum RowStatus {
         var placeWait = false
         var limitLogin = false
         var limitNoModel = false
+        var limitFailed = false
+        var limitRemoved = false
         var remindAt = false
         var view: String
         var needsYou: Bool
@@ -29,7 +31,7 @@ enum RowStatus {
         if t.view == "reminders" { return .later }
         if t.view == "workflows" && !t.needsYou { return .flow }
         if t.status == "input" && t.pending == "error" { return .bad }
-        if t.status == "input" && t.pending == "limit" { return .limit }
+        if t.status == "input" && t.pending == "limit" { return t.limitFailed ? .bad : .limit }
         if t.status == "input" && t.pending == "done" { return .done }
         if t.needsYou { return .need }
         if t.view == "input" && t.pending == "reply" { return .need }
@@ -43,8 +45,8 @@ enum RowStatus {
         case _ where t.approval: return .passkey
         case .later: return t.remindAt ? .back : .later
         case .flow: return t.hasRun ? .nextRun : .workflow
-        case .limit: return t.limitNoModel ? .noModel : t.limitLogin ? .loginExpired : .limit
-        case .bad: return .error
+        case .limit: return (t.limitNoModel || t.limitRemoved) ? .noModel : t.limitLogin ? .loginExpired : .limit
+        case .bad: return t.limitFailed ? .turnFailed : .error
         case .done: return .done
         case .need: return .yourTurn
         case .idle: return .done
@@ -98,7 +100,7 @@ extension TaskItem {
     var rowInput: RowStatus.Input {
         RowStatus.Input(
             busy: busy, status: status, pending: pending, approval: approval != nil, placeWait: placeWait != nil,
-            limitLogin: limitLogin == true, limitNoModel: limitNoModel == true, remindAt: remindAt != nil, view: rowView, needsYou: needsYou, hasRun: nextRunAt != nil)
+            limitLogin: limitLogin == true, limitNoModel: limitNoModel == true, limitFailed: limitFailed != nil, limitRemoved: limitRemoved != nil, remindAt: remindAt != nil, view: rowView, needsYou: needsYou, hasRun: nextRunAt != nil)
     }
 
     /// The row's title: a Bot's row always carries the Bot's name.
@@ -120,6 +122,7 @@ extension TaskItem {
         case .loginExpired: return tr("Login expired")
         case .noModel: return tr("No model")
         case .limit: return tr("Limit")
+        case .turnFailed: return tr("Turn failed")
         case .error: return tr("Error")
         case .done: return tr("Done")
         case .yourTurn: return tr("Your turn")

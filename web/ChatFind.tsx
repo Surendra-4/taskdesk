@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { I } from "./icons.tsx";
 import { useT } from "./i18n.ts";
+import { useOwns } from "./chatowner.ts";
 import { IconButton } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { OPEN_FIND, findCount, matchesIn, stepMatch } from "./find.ts";
@@ -51,10 +52,12 @@ export function ChatFind(props: {
   const [ranges, setRanges] = useState<Range[]>([]);
   const input = useRef<HTMLInputElement>(null);
 
+  const mine = useOwns();
   useEffect(() => {
     input.current?.focus();
     input.current?.select();
     const again = () => {
+      if (!mine()) return;
       input.current?.focus();
       input.current?.select();
     };

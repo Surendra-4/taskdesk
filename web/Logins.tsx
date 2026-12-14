@@ -21,6 +21,7 @@ import { Notice, Dot, Badge, Button, IconButton, Kbd, Segmented, Shimmer, Skelet
 import { Input } from "./components/ui/input.tsx";
 import { t, uiLocale, useT } from './i18n.ts';
 import { SecretLink, openPasswords } from './secretlink.tsx';
+import { CopySignInLink } from './CopySignInLink.tsx';
 
 const STATE_TEXT: Record<LoginConnector['state'], string> = { ok: 'OK', error: 'Sign-in broken', expired: 'Sign-in expired', 'needs-login': 'Not signed in' };
 const label = (s: Pick<LoginSecret, 'service' | 'name'>) => (s.service === 'taskdesk' ? s.name : `${s.service} / ${s.name}`);
@@ -176,7 +177,6 @@ export function Logins({
   notice,
   onFolders,
   onAgent,
-  onStartTerm,
   openLevel,
   onGithub,
   onGithubSignIn,
@@ -186,8 +186,6 @@ export function Logins({
   onFolders?: () => void;
   /** Hands a service to a new Taskdesk task that connects it (a key, an own OAuth app, an account, or a failed try). */
   onAgent?: (e: CatalogEntry, failed?: string) => Promise<void>;
-  /** A sign-in in an app terminal (a Microsoft account's device code): the label and the call that opens it. */
-  onStartTerm?: (label: string, open: () => Promise<{ terminalId: string }>) => void;
   /** ⌘K "Connector level": open the first row's level form once the list is there. */
   openLevel?: boolean;
   /** The GitHub row's detail: its sign-in, the GitHub App it goes through and the repositories (web/GithubSettings.tsx). */
@@ -255,7 +253,7 @@ export function Logins({
       closeHits();
       setQ('');
       setData(await api.logins());
-      setNote({ ok: true, text: tr('Added. Your sessions get it from their next turn; a key or sign-in it needs shows in its row.') });
+      setNote({ ok: true, text: tr('Added. Your chats get it from their next turn; a key or sign-in it needs shows in its row.') });
     });
   // One click on a service of the list: the kit adds it, then what it still needs follows at once: the key field
   // (one key after the other) or the browser sign-in (it comes back here).
@@ -272,7 +270,7 @@ export function Logins({
     }
     if (kc?.kind === 'login' && !kc.signedIn) return signIn(name, popup, e.id);
     popup?.close();
-    setRowNote({ entry: e.id, ok: true, text: tr('{name} is connected. Your sessions get it from their next turn.', { name: e.title }) });
+    setRowNote({ entry: e.id, ok: true, text: tr('{name} is connected. Your chats get it from their next turn.', { name: e.title }) });
   };
   // A Connect that needs more than a click (a key, an own OAuth app, an account), or one that failed here: a task does it.
   const agentFor = (e: CatalogEntry, failed?: string) =>
@@ -387,13 +385,42 @@ export function Logins({
     }
     window.location.assign(r.url);
   };
-  // A Microsoft account on the server: a device code in an app terminal (the server moves a phone-held one first).
+  // A Microsoft account on the server: the server gets a code (it moves a phone-held one first), the row shows the code
+  // and Microsoft's page until the sign-in ends (GET /api/logins/device/<id>, the same on the phones).
+  const [codeSignIn, setCodeSignIn] = useState<{ name: string; id: string; code: string | null; url: string } | null>(null);
   const deviceSignIn = (name: string) =>
-    onStartTerm?.(tr('Microsoft: sign in'), async () => {
+    run(`login:${name}`, async () => {
+      setRowError(null);
       const r = await api.loginDevice(name);
+      setCodeSignIn({ name, id: r.terminalId, code: null, url: '' });
       setData(await api.logins());
-      return r;
     });
+  useEffect(() => {
+    if (!codeSignIn) return;
+    const { name, id } = codeSignIn;
+    let stop = false;
+    // A failed read is tried again (a moment offline); five in a row (the sign-in is gone) end it.
+    let misses = 0;
+    const tick = async () => {
+      const s = await api.loginDeviceState(id).catch(() => null);
+      if (stop) return;
+      misses = s ? 0 : misses + 1;
+      if (s && !s.done) setCodeSignIn((c) => (c?.id === id ? { ...c, code: s.code, url: s.url } : c));
+      if (s?.done || misses >= 5) {
+        setCodeSignIn((c) => (c?.id === id ? null : c));
+        if (s?.ok) setNote({ ok: true, text: tr('{name}: signed in again. Your chats use it from their next turn.', { name }) });
+        else setRowError({ name, text: s?.error || tr('the sign-in did not finish') });
+        load();
+        return;
+      }
+      timer = setTimeout(tick, 2000);
+    };
+    let timer = setTimeout(tick, 500);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [codeSignIn?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const loginAgain = (name: string) => {
     const popup = openSignInWindow();
     return run(`login:${name}`, () =>
@@ -414,10 +441,10 @@ export function Logins({
       const { name, ok, error: err } = data ?? {};
       if (!name) return;
       const entry = CATALOG.find((x) => x.id === name) ?? CATALOG.find((x) => connectedAs(x, [name]) === name);
-      const text = ok ? tr('{name} is connected. Your sessions get it from their next turn.', { name: entry?.title ?? name }) : tr('The sign-in did not finish: {why}.', { why: err || tr('no answer') });
+      const text = ok ? tr('{name} is connected. Your chats get it from their next turn.', { name: entry?.title ?? name }) : tr('The sign-in did not finish: {why}.', { why: err || tr('no answer') });
       if (entry) setRowNote({ entry: entry.id, ok: !!ok, text, ...(ok ? {} : { agent: agentFor(entry, text) }) });
       if (!ok) setRowError({ name, text: err || tr('The sign-in did not finish.') });
-      setNote({ ok: !!ok, text: ok ? tr('{name}: signed in. Your sessions use it from their next turn.', { name }) : `${name}: ${err || tr('the sign-in did not finish.')}` });
+      setNote({ ok: !!ok, text: ok ? tr('{name}: signed in. Your chats use it from their next turn.', { name }) : `${name}: ${err || tr('the sign-in did not finish.')}` });
       load();
     };
     const ch = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(SIGNIN_CHANNEL) : null;
@@ -556,9 +583,9 @@ export function Logins({
     // GitHub's row: its own sign-in (a device code), and its detail page (the GitHub App, the repositories).
     const gh = isGithub(c) && !!onGithubSignIn;
     // A phone-held account (until 2027-06-30): "Sign in again on the server" moves it there, at "Asks you". Google
-    // signs in in the browser (the server moves it first); Microsoft with a code in an app terminal.
+    // signs in in the browser (the server moves it first); Microsoft with a code the server gets (`codeLogin`).
     const phone = g.id === 'protected';
-    const device = phone && c.provider === 'microsoft' && !!onStartTerm;
+    const device = c.codeLogin === true;
     const loginFix = bad && (c.canLogin || gh || device);
     const login = () => (gh ? onGithubSignIn!() : device ? deviceSignIn(c.name) : void loginAgain(c.name));
     const items: Item[] = [
@@ -566,10 +593,10 @@ export function Logins({
       ...(g.id === 'key' ? keys.map((k) => ({ label: keyLabel(k), run: () => (setReplacing(k), setValue('')) })) : []),
       ...(isGithub(c) && onGithub ? [{ label: tr('GitHub App and repositories'), run: onGithub }] : []),
       ...((c.canLogin || gh) && !loginFix ? [{ label: gh ? tr('Sign in to GitHub') : signInLabel, run: login }] : []),
-      { label: tr('Remove'), danger: true, confirm: tr('Click again to remove'), run: () => remove(c.name) },
+      { label: tr('Remove'), danger: true, confirm: true, run: () => remove(c.name) },
     ];
     const fix = bad && (loginFix ? (
-      <Button variant="primary" size="sm" icon={gh ? <I.github /> : undefined} busy={busy === `login:${c.name}`} disabled={!!busy} onClick={login} tip={gh ? tr('A one-time code in a terminal here, typed on github.com') : device ? tr('A one-time code in a terminal here, typed at Microsoft; it keeps its name and stays at “Asks you”') : phone ? tr('Signs it in on the server; it keeps its name and stays at “Asks you”') : tr("Opens the provider's sign-in; it comes back here")}>
+      <Button variant="primary" size="sm" icon={gh ? <I.github /> : undefined} busy={busy === `login:${c.name}`} disabled={!!busy || (device && !!codeSignIn)} onClick={login} tip={gh ? tr('A one-time code in a terminal here, typed on github.com') : device ? tr('A one-time code from the server, typed at Microsoft; it keeps its name and stays at “Asks you”') : phone ? tr('Signs it in on the server; it keeps its name and stays at “Asks you”') : tr("Opens the provider's sign-in; it comes back here")}>
         {busy === `login:${c.name}` ? tr('Opening…') : gh ? tr('Sign in to GitHub') : phone ? tr('Sign in again on the server') : signInLabel}
       </Button>
     ) : g.id === 'key' && keys[0] ? (
@@ -638,6 +665,22 @@ export function Logins({
             </span>
           </div>
         )}
+        {codeSignIn?.name === c.name && (
+          <div className="mrow-form logins-code td-enter" role="status">
+            {codeSignIn.code ? (
+              <>
+                <span>{tr('Enter this code at Microsoft:')}</span>
+                <CopySignInLink code={codeSignIn.code} />
+                <Button size="sm" variant="primary" onClick={() => window.open(codeSignIn.url, '_blank', 'noopener')} tip={codeSignIn.url}>
+                  {tr('Open Microsoft')}
+                </Button>
+                <span className="muted small td-shimmer-text">{tr('Waiting for Microsoft…')}</span>
+              </>
+            ) : (
+              <span className="muted small td-shimmer-text">{tr('Getting a code from Microsoft…')}</span>
+            )}
+          </div>
+        )}
         {rowError?.name === c.name && <Notice tone="danger" inline>{rowError.text.charAt(0).toUpperCase() + rowError.text.slice(1)}</Notice>}
         {formFor && keyForm(page.secrets.find((x) => keyOf(x) === formFor) ?? missingSecret(formFor))}
       </div>
@@ -653,7 +696,7 @@ export function Logins({
           <I.refresh /> {tr('Refresh')}
         </Button>
         {onFolders && (
-          <Button variant="ghost" size="sm" onClick={onFolders} tip={tr('Which connectors the sessions in a folder get · F')}>
+          <Button variant="ghost" size="sm" onClick={onFolders} tip={tr('Which connectors the chats in a folder get · F')}>
             {tr('Per folder')}
           </Button>
         )}

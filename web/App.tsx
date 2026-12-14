@@ -65,7 +65,7 @@ import { Dividers, resetWidths } from "./Dividers.tsx";
 import { SLASH_RUN, type SlashRunDetail } from "./SlashMenu.tsx";
 import type { BotStats, ChatSummary, Link, MacPage, Place, RemindFrom, SecretsNeeds, Sidebar, SystemStatus, WhatsAppSummary } from "./api.ts";
 import { nowLine, setViewOnly } from "./api.ts";
-import { remindAtOf } from "./when.ts";
+import { remindAtOf, whenText } from "./when.ts";
 import { archiveKey, botAway, needsYou, needsYouShown, quietAway, viewOf, type View } from "./view.ts";
 import { LinkPicker, taskLinks } from "./LinkPicker.tsx";
 import { TerminalPane } from "./TerminalLazy.tsx";
@@ -84,7 +84,8 @@ import { isPriority, priorityFirst, rankFirst, priorityLeft, PRIORITY_CHOICES } 
 import { isPinned, pinsAfter, pinSections, PINNED_HEAD, REST_HEAD, withPins } from "./pins.ts";
 // Whose pins the sidebar shows (web/pins.ts): mine; '' in single-user mode.
 const pinWho = () => myId() ?? "";
-import { forLists, linkTarget, mainOf, sideChatsOf, stepChat } from "./sidechats.ts";
+import { forLists, linkTarget, mainOf, readSidePicks, shownSide, sideChatsOf, sideRedirect, stepChat, stepSide } from "./sidechats.ts";
+import { giveSideInput, setSideRoot, sideOwns } from "./chatowner.ts";
 import { SideTabs } from "./SideTabs.tsx";
 import { Peek } from "./Peek.tsx";
 import { RESYNC_MS, loadRetryMs, mergeLoaded, mergeSome } from "./tasksync.ts";
@@ -123,7 +124,7 @@ import { DONE_WINDOWS, GROUPINGS, ORDER_FIELDS, WHO } from "./issues.ts";
 import { FolderPick, SideSort } from "./SideSort.tsx";
 import { SessionMenu } from "./SessionMenu.tsx";
 import { boldRow, isUnread } from "./unread.ts";
-import { DEFAULT_SIDEBAR, NO_FOLDER, addFolder, moveToFolder, sectionize, sidebarEntries, sidebarOf, updateProject } from "./sidesort.ts";
+import { DEFAULT_SIDEBAR, NO_FOLDER, addFolder, moveToFolder, sectionize, sidebarEntries, sidebarOf, updateProject, withGroupProjects } from "./sidesort.ts";
 import { IssuesPage, TODOS_DISPLAY, TODOS_GROUP, TODOS_ORDER, TODOS_WHO } from "./Issues.tsx";
 import { Badge as InboxBadge, INBOX_EVENT, InboxList, InboxNoSession, InboxThreadPane, inboxOpensChannels, useInbox } from "./InboxPage.tsx";
 import { SendingToast, UndoSendRow } from "./SendTiming.tsx";
@@ -142,6 +143,7 @@ import { archivedBots, botsBehind } from "./botlist.ts";
 import type { BuildExtra } from "./HireBot.tsx";
 import { Badge, Button, CloseX, Dot, Empty, IconButton, Segmented, SkeletonRows, Kbd } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
+import { FolderHead, MAX_FOLDER_DEPTH } from "./BotFolders.tsx";
 import { builderPrompt } from "./botdir.ts";
 import { emptyNav, visit as navVisit, step as navStep, canBack as navCanBack, canForward as navCanForward, type NavStack } from "./navstack.ts";
 import { parseRoute, routeHash, sameRoute, type Route } from "./route.ts";
@@ -237,19 +239,28 @@ const ME_EVENT = "taskdesk:me";
 
 // A view is where a task shows. Status is the service's; a reminder or a workflow waiting for its next run hides a task from Needs you.
 const inElectron = navigator.userAgent.includes("Electron");
-// The desktop app on a Mac: only there is there a local service for private sessions (Windows and Linux show a server).
+// The desktop app on a Mac: only there is there a local service for private chats (Windows and Linux show a server).
 const inMacApp = inElectron && navigator.userAgent.includes("Macintosh");
 // Add a server (File › Server › Add Server…, every computer): the desktop app's start page with the address field.
 // The saved servers and switching between them: useServers (ServerSwitch.tsx).
 type ServerApp = { addServer?: () => Promise<boolean>; openCreateServer?: (preset: { provider?: string; size?: string }) => Promise<boolean> };
 const addServerApp = () => (window as Window & { taskdeskApp?: ServerApp }).taskdeskApp?.addServer;
 const addServer = () => void addServerApp()?.();
-// Private sessions (⌥⌘P): the Mac app opens the Mac's own Taskdesk in a window of its own (electron/main.cjs).
+// Private chats (⌥⌘P): the Mac app opens the Mac's own Taskdesk in a window of its own (electron/main.cjs).
 const openPrivate = () => {
   window.open("taskdesk://private");
 };
 
 // The first three are the tabs at the top; the ones with an icon are entries in the sidebar.
+/** Draft: how long until a time, in one short unit (45m, 5h, 4d, 3w). */
+const shortIn = (ms: number) => {
+  const m = Math.max(1, Math.round(ms / 60_000));
+  if (m < 60) return `${m}m`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h}h`;
+  const d = Math.round(h / 24);
+  return d < 7 ? `${d}d` : `${Math.round(d / 7)}w`;
+};
 /** The icon in front of each tab at the top (Active, Working, Archive). */
 const TAB_ICON: Partial<Record<View, keyof typeof I>> = { input: "activeDot", working: "play", archived: "archive" };
 // The labels stay English (the keys of web/i18n.ts): TAB_NAME is translated where it shows.
@@ -257,7 +268,7 @@ const TABS: { id: View; label: string; key: string; icon?: keyof typeof I }[] =
   [ // i18n-ignore
     { id: "input", label: "Needs you", key: "I" }, // i18n-ignore
     { id: "working", label: "Working", key: "W" }, // i18n-ignore
-    { id: "archived", label: "Archive", key: "A" }, // i18n-ignore
+    { id: "archived", label: "Archived", key: "A" }, // i18n-ignore
     { id: "reminders", label: "Later", key: "R", icon: "clock" }, // i18n-ignore
     { id: "workflows", label: "Scheduled", key: "F", icon: "repeat" }, // i18n-ignore
   ];
@@ -330,6 +341,7 @@ const TOOL_LOOK: Record<Tool, { label: string; icon: ReactNode }> = {
   terminal: { label: "Terminal", icon: <I.terminal /> }, // i18n-ignore: translated where shown
   jobs: { label: "Background jobs", icon: <I.orchestrator /> }, // i18n-ignore: translated where shown
   details: { label: "Details", icon: <I.panel /> }, // i18n-ignore: translated where shown
+  chat: { label: "Side chat", icon: <I.message /> }, // i18n-ignore: translated where shown
 };
 
 function useMedia(q: string) {
@@ -598,6 +610,13 @@ export function App() {
     (id: SettingsId | null) => (id ? go({ page: "settings", section: id }, routeRef.current.page === "settings") : closePage("settings")),
     [go, closePage],
   );
+  /** Settings (or the tour) gives way to a task or a terminal: go to the main view. Never `history.back()` there: the
+   *  step before Settings may be any page (Hire a Bot, To-dos, …), which would then open instead of the task. Back
+   *  from the task still returns to Settings. */
+  const leaveForTask = useCallback((replace = false) => {
+    const page = routeRef.current.page;
+    if (page === "settings" || page === "welcome") go({ page: "home" }, replace);
+  }, [go]);
   const opener = (id: SettingsId) => (v: boolean) => setSettings(v ? id : null);
   // Settings beside the chat (⇧⌘,, the button in Settings' top bar): in the column right of the chat instead of over
   // the whole window, so the task stays readable while a setting changes. Only for one opening: an agent that opens
@@ -651,7 +670,7 @@ export function App() {
     setCreating(true);
   }, []);
   const setTour = useCallback((v: boolean) => (v ? go({ page: "welcome" }) : closePage("welcome")), [go, closePage]);
-  // The setup checklist: on the right of the setup session (SetupRail); the sidebar entry, ⇧S and ⌘K open the session.
+  // The setup checklist: on the right of the setup chat (SetupRail); the sidebar entry, ⇧S and ⌘K open the session.
   const [setupList] = useSetupChecklist(60_000);
   // The sidebar's one "Set up" item (AppsBox.tsx): hidden for good once the person closes it (their settings), and
   // 14 days after the first start (`setupBoxShown`); ⌘K "Show Set up in the sidebar" brings it back.
@@ -701,7 +720,7 @@ export function App() {
   const servers = useServers(hubName);
   // G S: the quick server picker (the palette with only the saved servers).
   const [serverPick, setServerPick] = useState(false);
-  // Private sessions (the Mac's own Taskdesk while a server is set up): nothing here goes to the server.
+  // Private chats (the Mac's own Taskdesk while a server is set up): nothing here goes to the server.
   const [privateSide, setPrivateSide] = useState(false);
   // What is set up here (caps.ts): keys, commands and Settings rows show only with their prerequisite.
   const [srvCaps, setSrvCaps] = useState<ServerCaps>(getCaps());
@@ -865,18 +884,18 @@ export function App() {
   const tabName = (id: View) => (id === "input" && !workingTab ? "Active" : TAB_NAME[id]);
   // Only mine or everyone's tasks; only in multiplayer. Every start opens on mine; a switch lasts until the app reloads.
   const [whoPick, setWho] = useState<Who>("mine");
-  // "Only my sessions" (⇧O, the person's own setting): no Mine / Everyone switch, always only their tasks.
+  // "Only my chats" (⇧O, the person's own setting): no Mine / Everyone switch, always only their tasks.
   const [onlyMine, setOnlyMine] = useState(false);
   const [sameTask, setSameTask] = useState(false);
   const [defaultFolder, setDefaultFolder] = useState<string | null>(null);
   // Scheduled runs (workflows, Bots) decide themselves whether a report needs the person (quietFyi, on by default).
   const [quietFyi, setQuietFyi] = useState(true);
   const [smartOrder, setSmartOrder] = useState(false);
-  // Session names in the app's language (the person's own; off: the language the session is written in).
+  // Chat names in the app's language (the person's own; off: the language the session is written in).
   const [namesInAppLang, setNamesInAppLang] = useState(false);
   // Compact at (Settings › Tasks and replies): the person's tasks compact at 400k (default) or only near Claude's 1M.
   const [fullContext, setFullContext] = useState(false);
-  // "Open the next session after a decision" (this device, off by default): when a task is put away (Archive, a
+  // "Open the next chat after a decision" (this device, off by default): when a task is put away (Archive, a
   // merge, a reminder) the session in Needs you that waits longest opens at once. A task that goes on (an option, a next
   // step, a reply) stays open.
   const [autoNext, setAutoNext] = useState(() => store.get("autoNext") === "1");
@@ -935,7 +954,7 @@ export function App() {
         // no BroadcastChannel: the notice below
       }
     }
-    setConnectorNotice({ ok, text: ok ? tr("{name}: signed in. Your sessions use it from their next turn.", { name }) : `${name}: ${q.get("error") || tr("the sign-in did not finish.")}` });
+    setConnectorNotice({ ok, text: ok ? tr("{name}: signed in. Your chats use it from their next turn.", { name }) : `${name}: ${q.get("error") || tr("the sign-in did not finish.")}` });
     // Started from Logins: back there; else Connectors.
     if (store.get("loginsReturn") === name) {
       store.set("loginsReturn", "");
@@ -1037,7 +1056,81 @@ export function App() {
   // task's chat with a back chevron. `phoneChat`: the chat (or New task) is the page on screen.
   const phone = useMedia("(max-width: 700px)");
   const [phoneChat, setPhoneChat] = useState(() => openedTaskUrl.current);
-  const [phoneTab, setPhoneTab] = useState<"tasks" | "todos">("tasks");
+  const [phoneTab, setPhoneTab] = useState<"tasks" | "todos" | "bots">("tasks");
+  const [sideMode, setSideModeState] = useState<"chats" | "bots">(() => {
+    try {
+      return localStorage.getItem("side-mode") === "bots" ? "bots" : "chats";
+    } catch {
+      return "chats";
+    }
+  });
+  const setSideMode = useCallback((mode: "chats" | "bots") => {
+    setSideModeState(mode);
+    try {
+      localStorage.setItem("side-mode", mode);
+    } catch {
+      // storage blocked
+    }
+  }, []);
+  const [shutBotProjects, setShutBotProjects] = useState<string[]>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem("side-bot-projects-shut") ?? "[]") as unknown;
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const toggleBotProject = useCallback((name: string) => {
+    setShutBotProjects((cur) => {
+      const next = cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name];
+      try {
+        localStorage.setItem("side-bot-projects-shut", JSON.stringify(next));
+      } catch {
+        // storage blocked
+      }
+      return next;
+    });
+  }, []);
+  const [botOrder, setBotOrder] = useState<string[]>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem("side-bot-order") ?? "[]") as unknown;
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  // Subfolders of a Bots project are the Bots' teams (bot.unit, "Platform / Infra"). A new, still empty one lives here until a Bot is in it.
+  const [botFolders, setBotFolders] = useState<string[]>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem("side-bot-folders") ?? "[]") as unknown;
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const saveBotFolders = useCallback((paths: string[]) => {
+    setBotFolders(paths);
+    try {
+      localStorage.setItem("side-bot-folders", JSON.stringify(paths));
+    } catch {
+      // storage blocked
+    }
+  }, []);
+  // Spring-loaded folders: a Bot dragged over a collapsed folder for a moment opens it, so it can go into a subfolder.
+  const springOpen = useRef<{ path: string; timer: number } | null>(null);
+  const endSpring = () => {
+    if (springOpen.current) window.clearTimeout(springOpen.current.timer);
+    springOpen.current = null;
+  };
+  const [botDrop, setBotDrop] = useState<{ kind: "project"; name: string } | { kind: "row"; id: string; pos: "before" | "after" } | null>(null);
+  const saveBotOrder = useCallback((ids: string[]) => {
+    setBotOrder(ids);
+    try {
+      localStorage.setItem("side-bot-order", JSON.stringify(ids));
+    } catch {
+      // storage blocked
+    }
+  }, []);
   const models = useModels();
   // A short note at the bottom; `undo`: it gets an Undo button (the same as Z) and stays a little longer.
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -1510,6 +1603,17 @@ export function App() {
       setUpdFeed(p);
     });
   }, []);
+  // The desktop app saves a download straight into Downloads (electron/downloads.cjs, no Save dialog): say where it went.
+  useEffect(() => {
+    type Done = { state?: string; name?: string; folder?: string };
+    const on = (window as Window & { taskdeskApp?: { onDownloadDone?: (cb: (d: Done) => void) => () => void } }).taskdeskApp?.onDownloadDone;
+    if (!on) return;
+    return on((d) => {
+      if (!d?.name) return;
+      if (d.state === "completed") flashRef.current(tr("Saved to {folder}: {name}", { folder: d.folder || "Downloads", name: d.name }));
+      else if (d.state === "interrupted") flashRef.current(tr("Download failed: {name}", { name: d.name }));
+    });
+  }, []);
   const [srvAsked, setSrvAsked] = useState<number>(() => {
     const at = Number(sessionStorage.getItem(SRV_ASKED_KEY) || 0);
     if (at && Date.now() - at < 30 * 60_000) return at;
@@ -1776,7 +1880,7 @@ export function App() {
 
   const toggleOnlyMine = useCallback(() => {
     const on = !onlyMine;
-    record(tr(on ? "{name} on" : "{name} off", { name: tr("Only my sessions") }), () => togglesRef.current.toggleOnlyMine());
+    record(tr(on ? "{name} on" : "{name} off", { name: tr("Only my chats") }), () => togglesRef.current.toggleOnlyMine());
     // Taken back by Z: the toast says "Undone: …", not this switch's own note.
     const say: typeof flash = isMuted() ? () => {} : flash;
     setOnlyMine(on);
@@ -1792,7 +1896,7 @@ export function App() {
 
   const toggleAutoNext = useCallback(() => {
     const on = !autoNextRef.current;
-    record(tr(on ? "{name} on" : "{name} off", { name: tr("Open the next session after a decision") }), () => togglesRef.current.toggleAutoNext());
+    record(tr(on ? "{name} on" : "{name} off", { name: tr("Open the next chat after a decision") }), () => togglesRef.current.toggleAutoNext());
     // Taken back by Z: the toast says "Undone: …", not this switch's own note.
     const say: typeof flash = isMuted() ? () => {} : flash;
     setAutoNext(on);
@@ -1824,7 +1928,7 @@ export function App() {
   // Taken to GitHub (docs/bug-reports.md): the new task that opens the issue and the fix opens at once.
   const openGithubTask = useCallback((id: string) => {
     setReport(null);
-    setSettings(null);
+    leaveForTask();
     setTab("working");
     setSelected(id);
     flash(tr("Taken to GitHub: this task opens the issue and, when it can, the fix"));
@@ -1921,15 +2025,17 @@ export function App() {
     [flash],
   );
   const openCareTask = useCallback((id: string) => {
-    setSettings(null);
+    leaveForTask();
+    const t = tasksRef.current.find((x) => x.id === id);
+    if (t) setTab(viewOf(t));
     setSelected(id);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [leaveForTask]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggleNamesInAppLang = useCallback(() => {
     const on = !namesInAppLang;
     setNamesInAppLang(on);
     api
       .saveSettings({ namesInAppLanguage: on })
-      .then(() => flash(on ? tr("New sessions are named in the app's language.") : tr("New sessions are named in the language they are written in.")))
+      .then(() => flash(on ? tr("New chats are named in the app's language.") : tr("New chats are named in the language they are written in.")))
       .catch((e) => {
         setNamesInAppLang(!on);
         flash((e as Error).message);
@@ -1937,7 +2043,7 @@ export function App() {
   }, [namesInAppLang, flash]);
   const toggleSameTask = useCallback(() => {
     const on = !sameTask;
-    record(tr(on ? "{name} on" : "{name} off", { name: tr("Follow-ups in the same session") }), () => togglesRef.current.toggleSameTask());
+    record(tr(on ? "{name} on" : "{name} off", { name: tr("Follow-ups in the same chat") }), () => togglesRef.current.toggleSameTask());
     // Taken back by Z: the toast says "Undone: …", not this switch's own note.
     const say: typeof flash = isMuted() ? () => {} : flash;
     setSameTask(on);
@@ -1963,10 +2069,10 @@ export function App() {
       });
   }, [quietFyi, flash]);
 
-  // Working sessions in their own tab (`workingChip`, each person's own, on every device): off by default, one Active tab.
+  // Working chats in their own tab (`workingChip`, each person's own, on every device): off by default, one Active tab.
   const toggleWorkingTab = useCallback(() => {
     const on = !workingTab;
-    record(tr(on ? "{name} on" : "{name} off", { name: tr("Working sessions in their own tab") }), () => togglesRef.current.toggleWorkingTab());
+    record(tr(on ? "{name} on" : "{name} off", { name: tr("Working chats in their own tab") }), () => togglesRef.current.toggleWorkingTab());
     const say: typeof flash = isMuted() ? () => {} : flash;
     setMeState((m) => (m ? { ...m, workingChip: on } : m));
     api
@@ -2055,7 +2161,7 @@ export function App() {
       .saveSettings({ bots: on })
       .then(() => {
         window.dispatchEvent(new Event("taskdesk:connected"));
-        say(on ? tr("Bots are on.") : tr("Bots are off for you. Your Bots keep waking up; turn them back on in Settings › Sessions."));
+        say(on ? tr("Bots are on.") : tr("Bots are off for you. Your Bots keep waking up; turn them back on in Settings › Chats."));
       })
       .catch((e) => {
         setShowBots(!on);
@@ -2144,7 +2250,7 @@ export function App() {
       if (t.busy) return Promise.resolve(flash(tr("The agent is working: compact it when it is done.")));
       return api
         .compact(t.id)
-        .then(() => flash(tr("Compacting the session…")))
+        .then(() => flash(tr("Compacting the chat…")))
         .catch((e) => flash((e as Error).message));
     },
     [flash, denied],
@@ -2153,11 +2259,21 @@ export function App() {
     (t: Task, title: string) => {
       if (denied(t, "rename")) return Promise.resolve();
       const old = t.title;
-      if (old !== title)
-        record(tr("Renamed {old} to {title}", { old: quote(old), title: quote(title) }), () =>
-          mutateRef.current(t.id, patches.rename(old), () => api.rename(t.id, old)),
+      const oldBotName = t.bot?.name;
+      const patch = (nextTitle: string, nextBotName?: string) => ({
+        ...patches.rename(nextTitle),
+        ...(t.bot && nextBotName !== undefined ? { bot: { ...t.bot, name: nextBotName } } : {}),
+      });
+      const run = (nextTitle: string, nextBotName?: string) =>
+        Promise.all([
+          api.rename(t.id, nextTitle),
+          ...(t.bot && nextBotName !== undefined ? [api.setBot(t.id, { name: nextBotName })] : []),
+        ]);
+      if ((oldBotName ?? old) !== title)
+        record(tr("Renamed {old} to {title}", { old: quote(oldBotName ?? old), title: quote(title) }), () =>
+          mutateRef.current(t.id, patch(old, oldBotName), () => run(old, oldBotName)),
         );
-      return mutate(t.id, patches.rename(title), () => api.rename(t.id, title)).catch((e) => flash((e as Error).message));
+      return mutate(t.id, patch(title, t.bot ? title : undefined), () => run(title, t.bot ? title : undefined)).catch((e) => flash((e as Error).message));
     },
     [mutate, flash, denied],
   );
@@ -2629,21 +2745,85 @@ export function App() {
     return out;
   }, [tasks, query, archiveFound, now, who, mp]); // eslint-disable-line react-hooks/exhaustive-deps
   // An open Inbox conversation shows its own session's chat on the right (its research, reasoning and your questions).
+  const [inboxHidden, setInboxHidden] = useState<string[]>(() => {
+    try {
+      const v = JSON.parse(store.get("inbox-hidden") ?? "[]");
+      return Array.isArray(v) ? v : [];
+    } catch {
+      return [];
+    }
+  });
+  const hideInbox = (id: string) =>
+    setInboxHidden((h) => {
+      const n = [...h.filter((x) => x !== id), id].slice(-500);
+      store.set("inbox-hidden", JSON.stringify(n));
+      return n;
+    });
   const inboxSessionId = inboxThread ? inbox?.threads.find((t) => t.id === inboxThread)?.task : undefined;
   const inboxSession = inboxSessionId ? tasksAll.find((t) => t.id === inboxSessionId) ?? null : null;
   // An open conversation never borrows the last selected task: without a session of its own it shows InboxNoSession.
-  const task = inboxThread ? inboxSession : tasksAll.find((t) => t.id === selected) ?? null;
+  const taskOpen = inboxThread ? inboxSession : tasksAll.find((t) => t.id === selected) ?? null;
+  // On a wide screen a side chat never takes the main chat's place (sidechats.ts sideRedirect): a side chat opened
+  // there (an old link, a notification, J/K, the palette) shows its main task, with the side chat in the side panel's
+  // Side chat tab (the effect further down moves the selection). On a phone it stays a chat of its own with tabs on top.
+  const sideMove = !phone && !inboxThread ? sideRedirect(taskOpen, tasksAll) : null;
+  const task = sideMove ? sideMove.main : taskOpen;
+  // The open task's handlers act on it unless they get another one (the side chat in the side panel).
+  const selTask = task;
   // Side chats (web/sidechats.ts): the open chat's main task has the sidebar row; its tabs are the main chat and these.
   // A session started from an Inbox message is always shown with its message: the thread on the left, the session on
   // the right, however it was opened (the Inbox, a list row, J/K, Next, a push).
-  const taskThread = inboxThread ?? (task?.channel === "inbox" ? inbox?.threads.find((t) => t.task === task.id)?.id ?? null : null);
+  // "Hide Inbox" turns such a session into a normal one in the task list (this device); opened from the Inbox it still shows the message.
+  const taskThread = inboxThread ?? (task?.channel === "inbox" && !inboxHidden.includes(task.id) ? inbox?.threads.find((t) => t.task === task.id)?.id ?? null : null);
   const mainTask = task ? mainOf(task, tasksAll) : null;
   const sideTabs = useMemo(() => (mainTask && !mainTask.channel ? sideChatsOf(mainTask, tasksAll) : []), [mainTask, tasksAll]);
+  // The side panel's Side chat tab (wide screens): which side chat it shows, per main task (kept on this device).
+  const [sidePicks, setSidePicks] = useState<Record<string, string>>(() => readSidePicks(store.get("sidePicks")));
+  useEffect(() => store.set("sidePicks", JSON.stringify(sidePicks)), [sidePicks]);
+  const pickSide = useCallback((mainId: string, sideId: string) => setSidePicks((m) => (m[mainId] === sideId ? m : { ...m, [mainId]: sideId })), []);
+  const sideChat = !phone && mainTask && mainTask.id === task?.id ? shownSide(sideTabs, sidePicks[mainTask.id]) : null;
+  const sideChatRef = useRef(sideChat);
+  sideChatRef.current = sideChat;
+  // The side chat's own reply box (not the main chat's `composerRef`/`composing`).
+  const sideComposerRef = useRef<HTMLTextAreaElement>(null);
+  const [sideComposing, setSideComposing] = useState(false);
+  const sideComposingRef = useRef(sideComposing);
+  sideComposingRef.current = sideComposing;
+  const openSideComposer = useCallback(() => {
+    giveSideInput();
+    setSideComposing(true);
+    setTimeout(() => sideComposerRef.current?.focus(), 0);
+  }, []);
+  const closeSideComposer = useCallback(() => setSideComposing(false), []);
+  // The embedded chat's root (chatowner.ts: the app's chat keys go to it while the person works in it).
+  const sideRootRef = useCallback((el: HTMLDivElement | null) => setSideRoot(el), []);
+  const sideMoveId = sideMove?.side.id;
+  useEffect(() => {
+    if (!sideMove) return;
+    pickSide(sideMove.main.id, sideMove.side.id);
+    changePanel(sideMove.main.id, (s) => openTab(s, "chat"));
+    setSide(false);
+    setSelected(sideMove.main.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sideMoveId]);
+  // The side chat in the side panel in full (its slash commands), like the open task (below).
+  const sideChatId = sideChat?.id ?? null;
+  const sideFull = useRef(new Set<string>());
+  useEffect(() => {
+    if (!sideChatId || sideFull.current.has(sideChatId) || pendingTasks.has(sideChatId)) return;
+    sideFull.current.add(sideChatId);
+    api
+      .task(sideChatId)
+      .then((t) => setTasks((live) => mergeSome(live, [t])))
+      .catch(() => {});
+  }, [sideChatId, pendingTasks]);
   const rowSel = mainTask?.id ?? selected;
   // The archive comes in pages (server/tasklist.ts): the first when the Archive list opens, the next ones as the person
   // scrolls to its end (`ArchiveMore`), and a search there asks the server, which knows the whole archive.
   // `archiveNext`: undefined until the first page, then the cursor of the next one (null at the end).
   const [archiveNext, setArchiveNext] = useState<string | null | undefined>(undefined);
+  // Draft: how many tasks the archive holds (the first page's `total`), for the folded Archive section's number.
+  const [archiveTotal, setArchiveTotal] = useState(0);
   const archiveBusy = useRef(false);
   const loadArchive = useCallback((before: string | null) => {
     if (archiveBusy.current) return;
@@ -2653,18 +2833,52 @@ export function App() {
       .then((page) => {
         setTasks((live) => mergeSome(live, page.tasks));
         setArchiveNext(page.next);
+        if (before === null && typeof page.total === "number") setArchiveTotal(page.total);
       })
       .catch(() => {})
       .finally(() => {
         archiveBusy.current = false;
       });
   }, []);
+  // Folded sections at the bottom of the sidebar (draft): closed by default, kept per device.
+  // Draft: a Scheduled row's delete waits for a second click (no dialog).
+  const [delArmed, setDelArmed] = useState<string | null>(null);
+  const [drawers, setDrawers] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("side-drawers") ?? "[]") as string[];
+      return Array.isArray(saved) ? saved.slice(0, 1) : [];
+    } catch {
+      return [];
+    }
+  });
+  const toggleDrawer = (id: string) =>
+    setDrawers((d) => {
+      const next = d.includes(id) ? [] : [id];
+      localStorage.setItem("side-drawers", JSON.stringify(next));
+      return next;
+    });
+  // Show the bottom drawer intersection shadow only when the list above actually overflows/clips below the fold.
+  const sideListRef = useRef<HTMLDivElement>(null);
+  const [listCutBottom, setListCutBottom] = useState(false);
+  const checkListCut = useCallback(() => {
+    const el = sideListRef.current;
+    if (!el) return setListCutBottom(false);
+    setListCutBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 2);
+  }, []);
   useEffect(() => {
-    if (loaded && tab === "archived" && archiveNext === undefined) loadArchive(null);
-  }, [loaded, tab, archiveNext, loadArchive]);
+    const el = sideListRef.current;
+    if (!el) return;
+    checkListCut();
+    const ro = new ResizeObserver(checkListCut);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [checkListCut, loaded, tasks.length, query, drawers, sideMode, phone, phoneTab, tab, shutBotProjects]);
+  useEffect(() => {
+    if (loaded && (tab === "archived" || !phone) && archiveNext === undefined) loadArchive(null);
+  }, [loaded, tab, phone, archiveNext, loadArchive]);
   useEffect(() => {
     const q = query.trim();
-    if (!loaded || tab !== "archived" || !q) return;
+    if (!loaded || (tab !== "archived" && phone) || !q) return;
     // Also with the whole archive paged in: the pages hold prompts and briefs cut.
     return askArchive(
       () => api.archive(null, q),
@@ -2673,7 +2887,7 @@ export function App() {
         setArchiveFound({ q, ids: new Set(page.tasks.map((t) => t.id)) });
       },
     );
-  }, [loaded, tab, query]);
+  }, [loaded, tab, phone, query]);
   // The open task in full (the list leaves out its session details: slash commands, connectors, subagents), and a
   // task the list does not have (a link to an archived one) loaded on its own. Once per task and page load.
   // Wait while a newly started task is still being created on the server (no 404 before POST /api/tasks finishes).
@@ -2731,6 +2945,21 @@ export function App() {
     if (creating) leaveListPage(true);
   }, [creating, selected]);
   const myBots = mp ? bots.filter((b) => b.channel || myBot(tasks.find((t) => t.id === b.id) ?? b)) : bots;
+  const isEndedBot = (t: Task) => !!t.bot && t.status === "archived" && !t.workflow?.jobs.length;
+  const botPool = mp && who === "mine" ? myBots : bots;
+  const activeBotTasks = useMemo(() => {
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const fromStats = botPool.map((b) => byId.get(b.id)).filter((x): x is Task => !!x && !x.channel && !isEndedBot(x));
+    const seen = new Set(fromStats.map((t) => t.id));
+    const extra = filterTasks(tasks, who).filter((t) => !!t.bot && !t.channel && !isEndedBot(t) && !seen.has(t.id));
+    return [...fromStats, ...extra];
+  }, [botPool, tasks, who]);
+  const archivedBotTasks = useMemo(
+    () => filterTasks(tasks, who).filter((t) => !t.channel && isEndedBot(t)),
+    [tasks, who],
+  );
+  const botsNeedCount = activeBotTasks.filter((t) => needsYou(t)).length;
+  const botsMode = phone ? phoneTab === "bots" : sideMode === "bots";
   // The logo: the New task view (also closes any page).
   const goHome = () => {
     go({ page: "home" });
@@ -2799,7 +3028,7 @@ export function App() {
   const setupTaskOpen = !!task && !!setupList?.setupTask && task.id === setupList.setupTask;
   const appRows = appsToShow(setupList, !!(window as Window & { taskdeskApp?: unknown }).taskdeskApp);
   const setupShown = setupBoxShown({ open: showSetup(setupList) ? progress(setupList?.items ?? []).open : 0, apps: appRows.length, closed: appsClosed, onboardedAt, forced: setupForced });
-  // The sidebar entry opens the setup session itself (its checklist is on the right there); without one (or archived)
+  // The sidebar entry opens the setup chat itself (its checklist is on the right there); without one (or archived)
   // it starts it again. ⇧S and ⌘K do the same.
   const openSetupTask = () => {
     const show = (id: string) => {
@@ -2824,10 +3053,10 @@ export function App() {
         // The entry counted an item the server no longer finds open (a check that answered since): load the list
         // again, so the entry goes away, instead of an error.
         window.dispatchEvent(new Event(SETUP_ITEMS_EVENT));
-        flash(/Nothing open/.test(e.message) ? tr("Setup is complete: nothing open on the checklist.") : tr("Could not start the setup session: {error}", { error: e.message }));
+        flash(/Nothing open/.test(e.message) ? tr("Setup is complete: nothing open on the checklist.") : tr("Could not start the setup chat: {error}", { error: e.message }));
       });
   };
-  // The apps box's Install (and ⌘K): a setup session for the Mac app alone; its agent installs and opens the app.
+  // The apps box's Install (and ⌘K): a setup chat for the Mac app alone; its agent installs and opens the app.
   const installMacApp = () => {
     api
       .setupAgent(["desktop"])
@@ -2837,7 +3066,7 @@ export function App() {
         setSelected(t.id);
         setPhoneChat(true);
       })
-      .catch((e: Error) => flash(tr("Could not start the setup session: {error}", { error: e.message })));
+      .catch((e: Error) => flash(tr("Could not start the setup chat: {error}", { error: e.message })));
   };
   useEffect(() => {
     if (navMoving.current) {
@@ -2898,14 +3127,17 @@ export function App() {
   }, []);
   const groupOfTask = useCallback(
     (t: Task) => {
-      const names = issueGroups.names;
-      const own = t.bot?.company && names.includes(t.bot.company) ? t.bot.company : issueGroups.byTask[t.id];
-      return own ?? "";
+      // Projects and groups are one: a Bot's company, else the group of the task's issue.
+      return t.bot?.company?.trim() || issueGroups.byTask[t.id] || "";
     },
     [issueGroups],
   );
+  // Draft: on a wide screen the main list is always Active; Later, Scheduled, Bots and Archive are folded sections
+  // at the bottom of the sidebar (`SideDrawers`).
+  const listTab: View = phone ? tab : tab === "working" && workingTab ? "working" : "input";
   const list = useMemo(() => {
     // Pinned tasks (web/pins.ts, I) head every list but Archive, whatever list they are in.
+    const tab = listTab;
     const rows = tab === "input" && !workingTab ? [...byTab.input, ...byTab.working] : byTab[tab];
     const base = withPins(rows, [...byTab.input, ...byTab.working, ...byTab.workflows, ...byTab.reminders], tab === "archived", pinWho());
     // A search shows only its matches: the open task does not keep a row there.
@@ -2913,9 +3145,11 @@ export function App() {
     // The WhatsApp chat opens from Bots only: it never gets a row.
     const row = mainTask && (tasks.find((t) => t.id === mainTask.id) ?? mainTask);
     if (!row || row.channel || query.trim() || base.some((t) => t.id === row.id) || row.id === leftId) return base;
+    // Draft: a task that lives in a folded section (Later, Scheduled, Bots, Archive) keeps its row there only.
+    if (!phone && (row.bot || ["reminders", "workflows", "archived"].includes(viewOf(row, Date.now())))) return base;
     const at = Math.min(lastIndex.current, base.length);
     return [...base.slice(0, at), row, ...base.slice(at)];
-  }, [byTab, tab, workingTab, mainTask, tasks, query, leftId]);
+  }, [byTab, listTab, phone, workingTab, mainTask, tasks, query, leftId]);
   // How the sidebar sorts (the filter next to the views, web/SideSort.tsx): one list by default; the person's own setting.
   const [sidebarSort, setSidebarSort] = useState<Sidebar>(DEFAULT_SIDEBAR);
   const sidebarRef = useRef(sidebarSort);
@@ -2935,6 +3169,14 @@ export function App() {
     },
     [flash],
   );
+  // The sidebar's projects with the groups in them (web/sidesort.ts withGroupProjects).
+  const projSide = useMemo(() => withGroupProjects(sidebarSort, issueGroups.names, tasks, groupOfTask), [sidebarSort, issueGroups.names, tasks, groupOfTask]);
+  // Moves a chat into a project (null: no project); a group's project is saved as a project of its own first.
+  const moveChat = (id: string, name: string | null) => {
+    let side = sidebarRef.current;
+    if (name && !side.projects.some((p) => p.name === name)) side = addFolder(side, name);
+    saveSidebar(moveToFolder(side, id, name));
+  };
   saveSidebarRef.current = saveSidebar;
   const [folderPick, setFolderPick] = useState<{ x: number; y: number; taskId: string } | null>(null);
   // Right-click menu of a session row (web/RowMenu.tsx).
@@ -2942,15 +3184,42 @@ export function App() {
   const [dropOn, setDropOn] = useState<string | null>(null);
   // Pinned tasks (web/pins.ts) head the list in a group of their own; the rest is sorted as the setting says.
   const sections = useMemo(() => {
-    const out = pinSections(list, tab === "archived", pinWho(), (rest) => sectionize(rest, sidebarSort, groupOfTask, issueGroups.names));
+    // Draft: a search on a wide screen looks in every section and shows one list with a heading per section.
+    if (!phone && query.trim()) {
+      const seen = new Set<string>();
+      const take = (rows: Task[]) => rows.filter((t) => !seen.has(t.id) && (seen.add(t.id), true));
+      const bots = take([...byTab.input, ...byTab.working, ...byTab.workflows, ...byTab.reminders].filter((t) => !!t.bot));
+      const groups: [string, Task[]][] = [
+        [tr("Needs you"), take(byTab.input)],
+        ["Working", take(byTab.working)],
+        [tr("Later"), take(byTab.reminders)],
+        [tr("Scheduled"), take(byTab.workflows)],
+        [tr("Bots"), bots],
+        [tr("Archived"), take(byTab.archived)],
+      ];
+      return groups.flatMap(([head, rows]) => rows.map((t, i) => ({ t, head: i === 0 ? (head === "Working" ? WORKING_HEAD : head) : null })));
+    }
+    const tab = listTab;
+    const out = pinSections(list, tab === "archived", pinWho(), (rest) => sectionize(rest, projSide, groupOfTask, issueGroups.names));
     // One Active tab, one plain list: a "Working" head above the first task an agent works on, when Needs you has
     // tasks above it.
     if (tab !== "input" || workingTab || sidebarSort.sort !== "list") return out;
     const at = out.findIndex(({ t }) => !isPinned(t, pinWho()) && viewOf(t, now) === "working");
     if (at > 0 && out.slice(0, at).some(({ t }) => !isPinned(t, pinWho())) && (out[at].head === null || out[at].head === REST_HEAD)) out[at] = { ...out[at], head: WORKING_HEAD };
     return out;
-  }, [list, tab, workingTab, now, sidebarSort, groupOfTask, issueGroups]);
-  const folderSort = sidebarSort.sort === "folders" && sidebarSort.projects.length > 0;
+  }, [list, listTab, workingTab, now, sidebarSort, projSide, groupOfTask, issueGroups, phone, query, byTab]);
+  const folderSort = projSide.sort === "folders" && projSide.projects.length > 0;
+  // The Bots view sorts on its own (this device): its projects (default) or one list of all Bots.
+  const [botSort, setBotSortState] = useState<"folders" | "list">(() => (localStorage.getItem("bot-sort") === "list" ? "list" : "folders"));
+  const setBotSort = (v: Sidebar["sort"]) => {
+    const next = v === "list" ? "list" : "folders";
+    setBotSortState(next);
+    try {
+      localStorage.setItem("bot-sort", next);
+    } catch {
+      // storage blocked: this window only
+    }
+  };
   // Folded projects in the sidebar: this device's own, kept across reloads (`folded-projects` in local storage).
   const [collapsedProjects, setCollapsedProjectsState] = useState<ReadonlySet<string>>(() => {
     try {
@@ -2972,10 +3241,10 @@ export function App() {
   const searchingProjects = Boolean(query.trim());
   const sidebarRows = useMemo(() => sidebarEntries(
     sections,
-    folderSort ? sidebarSort.projects : [],
+    folderSort ? projSide.projects : [],
     searchingProjects ? new Set() : collapsedProjects,
-    tab === "input" && !searchingProjects,
-  ), [sections, folderSort, sidebarSort.projects, collapsedProjects, searchingProjects, tab]);
+    false,
+  ), [sections, folderSort, projSide.projects, collapsedProjects, searchingProjects]);
   const visibleRows = useMemo(() => folderSort
     ? sidebarRows.flatMap((row) => "task" in row ? [row.task] : [])
     : list, [folderSort, sidebarRows, list]);
@@ -3080,17 +3349,19 @@ export function App() {
     if (open) want.push(open);
     // The open Inbox thread's own session (its chat shows beside the thread).
     if (task && task.id !== selected) want.unshift(task.id);
+    // The side chat in the side panel's Side chat tab: in full, like the open task.
+    if (sideChatId) want.unshift(sideChatId);
     for (const t of filterTasks(tasks, who)) if (viewOf(t, now) === "input") want.push(t.id);
     const i = list.findIndex((t) => t.id === selected);
     if (i >= 0) for (const d of [1, -1, 2, -2]) if (list[i + d]) want.push(list[i + d].id);
     for (const t of list.slice(0, PREFETCH_TOP)) want.push(t.id);
     for (const id of want) {
-      const open = id === selected || id === task?.id;
+      const open = id === selected || id === task?.id || id === sideChatId;
       if (!eventsRef.current[id]) loadEvents(id, open, false, !open);
       // Loaded ahead with only its end: opening it loads the whole chat (the end shows at once meanwhile).
       else if (open && partialRef.current.has(id)) loadEvents(id, true, true);
     }
-  }, [connected, loaded, selected, task?.id, tasks, list, who]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [connected, loaded, selected, task?.id, sideChatId, tasks, list, who]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Git info of the open task: on open, and each time its agent starts or stops.
   const busy = task?.busy;
@@ -3179,7 +3450,8 @@ export function App() {
   }, [tab, phone]);
 
   const runCommand = useCallback(
-    async (cmd: Command, card?: CardRef) => {
+    async (cmd: Command, card?: CardRef, target?: Task) => {
+      const task = target ?? selTask;
       if (!task || denied(task, "command")) return;
       try {
         // A Mac command (server mode): the click approves it; it runs on the Mac now or when the Mac is back.
@@ -3266,6 +3538,9 @@ export function App() {
   // `what` is one key with {title} (the task's quoted title goes in), e.g. "Archived {title}".
   const remember = useCallback((t: Task, what: string, vars: Record<string, string> = {}, reminder = false) => {
     const before = { id: t.id, title: t.title, status: t.status, pending: t.pending, remindAt: t.remindAt ?? null, busy: !!t.busy };
+    // Working between turns (no turn running): the archive's stop ends that, so Undo brings it back stopped, with
+    // Resume, as the service does (routes/tasks.ts restore, #2616).
+    if (before.status === "working" && !before.busy) Object.assign(before, { status: "input", pending: "stopped" });
     // A reminder may rename the task for Later (server runner.ts); taking the reminder back takes that name back too.
     record(tr(what, { ...vars, title: quote(t.title) }), async () => {
       if (!tasksRef.current.some((x) => x.id === before.id)) throw new Error(tr("The task is gone."));
@@ -3324,6 +3599,12 @@ export function App() {
   const inboxRef = useRef(inbox);
   inboxRef.current = inbox;
   const decided = useCallback((from: Task, what: string, undoable: boolean, away = false, keepBox = false) => {
+    // The side chat in the side panel: only its own reply box lets go; the main chat and the lists stay as they are.
+    if (from.id === sideChatRef.current?.id && from.id !== openTaskRef.current) {
+      if (!keepBox) setSideComposing(false);
+      if (away) flashRef.current(what, { undo: undoable });
+      return;
+    }
     // The task is decided: the reply box lets go, so the keys are shortcuts again (→ Next task, Z Undo) without esc.
     // Not after a typed reply (`keepBox`): the cursor stays in the box for the next message, like a chat app.
     if (!keepBox) {
@@ -3359,7 +3640,7 @@ export function App() {
     }
     if (!un) {
       // The task stays open; Undo and Next task in the toast.
-      decided(task, task.workflow?.jobs.length ? tr("Back in Scheduled") : tr("Archived"), true, true);
+      decided(task, task.bot && !task.channel ? tr("Back in Bots") : task.workflow?.jobs.length ? tr("Back in Scheduled") : tr("Archived"), true, true);
       await mutate(task.id, patches.archive(), () => api.action(task.id, "archive")).catch((e) => flash((e as Error).message));
       return;
     }
@@ -3401,11 +3682,85 @@ export function App() {
         const next = list[i + 1] ?? list[i - 1];
         setSelected(next?.id ?? null);
       }
-      flash(un ? tr("Moved back to Needs you") : tr("Archived"), { undo: true });
+      flash(un ? tr("Moved back to Needs you") : t.bot && !t.channel && t.workflow?.jobs.length ? tr("Back in Bots") : tr("Archived"), { undo: true });
       void mutate(t.id, un ? patches.unarchive() : patches.archive(), () => api.action(t.id, un ? "unarchive" : "archive")).catch((e) => flash((e as Error).message));
     },
     [denied, remember, flash, mutate, rowSel, list],
   );
+  const endBotRow = useCallback(
+    (t: Task) => {
+      if (isEndedBot(t)) {
+        archiveRow(t);
+        return;
+      }
+      if (denied(t, "archive")) return;
+      const jobs = t.workflow?.jobs ?? [];
+      if (jobs.length) {
+        setTasks((live) => live.map((x) => (x.id === t.id ? { ...x, workflow: null } : x)));
+        void Promise.all(jobs.map((j) => api.unscheduleJob(t.id, j.id).catch(() => {})));
+      }
+      archiveRow(t);
+    },
+    [archiveRow, denied],
+  );
+  // A Bot's folder is its own project and team (bot.company, bot.unit): the sidebar and the Bots page read the same.
+  const botProjectOf = (t: Task) => t.bot?.company?.trim() || NO_FOLDER;
+  const botUnitOf = (t: Task) => (t.bot?.unit ?? "").split("/").map((x) => x.trim()).filter(Boolean).join(" / ");
+  // A folder path: the project, then its subfolders ("Taskdesk / Growth / SEO").
+  const botPathOf = (t: Task) => {
+    const proj = botProjectOf(t);
+    const unit = proj === NO_FOLDER ? "" : botUnitOf(t);
+    return unit ? `${proj} / ${unit}` : proj;
+  };
+  const moveBotToProject = useCallback(
+    async (botId: string, path: string) => {
+      const [project = "", ...sub] = path.split(" / ");
+      try {
+        const { bot } = await api.setBot(botId, { company: project, unit: sub.join(" / ") });
+        setTasks((live) => live.map((t) => (t.id === botId ? { ...t, bot } : t)));
+        setBots((live) => live.map((b) => (b.id === botId ? { ...b, bot: { ...b.bot, company: bot.company, unit: bot.unit } } : b)));
+        return true;
+      } catch (e) {
+        flash((e as Error).message);
+        return false;
+      }
+    },
+    [flash],
+  );
+  // Folder actions, the same from the sidebar and the Bots page: a new (still empty) subfolder is kept on this device;
+  // Rename gives every Bot in the folder (and its subfolders) the new path; Delete moves them one folder up.
+  const inFolder = (path: string, p: string) => p === path || p.startsWith(`${path} / `);
+  const addBotFolder = (parent: string, name: string) => {
+    const path = `${parent} / ${name}`;
+    if (!botFolders.includes(path)) saveBotFolders([...botFolders, path]);
+    if (shutBotProjects.includes(parent)) toggleBotProject(parent);
+  };
+  const renameBotFolder = (path: string, name: string) => {
+    const to = [...path.split(" / ").slice(0, -1), name].join(" / ");
+    for (const t of activeBotTasks) {
+      const p = botPathOf(t);
+      if (inFolder(path, p)) void moveBotToProject(t.id, to + p.slice(path.length));
+    }
+    saveBotFolders(botFolders.map((f) => (inFolder(path, f) ? to + f.slice(path.length) : f)));
+    flash(tr("Renamed {old} to {title}", { old: quote(path.split(" / ").pop() ?? path), title: quote(name) }));
+  };
+  const deleteBotFolder = (path: string) => {
+    const parent = path.split(" / ").slice(0, -1).join(" / ");
+    for (const t of activeBotTasks) if (inFolder(path, botPathOf(t))) void moveBotToProject(t.id, parent);
+    saveBotFolders(botFolders.filter((f) => !inFolder(path, f)));
+    flash(parent ? tr("Deleted the folder; its Bots are in {folder} now", { folder: parent.split(" / ").join(" › ") }) : tr("Deleted the project; its Bots have no project now"));
+  };
+  const reorderBot = async (dragId: string, targetId: string, pos: "before" | "after", targetProject: string) => {
+    if (dragId === targetId) return;
+    const dragTask = activeBotTasks.find((t) => t.id === dragId);
+    if (!dragTask) return;
+    if (botPathOf(dragTask) !== targetProject && !(await moveBotToProject(dragId, targetProject === NO_FOLDER ? "" : targetProject))) return;
+    const ids = [...new Set([...botOrder, ...activeBotTasks.map((t) => t.id)])].filter((id) => id !== dragId);
+    const target = ids.indexOf(targetId);
+    if (target < 0) return;
+    ids.splice(target + (pos === "after" ? 1 : 0), 0, dragId);
+    saveBotOrder(ids);
+  };
   const deleteRow = useCallback(
     async (t: Task) => {
       if (denied(t, "delete")) return;
@@ -3434,21 +3789,49 @@ export function App() {
       record(tr("Opened a side chat"), () => api.action(r.task.id, "archive"));
       setTasks((l) => (l.some((x) => x.id === r.task.id) ? l : [r.task, ...l]));
       setEvents((all) => (all[r.task.id] ? all : { ...all, [r.task.id]: [] }));
-      openOnSelect.current = r.task.id;
-      setSelected(r.task.id);
-      setPhoneChat(true);
+      if (phone) {
+        // A phone has no side panel: the side chat opens in the chat's place, with the tabs on top (SideTabs.tsx).
+        openOnSelect.current = r.task.id;
+        setSelected(r.task.id);
+        setPhoneChat(true);
+        return;
+      }
+      // A wide screen: the side panel's Side chat tab shows it, with its reply box ready; the main chat stays.
+      pickSide(mainTask.id, r.task.id);
+      setSide(false);
+      changePanel(mainTask.id, (s) => openTab(s, "chat"));
+      openSideComposer();
     } catch (e) {
       flash((e as Error).message);
     }
-  }, [mainTask, flash]);
+  }, [mainTask, flash, phone, pickSide, changePanel, openSideComposer]);
   const stepSideChat = useCallback(
     (delta: number) => {
-      if (task && sideTabs.length) setSelected(stepChat(task, tasksAll, delta).id);
+      if (!task || !sideTabs.length) return;
+      if (phone || !mainTask) return setSelected(stepChat(task, tasksAll, delta).id);
+      // Inside the side panel's Side chat tab: the next side chat there (the main chat stays beside it).
+      const next = stepSide(sideTabs, sideChatRef.current?.id ?? null, delta);
+      if (!next) return;
+      pickSide(mainTask.id, next.id);
+      setSide(false);
+      changePanel(mainTask.id, (s) => openTab(s, "chat"));
     },
-    [task, sideTabs, tasksAll],
+    [task, mainTask, sideTabs, tasksAll, phone, pickSide, changePanel],
+  );
+  // × on a side chat's tab in the side panel, E or the chat's own Archive there: archived (Z brings it back); the tab
+  // shows the next one, and closes with the last.
+  const archiveSideChat = useCallback(
+    (t: Task) => {
+      if (denied(t, "archive")) return;
+      remember(t, "Archived {title}");
+      flash(tr("Side chat archived"), { undo: true });
+      void mutate(t.id, patches.archive(), () => api.action(t.id, "archive")).catch((e) => flash((e as Error).message));
+    },
+    [denied, remember, flash, mutate],
   );
   const setReminder = useCallback(
-    async (until: number | null, from?: RemindFrom) => {
+    async (until: number | null, from?: RemindFrom, target?: Task) => {
+      const task = target ?? selTask;
       if (!task) return;
       setRemind(false);
       if (denied(task, "remind")) return;
@@ -3471,7 +3854,8 @@ export function App() {
   );
   // A next-step button of the done card: go on here, or start a new task for it (this task stays open).
   const pickNext = useCallback(
-    async (index: number, note?: string) => {
+    async (index: number, note?: string, target?: Task) => {
+      const task = target ?? selTask;
       if (!task) return;
       const done = [...(events[task.id] ?? [])]
         .reverse()
@@ -3485,7 +3869,7 @@ export function App() {
         // The agent's suggested reminder: the task hides until then, the card stays for when it comes back.
         const until = step.at ? remindAtOf(step.at) : null;
         if (until === null) flash(tr("This reminder time has passed. Pick another one in Remind me."));
-        else void setReminder(until, { step: index });
+        else void setReminder(until, { step: index }, task);
         return;
       }
       decided(task, step.kind === "new" ? tr("New task started") : tr("Sent"), false);
@@ -3503,7 +3887,8 @@ export function App() {
   );
   // Several next steps of the done card at once (ticked boxes): "here" ones as one message, each "new" one its own task.
   const pickNextMany = useCallback(
-    async (indices: number[], note?: string) => {
+    async (indices: number[], note?: string, target?: Task) => {
+      const task = target ?? selTask;
       if (!task) return;
       const done = [...(events[task.id] ?? [])].reverse().find((ev) => ev.kind === "done");
       if (done?.kind !== "done" || done.chosen !== undefined) return;
@@ -3520,7 +3905,8 @@ export function App() {
     [task, events, flash, mutate, decided],
   );
   const reply = useCallback(
-    async (text: string, mode: "wait" | "continue", askId?: string, full?: () => Promise<string>) => {
+    async (text: string, mode: "wait" | "continue", askId?: string, full?: () => Promise<string>, target?: Task) => {
+      const task = target ?? selTask;
       if (!task || !text.trim()) return;
       // A merge or split card's button: Taskdesk acts on it (server/streams.ts), the agent does not start.
       const card = askId ? events[task.id]?.find((e) => e.id === askId) : undefined;
@@ -3574,7 +3960,8 @@ export function App() {
   // With Taskdesk transcribing, the service gets the recording's id and waits for the text itself (leaving the task or
   // closing the app loses nothing); with Apple Speech on this Mac the app waits for the text and sends it then.
   const replyDictated = useCallback(
-    (take: Dictated, text: string, mode: "wait" | "continue", askId?: string, full?: () => Promise<string>) => {
+    (take: Dictated, text: string, mode: "wait" | "continue", askId?: string, full?: () => Promise<string>, target?: Task) => {
+      const task = target ?? selTask;
       if (!task) return;
       const id = task.id;
       const p = mutate(id, patches.reply(mode), () =>
@@ -3606,7 +3993,8 @@ export function App() {
   );
   // An option picked in the dock (with the reply box's text as a note). The task stays open.
   const pick = useCallback(
-    (reply: string, askId: string, note: string) => {
+    (reply: string, askId: string, note: string, target?: Task) => {
+      const task = target ?? selTask;
       if (!task) return;
       const text = withNote(reply, note);
       decided(task, tr("Sent"), false);
@@ -3658,7 +4046,7 @@ export function App() {
   // Settings beside the chat takes the right column while it is open (the panel's tabs wait behind it).
   const besideSettings = !!settings && settingsBeside && !!task && !creating && !phone;
   // The right panel (RightPanel.tsx): the open task's tabs, only the tools that are there now. Details needs the
-  // room of a wide window (it was hidden below 980 px before); the setup session has its checklist instead.
+  // room of a wide window (it was hidden below 980 px before); the setup chat has its checklist instead.
   const wideDetails = useMedia("(min-width: 981px)");
   const toolThere = (id: TabId): boolean => {
     if (!task) return id === "browser" && browserDockMode;
@@ -3671,6 +4059,7 @@ export function App() {
     if (tool === "terminal") return !!shells[instKey(task.id, id)];
     if (tool === "details") return false; // Details is its own column (the header's Details button), never a tab
     if (tool === "jobs") return false; // Background jobs left the side panel (their subagents show in Details)
+    if (tool === "chat") return id === "chat" && !!sideChat; // the side chats: one tab, gone with the last of them
     return !task.incognito; // changes, files and opened files
   };
   const toolThereRef = useRef(toolThere);
@@ -3698,6 +4087,15 @@ export function App() {
   const panelNarrow = isNarrow(panelActive) && wideDetails;
   const panelActiveRef = useRef(panelActive);
   panelActiveRef.current = panelActive;
+  // The side chat on screen in the side panel is read like the open task.
+  const sideChatSeen = !!sideChat && panelActive === "chat" && isUnread(sideChat, pinWho()) && !pendingTasks.has(sideChat.id);
+  useEffect(() => {
+    if (!sideChatSeen || !sideChatId) return;
+    const mark = () => !document.hidden && markSeen(sideChatId);
+    mark();
+    document.addEventListener("visibilitychange", mark);
+    return () => document.removeEventListener("visibilitychange", mark);
+  }, [sideChatSeen, sideChatId, markSeen]);
   // Changes in the launcher with its +N −M: read while the launcher shows.
   const changeCounts = useChangeCounts(task && !creating && devOn && !task.incognito ? task.id : null, launcher || panelOpen === "empty");
   openTaskRef.current = task && !creating ? task.id : null;
@@ -4263,7 +4661,7 @@ export function App() {
           }))),
       {
         id: "compact",
-        label: tr("Compact the session"),
+        label: tr("Compact the chat"),
         group: "This task",
         keys: "⇧ C",
         hint: task?.busy ? tr("The agent is working: compact it when it is done") : tr("The agent summarizes the conversation and goes on from the summary"),
@@ -4450,12 +4848,12 @@ export function App() {
         when: !!task,
         run: () => task && void exportMarkdown(task),
       },
-      // The Mac app showing a server: private sessions run only on this Mac, never on or through the server.
+      // The Mac app showing a server: private chats run only on this Mac, never on or through the server.
       ...(inMacApp && server
         ? [
             {
               id: "private",
-              label: tr("Private sessions"),
+              label: tr("Private chats"),
               group: "View",
               keys: "⌥ ⌘ P",
               run: openPrivate,
@@ -4794,7 +5192,7 @@ export function App() {
                 ]),
             {
               id: "only-mine",
-              label: onlyMine ? tr("Only my sessions: turn off") : tr("Only my sessions: turn on"),
+              label: onlyMine ? tr("Only my chats: turn off") : tr("Only my chats: turn on"),
               group: "View",
               keys: "⇧ O",
               hint: tr("Hides Mine / Everyone"),
@@ -4855,7 +5253,7 @@ export function App() {
       })),
       {
         id: "auto-next",
-        label: autoNext ? tr("Open the next session after a decision: off") : tr("Open the next session after a decision: on"),
+        label: autoNext ? tr("Open the next chat after a decision: off") : tr("Open the next chat after a decision: on"),
         group: "Taskdesk",
         hint: tr("Straight on to the next task that needs you"),
         run: toggleAutoNext,
@@ -4926,7 +5324,7 @@ export function App() {
         id: "smart-order",
         label: smartOrder ? tr("Smart order of Needs you: off") : tr("Smart order of Needs you: on"),
         group: "Taskdesk",
-        hint: tr("Quietly puts the most important sessions at the top"),
+        hint: tr("Quietly puts the most important chats at the top"),
         run: () => {
           const on = !smartOrder;
           record(tr(on ? "{name} on" : "{name} off", { name: tr("Sort by urgency") }), () => (setSmartOrder(!on), api.saveSettings({ smartOrder: !on })));
@@ -4936,21 +5334,21 @@ export function App() {
       },
       {
         id: "names-app-language",
-        label: namesInAppLang ? tr("Session names in the app's language: off") : tr("Session names in the app's language: on"),
+        label: namesInAppLang ? tr("Chat names in the app's language: off") : tr("Chat names in the app's language: on"),
         group: "Taskdesk",
-        hint: tr("Off: the language the session is written in"),
+        hint: tr("Off: the language the chat is written in"),
         run: toggleNamesInAppLang,
       },
       {
         id: "working-tab",
-        label: workingTab ? tr("Working sessions in their own tab: off") : tr("Working sessions in their own tab: on"),
+        label: workingTab ? tr("Working chats in their own tab: off") : tr("Working chats in their own tab: on"),
         group: "View",
         hint: tr("Off: one Active tab, Working below Needs you"),
         run: toggleWorkingTab,
       },
       {
         id: "same-task",
-        label: sameTask ? tr("Follow-ups in the same session: off") : tr("Follow-ups in the same session: on"),
+        label: sameTask ? tr("Follow-ups in the same chat: off") : tr("Follow-ups in the same chat: on"),
         group: "Taskdesk",
         hint: tr("No splits, no new-task buttons"),
         run: toggleSameTask,
@@ -5278,7 +5676,7 @@ export function App() {
       },
       {
         id: "setup",
-        label: tr("Setup session"),
+        label: tr("Setup chat"),
         group: "Taskdesk",
         keys: "⇧ S",
         hint: undefined,
@@ -5373,7 +5771,7 @@ export function App() {
       },
       {
         id: "import-sessions",
-        label: tr("Bring in sessions"),
+        label: tr("Bring in chats"),
         group: "Taskdesk",
         hint: undefined,
         run: () => setSettings("behavior"),
@@ -5766,9 +6164,14 @@ export function App() {
         else if (taskModel) setTaskModel(false);
         else if (document.activeElement === searchRef.current && query)
           setQuery("");
-        else if (composing && !document.activeElement?.closest(".term") && !window.dispatchEvent(new Event(DROP_QUOTE, { cancelable: true })))
+        // The side chat in the side panel has the input (chatowner.ts): Esc acts on its own reply box.
+        else if (sideOwns() && sideComposingRef.current && !window.dispatchEvent(new Event(DROP_QUOTE, { cancelable: true })))
+          return;
+        else if (sideOwns() && sideComposingRef.current)
+          setSideComposing(false);
+        else if (composing && !sideOwns() && !document.activeElement?.closest(".term") && !window.dispatchEvent(new Event(DROP_QUOTE, { cancelable: true })))
           return; // the reply box's quote went; the box stays open (quote.ts)
-        else if (composing && !document.activeElement?.closest(".term"))
+        else if (composing && !sideOwns() && !document.activeElement?.closest(".term"))
           setComposing(false);
         else if (isTyping() && !document.activeElement?.closest(".term"))
           (document.activeElement as HTMLElement).blur();
@@ -5807,7 +6210,10 @@ export function App() {
         return;
       // The reply box is open but lost focus without a click elsewhere (a re-render): letters are text, never shortcuts. Put them into the box.
       // After a click outside the box they are shortcuts again.
-      if (composing && !leftComposer.current) {
+      // The side chat in the side panel has the input: the task keys act on it (`kt`), never on the main chat behind it.
+      const sideKeys = sideOwns() && !!sideChatRef.current;
+      const kt = sideKeys ? sideChatRef.current : task;
+      if (composing && !leftComposer.current && !sideKeys) {
         if (e.key.length === 1 || e.key === 'Enter') composerRef.current?.focus();
         return;
       }
@@ -5896,9 +6302,9 @@ export function App() {
       else if (sk === "W" && !server) act(toggleAwake);
       else if (sk === "P" && placesShown) act(() => (task?.incognito ? flash(tr("An incognito task stays in its box on this server.")) : task ? !(!isMine(task) && denied(task, "place")) && setPlacesOpen(true) : setSettings("places")));
       else if (sk === "R" && task) act(() => window.dispatchEvent(new Event("taskdesk:rewind")));
-      else if (sk === "K" && task) act(() => void toggleContext(task));
-      else if (sk === "X" && task) act(() => void setPriority(task, !isPriority(task)));
-      else if (sk === "C" && task) act(() => void compactTask(task));
+      else if (sk === "K" && kt) act(() => void toggleContext(kt));
+      else if (sk === "X" && kt) act(() => void setPriority(kt, !isPriority(kt)));
+      else if (sk === "C" && kt) act(() => void compactTask(kt));
       else if (sk === "F" && task?.workflow?.jobs.length && isMine(task)) act(() => runNextNow(task));
       else if (sk === "Z" && task?.workflow?.jobs.length && isMine(task)) act(() => toggleAllJobs(task));
       // ⇧B closes the browser when it shows, gives its tab the focus when it is open behind another tab, else opens it.
@@ -5917,7 +6323,9 @@ export function App() {
       // New task open: Enter or R goes into its text field (like the reply box of a task), never into the task behind it.
       else if ((k === "r" || e.key === "Enter") && creating) act(() => window.dispatchEvent(new Event(NEW_TASK_FOCUS)));
       // Not on a list page (To-dos, Later, Workflows): the chat and its reply box are not on screen there.
+      else if ((k === "r" || e.key === "Enter") && sideKeys) act(openSideComposer);
       else if ((k === "r" || e.key === "Enter") && task && !LIST_PAGES.has(routeRef.current.page)) act(openComposer);
+      else if (k === "e" && sideKeys && kt) act(() => archiveSideChat(kt));
       else if (k === "e") act(() => void archive());
       else if (k === "q" && task) act(() => window.dispatchEvent(new Event("taskdesk:ask")));
       else if (stackOverview?.getClientRects().length) act(() => stackOverview.click());
@@ -5926,22 +6334,22 @@ export function App() {
       else if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && sideTabs.length) act(() => stepSideChat(e.key === "ArrowLeft" ? -1 : 1));
       else if (k === "n" && mainTask && !creating) act(() => void newSideChat());
       else if (e.key === "ArrowRight" && toastRef.current?.next && !document.querySelector(".stack-card")?.getClientRects().length) act(toastNext);
-      else if (k === "h" && task && task.status !== "archived")
+      else if (k === "h" && task && task.status !== "archived" && !sideKeys)
         act(() => !denied(task, "remind") && setRemind(true));
       else if (sk === "O" && mp) act(toggleOnlyMine);
       else if (k === "o" && mp && !onlyMine) act(() => setWho((w) => nextWho(w)));
-      else if (k === "i" && task && task.status !== "archived" && !task.channel) act(() => void setPinned(task, !isPinned(task, pinWho())));
-      else if (k === "x" && task?.busy)
-        act(() => void stopTask(task));
-      else if (k === "x" && task && canResume(task))
-        act(() => void resumeTask(task));
-      else if (k === "s" && task?.placeWait) act(() => void startNow(task));
+      else if (k === "i" && task && task.status !== "archived" && !task.channel && !sideKeys) act(() => void setPinned(task, !isPinned(task, pinWho())));
+      else if (k === "x" && kt?.busy)
+        act(() => void stopTask(kt));
+      else if (k === "x" && kt && canResume(kt))
+        act(() => void resumeTask(kt));
+      else if (k === "s" && kt?.placeWait) act(() => void startNow(kt));
       else if (k === "t" && devOn) act(() => void openShell());
       else if (k === "l" && task && !creating) act(() => setLinkPicker(true));
       else if (k === "v" && task && !creating) act(togglePreview);
       else if (k === "d" && devOn && task && !creating && !pageView) act(() => toggleSidePane("changes"));
       else if (k === "f" && task && !creating && !pageView) act(() => toggleSidePane("files"));
-      else if (k === "m" && task && !creating && !LIST_PAGES.has(routeRef.current.page)) act(() => void exportMarkdown(task));
+      else if (k === "m" && kt && !creating && !LIST_PAGES.has(routeRef.current.page)) act(() => void exportMarkdown(kt));
       else if (k === "p" && task && !creating) act(() => (showPreviewRef.current ? window.dispatchEvent(new Event(ELEMENT_PICK)) : flash(tr("Open a page in the preview first (V), then pick an element in it."))));
       // The right panel: + the launcher (every tool and its key), − closes the tab on screen.
       else if (e.key === "+" && task && !creating) act(openLauncher);
@@ -6021,6 +6429,8 @@ export function App() {
     botEdit,
     botsShown,
     botsBoard,
+    openSideComposer,
+    archiveSideChat,
   ]);
 
   const accountSwitch = (
@@ -6034,13 +6444,13 @@ export function App() {
           onTerminal={(id, label) => {
             // Key or sign-in in the terminal; when it ends, the dialog comes back with the new status.
             reopenAccounts.current = true;
-            setSettings(null);
+            leaveForTask();
             setTerm({ id, label, autoClose: true });
           }}
           onStartTerminal={(label, call) => {
             // The dialog closes at once; the terminal shows "Starting…" until the service has it.
             reopenAccounts.current = true;
-            setSettings(null);
+            leaveForTask();
             void startTerm(label, call, true);
           }}
           onSwitched={(m) => {
@@ -6057,7 +6467,7 @@ export function App() {
     return api
       .create({ prompt: connectPrompt(e, { shared: mp, failed }), cwd: "~", model: "" })
       .then((t) => {
-        setSettings(null);
+        leaveForTask();
         setTasks((l) => (l.some((x) => x.id === t.id) ? l : [t, ...l]));
         setTab("working");
         setSelected(t.id);
@@ -6146,7 +6556,7 @@ export function App() {
   // A provider's sign-in from the Models page: the terminal takes the window, and when it ends the page comes back.
   const modelsSignIn = (label: string, call: () => Promise<{ terminalId: string }>) => {
     reopenAccounts.current = true;
-    setSettings(null);
+    leaveForTask();
     void startTerm(label, call, true);
   };
   // Pages inside a section open from a row under its title (never tabs over the title): Load in Environments, Keys
@@ -6270,7 +6680,7 @@ export function App() {
               {inElectron && server && (
               // The Mac's own service next to the server: sessions that stay on this computer (private-sessions).
               <>
-                <SetRow label={tr("Private sessions, only on this computer")}>
+                <SetRow label={tr("Private chats, only on this computer")}>
                   <Button size="sm" onClick={openPrivate} tip={tr("Open · ⌥⌘P")} kbd="⌥⌘P">
                     {tr("Open")}</Button>
                 </SetRow>
@@ -6315,27 +6725,27 @@ export function App() {
         // Sessions: what the list shows, what counts as Needs you, how new tasks start, the Inbox, bringing sessions in.
         return (
           <>
-            <SetTitle title={tr("Sessions")} />
-            <SetGroup title={tr("Session list")}>
-              <SetSwitch label={tr("Working sessions in their own tab")} tip={tr("On: the list has the tabs Needs you and Working. Off (default): one Active tab with Working below Needs you. Your own setting, on all your devices")} on={workingTab} onChange={toggleWorkingTab} />
-              <SetSwitch label={tr("Show Bots")} tip={tr("Bots: sessions with a scheduled job that wake up on their own; off hides them for you, your Bots keep waking up")} on={showBots} onChange={toggleShowBots} />
-              {mp && <SetSwitch label={tr("Only my sessions")} keys="⇧O" tip={tr("Hides the Mine / Everyone switch; your own setting")} on={onlyMine} onChange={toggleOnlyMine} />}
+            <SetTitle title={tr("Chats")} />
+            <SetGroup title={tr("Chat list")}>
+              <SetSwitch label={tr("Working chats in their own tab")} tip={tr("On: the list has the tabs Needs you and Working. Off (default): one Active tab with Working below Needs you. Your own setting, on all your devices")} on={workingTab} onChange={toggleWorkingTab} />
+              <SetSwitch label={tr("Show Bots")} tip={tr("Bots: chats with a scheduled job that wake up on their own; off hides them for you, your Bots keep waking up")} on={showBots} onChange={toggleShowBots} />
+              {mp && <SetSwitch label={tr("Only my chats")} keys="⇧O" tip={tr("Hides the Mine / Everyone switch; your own setting")} on={onlyMine} onChange={toggleOnlyMine} />}
             </SetGroup>
             <SetGroup title={tr("Needs you")}>
-              <SetSwitch label={tr("Sort by urgency")} tip={tr("Quietly puts the most important sessions in Needs you at the top")} on={smartOrder} onChange={(on: boolean) => { record(tr(on ? "{name} on" : "{name} off", { name: tr("Sort by urgency") }), () => (setSmartOrder(!on), api.saveSettings({ smartOrder: !on }))); setSmartOrder(on); void api.saveSettings({ smartOrder: on }); }} />
-              <SetSwitch label={tr("Open the next session after a decision")} tip={tr("After Archive, a merge or a reminder the session in Needs you that waits longest opens at once; a session that goes on stays open; this device")} on={autoNext} onChange={toggleAutoNext} />
+              <SetSwitch label={tr("Sort by urgency")} tip={tr("Quietly puts the most important chats in Needs you at the top")} on={smartOrder} onChange={(on: boolean) => { record(tr(on ? "{name} on" : "{name} off", { name: tr("Sort by urgency") }), () => (setSmartOrder(!on), api.saveSettings({ smartOrder: !on }))); setSmartOrder(on); void api.saveSettings({ smartOrder: on }); }} />
+              <SetSwitch label={tr("Open the next chat after a decision")} tip={tr("After Archive, a merge or a reminder the chat in Needs you that waits longest opens at once; a chat that goes on stays open; this device")} on={autoNext} onChange={toggleAutoNext} />
               <SetSwitch label={tr("Scheduled runs decide what needs you")} tip={tr("On (default): a workflow run or a Bot's wake-up with only a low-impact report (an FYI, routine work) goes back to Scheduled or Bots; the report stays in its chat")} on={quietFyi} onChange={toggleQuietFyi} />
             </SetGroup>
-            <SetGroup title={tr("New sessions")}>
+            <SetGroup title={tr("New chats")}>
               <DefaultFolderRow value={defaultFolder} onSaved={setDefaultFolder} flash={flash} />
-              <SetSwitch label={tr("Follow-ups in the same session")} tip={tr("Agents keep follow-ups in the current session and skip split proposals")} on={sameTask} onChange={toggleSameTask} />
-              <SetSwitch label={tr("Session names in the app's language")} tip={tr("New sessions get their name and summary in the app's language; off: in the language the session is written in")} on={namesInAppLang} onChange={toggleNamesInAppLang} />
+              <SetSwitch label={tr("Follow-ups in the same chat")} tip={tr("Agents keep follow-ups in the current chat and skip split proposals")} on={sameTask} onChange={toggleSameTask} />
+              <SetSwitch label={tr("Chat names in the app's language")} tip={tr("New chats get their name and summary in the app's language; off: in the language the chat is written in")} on={namesInAppLang} onChange={toggleNamesInAppLang} />
             </SetGroup>
             <SetGroup title={tr("Inbox")}>
               {featureSwitch("inbox")}
               {inboxOn && <UndoSendRow />}
             </SetGroup>
-            <SetGroup title={tr("Bring in sessions")} note={tr("Your Claude Code, Codex and Antigravity sessions from outside Taskdesk, on {here} and your paired computer. Taskdesk keeps each conversation with its session.", { here: tr(here()) })}>
+            <SetGroup title={tr("Bring in chats")} note={tr("Your Claude Code, Codex and Antigravity sessions from outside Taskdesk, on {here} and your paired computer. Taskdesk keeps each conversation with its session.", { here: tr(here()) })}>
               <ImportSessions />
             </SetGroup>
           </>
@@ -6530,7 +6940,7 @@ export function App() {
             onOpenTask={(id) => {
               const t = tasksRef.current.find((x) => x.id === id);
               if (!t) return;
-              setSettings(null);
+              leaveForTask();
               setTab(viewOf(t));
               setSelected(id);
             }}
@@ -6599,7 +7009,6 @@ export function App() {
           <Logins
             notice={connectorNotice}
             onAgent={(e, failed) => connectByAgent(e, failed)}
-            onStartTerm={(label, open) => void startTerm(label, open, true)}
             openLevel={loginsLevel}
             onGithub={() => setSettings("connector-github")}
             onGithubSignIn={githubSignIn}
@@ -6744,6 +7153,20 @@ export function App() {
   // To-dos beside the task (web/side.ts, web/Side.tsx): the whole To-dos page right of the chat. Its count: my open
   // to-dos (the done cards' ones are issues too).
   const sideCount = myTodoCount;
+  /** A link to a task in a chat (a parent, "Side chat opened"). A side chat is no row of the lists: its main task's row
+   *  stands for it, and it opens as that task's side chat (in the side panel on a wide screen, `sideMove`). */
+  const openLinkedTask = (id: string) => {
+    const hit = linkTarget(id, tasksAll, tasks);
+    if (!hit) return false;
+    if (!filterTasks([hit.row], who).length) {
+      if (onlyMine) return false;
+      setWho("all");
+    }
+    setTab(viewOf(hit.row, Date.now()));
+    setSelected(hit.open.id);
+    setPhoneChat(true);
+    return true;
+  };
   const chatEl = task ? (
     <Chat
       key={task.id}
@@ -6786,6 +7209,7 @@ export function App() {
       }
       }
       onShell={() => openShell()}
+      shellInPanel={devOn}
       onExport={() => void exportMarkdown(task)}
       onTogglePanel={togglePanel}
       sidePanelOpen={!!panelOpen}
@@ -6838,7 +7262,8 @@ export function App() {
             </div>
           </div>
         ) : null;
-        const tabs = mainTask && sideTabs.length > 0 && (
+        // A phone has no side panel: the side chats are tabs above the chat there (a wide screen: the Side chat tab).
+        const tabs = phone && mainTask && sideTabs.length > 0 && (
           <SideTabs
             main={mainTask}
             sides={sideTabs}
@@ -6862,24 +7287,79 @@ export function App() {
         const p = id ? linkTarget(id, tasksAll, tasks)?.open : undefined;
         return p ? { id: p.id, title: p.title } : undefined;
       })()}
-      onOpenTask={(id) => {
-        // A side chat is no row of the lists: its main task's row stands for it, and it opens as that task's tab.
-        const hit = linkTarget(id, tasksAll, tasks);
-        if (!hit) return false;
-        if (!filterTasks([hit.row], who).length) {
-          if (onlyMine) return false;
-          setWho("all");
-        }
-        setTab(viewOf(hit.row, Date.now()));
-        setSelected(hit.open.id);
-        setPhoneChat(true);
-        return true;
-      }}
+      onOpenTask={openLinkedTask}
       onOpenClaude={() => {
         if (denied(task, "open-claude") || task.incognito) return;
         void startTerm("Claude Code", () => api.openClaude(task.id));
       }}
     />
+  ) : null;
+  // The side panel's Side chat tab (wide screens): one tab per side chat on top, the chat picked there below it. It is a
+  // whole chat (messages, cards, its own reply box, voice) for the side task; the app's chat keys reach it while the
+  // person works in it (chatowner.ts). Mounted only while the tab shows.
+  const sideChatEl = sideChat && mainTask ? (
+    <Chat
+      key={sideChat.id}
+      embedded
+      task={sideChat}
+      events={events[sideChat.id]}
+      loadError={evErrors[sideChat.id]}
+      onRetryLoad={() => loadEvents(sideChat.id, true, true)}
+      info={info[sideChat.id] ?? info[mainTask.id] ?? null}
+      panelOpen={false}
+      composerRef={sideComposerRef}
+      composing={sideComposing}
+      onOpenComposer={openSideComposer}
+      onCloseComposer={closeSideComposer}
+      onLetGoComposer={closeSideComposer}
+      onReply={(text, mode, askId, full) => reply(text, mode, askId, full, sideChat)}
+      onDictated={(take, text, mode, askId, full) => replyDictated(take, text, mode, askId, full, sideChat)}
+      onCommand={(c, card) => void runCommand(c, card, sideChat)}
+      onFork={(evId) => forkTask(sideChat, evId)}
+      onCancelQueued={(evId) => patchNow(sideChat.id, evId, { hidden: "cancelled" }, () => api.cancelQueued(sideChat.id, evId)).then(() => true, (e: Error) => (flash(e.message), false))}
+      onRetryUnsent={(evId) => void retryUnsent(sideChat.id, evId).catch((e: Error) => !(e instanceof KeptUnsent) && flash(tr("Not sent: {error}", { error: e.message })))}
+      onDiscardUnsent={(evId) => discardUnsent(sideChat.id, evId)}
+      onArchive={() => archiveSideChat(sideChat)}
+      onUndo={() => void undo()}
+      onNext={(i, note) => void pickNext(i, note, sideChat)}
+      onPick={(r, askId, note) => pick(r, askId, note, sideChat)}
+      onRemind={(until, from) => void setReminder(until, from, sideChat)}
+      onRemindCustom={() => flash(tr("Pick a time in the main chat (H) or on the card's remind options."))}
+      onNextMany={(idx, note) => void pickNextMany(idx, note, sideChat)}
+      onExplain={(cardId, index, text) => {
+        void api.explain(sideChat.id, cardId, index, text).catch((e: Error) => flash(tr("Not sent: {error}", { error: e.message })));
+      }}
+      onTodo={(i, done) => {
+        const card = [...(events[sideChat.id] ?? [])].reverse().find((e) => e.kind === "done");
+        const todos = card?.kind === "done" ? card.todos?.map((t, j) => (j === i ? { ...t, done } : t)) : undefined;
+        const call = () => api.todo(sideChat.id, i, done);
+        void (card && todos ? patchNow(sideChat.id, card.id, { todos }, call) : call()).catch((e: Error) => flash(e.message));
+      }}
+      onShell={() => openShell()}
+      onExport={() => void exportMarkdown(sideChat)}
+      onTogglePanel={togglePanel}
+      onSwitchAccount={() => setAccounts(true)}
+      onOpenTask={openLinkedTask}
+      onOpenClaude={() => {
+        if (denied(sideChat, "open-claude") || sideChat.incognito) return;
+        void startTerm("Claude Code", () => api.openClaude(sideChat.id));
+      }}
+    />
+  ) : null;
+  const sideChatPane = mainTask && sideChat ? (
+    <div className="side-chat-pane" ref={sideRootRef}>
+      <SideTabs
+        sides={sideTabs}
+        current={sideChat.id}
+        onOpen={(id) => {
+          pickSide(mainTask.id, id);
+          giveSideInput();
+        }}
+        onNew={mainTask.status !== "archived" ? () => void newSideChat() : undefined}
+        onClose={archiveSideChat}
+      />
+      {sideChatEl}
+    </div>
   ) : null;
   const projectId = route.page === "project" ? route.id : null;
   const activeProject = sidebarSort.projects.find((p) => p.id === projectId);
@@ -6938,7 +7418,7 @@ export function App() {
   const panelHere = pageView || (phone && !phoneChat && !creating) ? null : panelOpen;
   panelTabsRef.current = panelHere === "tabs";
   const panelFullHere = panelFull && panelHere === "tabs";
-  // The setup session's checklist takes the right column while the panel shows nothing.
+  // The setup chat's checklist takes the right column while the panel shows nothing.
   const railHere = !panelHere && !besideSettings && setupTaskOpen && !creating && !pageView;
   // Details beside the chat: only while the side panel shows nothing (either one of the two).
   const detailsHere = detailsShown && !panelHere && !besideSettings && !todosShown && !pageView;
@@ -6972,6 +7452,8 @@ export function App() {
         ...(devOn && !task.incognito ? [{ id: "changes" as const, keys: "D", extra: counts, run: () => !denied(task, "terminal") && openNewTool("changes") }] : []),
         ...(!task.incognito ? [{ id: "files" as const, keys: "F", run: () => !denied(task, "terminal") && openNewTool("files") }] : []),
         ...(devOn && !task.incognito ? [{ id: "terminal" as const, keys: "T", run: () => void openNewTool("terminal") }] : []),
+        // Side chats (N): the tab when the task has some, else a new one.
+        ...(!phone && !task.channel && !task.incognito && task.status !== "archived" ? [{ id: "chat" as const, keys: "N", run: () => (sideTabs.length ? openTool("chat") : void newSideChat()) }] : []),
       ] as Omit<LauncherItem, "label" | "icon">[]).map((it) => ({ ...it, label: tr(TOOL_LOOK[it.id].label), icon: TOOL_LOOK[it.id].icon }));
   const searchCtx = { server, mp, electron: inElectron };
   // ⌘K finds settings rows too (web/settingssearch.ts): typed only, below the commands.
@@ -7064,7 +7546,7 @@ export function App() {
         if (!t) return;
         return void api
           .clear(t.id)
-          .then((r) => say(r.already ? tr("This task has no conversation yet.") : tr("Conversation cleared: the next message starts a new session.")))
+          .then((r) => say(r.already ? tr("This task has no conversation yet.") : tr("Conversation cleared: the next message starts a new chat.")))
           .catch((err: Error) => say(err.message));
       }
       if (run.kind !== "command") return;
@@ -7075,10 +7557,306 @@ export function App() {
     window.addEventListener(SLASH_RUN, on);
     return () => window.removeEventListener(SLASH_RUN, on);
   }, []);
+  // One sidebar row: the main list and the folded sections use the same layout.
+  const rowFor = (t: Task, head: string | null, drawer = false, botProject?: string) => {
+      const v = viewOf(t, now);
+      const run = nextRun(t);
+      const theirs = mp && !isMine(t);
+      const shown = splitIssueKey(serverText(t.title));
+      // A Bot's task: its face in a tile instead of in the title, its name in the second line, a tinted row.
+      const face = t.bot?.face?.trim();
+      // A Bot's row always carries the Bot's name (its tasks' own titles change with each wake-up).
+      const title = t.bot?.name?.trim() || (face && shown.title.startsWith(face) ? shown.title.slice(face.length).trim() : shown.title);
+      const botDrag = !drawer && botsMode && !!t.bot && !isEndedBot(t);
+      const rowDrop = botDrag && botDrop?.kind === "row" && botDrop.id === t.id ? ` drop-${botDrop.pos}` : "";
+      return (
+        <Fragment key={t.id}>
+        {head && (head === PINNED_HEAD || head === REST_HEAD || head === WORKING_HEAD) && <div className="side-group">{tr(head === PINNED_HEAD ? "Pinned" : head === WORKING_HEAD ? "Working" : "Tasks")}</div>}
+        {head && head !== PINNED_HEAD && head !== REST_HEAD && head !== WORKING_HEAD && (
+          <div
+            className={`side-group ${dropOn === head ? "drop" : ""}`}
+            onDragOver={folderSort ? (e) => (e.preventDefault(), setDropOn(head)) : undefined}
+            onDragLeave={folderSort ? () => setDropOn(null) : undefined}
+            onDrop={
+              folderSort
+                ? (e) => {
+                    e.preventDefault();
+                    setDropOn(null);
+                    const id = e.dataTransfer.getData("text/x-taskdesk-task");
+                    if (id) moveChat(id, head === NO_FOLDER ? null : head);
+                  }
+                : undefined
+            }
+          >
+            {head}
+          </div>
+        )}
+        <button
+          type="button"
+          draggable={botDrag || folderSort || undefined}
+          onDragStart={
+            botDrag
+              ? (e) => {
+                  e.dataTransfer.setData("text/x-taskdesk-bot", t.id);
+                  e.dataTransfer.effectAllowed = "move";
+                }
+              : folderSort
+                ? (e) => e.dataTransfer.setData("text/x-taskdesk-task", t.id)
+                : undefined
+          }
+          onDragEnd={botDrag ? () => (endSpring(), setBotDrop(null)) : undefined}
+          onDragOver={
+            botDrag
+              ? (e) => {
+                  if (!e.dataTransfer.types.includes("text/x-taskdesk-bot")) return;
+                  e.preventDefault();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const pos = e.clientY < r.top + r.height / 2 ? "before" : "after";
+                  setBotDrop((cur) => (cur?.kind === "row" && cur.id === t.id && cur.pos === pos ? cur : { kind: "row", id: t.id, pos }));
+                }
+              : undefined
+          }
+          onDragLeave={botDrag ? () => setBotDrop((cur) => (cur?.kind === "row" && cur.id === t.id ? null : cur)) : undefined}
+          onDrop={
+            botDrag
+              ? (e) => {
+                  const id = e.dataTransfer.getData("text/x-taskdesk-bot");
+                  if (!id) return;
+                  e.preventDefault();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const pos = e.clientY < r.top + r.height / 2 ? "before" : "after";
+                  setBotDrop(null);
+                  reorderBot(id, t.id, pos, botProject ?? NO_FOLDER);
+                }
+              : undefined
+          }
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setRowMenu({ x: e.clientX, y: e.clientY, taskId: t.id });
+          }}
+          className={`srow ${boldRow(t, pinWho(), t.id === rowSel) ? "unread" : ""} ${t.bot ? "bot" : ""} ${isPriority(t, now) ? "prio" : ""} ${t.id === rowSel && !creating && !botsBoard && !listPage ? "sel" : ""} ${!drawer && v !== listTab && !(listTab === "input" && v === "working" && !workingTab) && !isPinned(t, pinWho()) ? "moved" : ""}${rowDrop}`}
+          data-k={rowKind(t, v, needsYou(t))}
+          title={`${theirs ? personName(t.owner) + " · " : ""}${rowStatus(t, v, run) || tr("Done")}`}
+          onClick={() => {
+            setCreating(false);
+            setBotsBoard(false);
+            leaveListPage();
+            setSelected(chatOf(t.id));
+            setPhoneChat(true);
+          }}
+        >
+          {botDrag && <span className="srow-grip" aria-hidden="true"><I.grip /></span>}
+          <RowMark mark={rowMark(t, v, needsYou(t))} />
+          <span className="srow-text">
+            <span className="srow-title">
+              {t.bot && <span className="srow-face" aria-hidden="true"><BotFace face={face || "🤖"} /></span>}
+              {isPriority(t, now) && (
+                <span className="srow-prio" title={priorityLeft(t, now) ? tr("Priority, {time} left · ⇧X to change", { time: priorityLeft(t, now) ?? "" }) : tr("Priority · ⇧X to change")} aria-label={tr("Priority")}>
+                  ⚡
+                </span>
+              )}
+              {title}
+              {isPriority(t, now) && priorityLeft(t, now) && <span className="srow-prio-left">{priorityLeft(t, now)}</span>}
+            </span>
+            {(() => {
+              // Every row has a second line: one status word (web/rowstatus.ts), never empty. The coloured dot sits left of both lines.
+              const st = rowStatus(t, v, run) || tr("Done");
+              return (
+                <span className="srow-st" title={st}>
+                  {theirs && <span className="srow-owner">{personName(t.owner)} · </span>}
+                  <span className="srow-st-text">{st}</span>
+                </span>
+              );
+            })()}
+          </span>
+          {mp && who === "all" && t.owner && (
+            <span className="srow-col srow-own">
+              <Avatar person={t.owner} size={18} title={theirs ? personName(t.owner) : tr("You")} />
+            </span>
+          )}
+          {((t.bot && anyTimerRow) || (t.busy && t.turnStartedAt && !t.placeWait)) && <span className="srow-col srow-tm">{t.busy && t.turnStartedAt && !t.placeWait && <RowTimer since={t.turnStartedAt} />}</span>}
+          {t.bot && <span className="srow-col srow-bt" title={t.bot.name || tr("Bot")}><BotFace face={face || "🤖"} size={14} /></span>}
+          {t.channel === "inbox" && inboxSourceOf.get(t.id) && (
+            <span className="srow-col srow-chan">
+              <InboxBadge channel={inboxSourceOf.get(t.id)!.channel} connector={inboxSourceOf.get(t.id)!.connector} account={inboxSourceOf.get(t.id)!.account} small />
+            </span>
+          )}
+          {(() => {
+            const n = sideChatsOf(t, tasksAll).length;
+            return n > 0 ? <span className="srow-sides" title={tr("{n} chats: open one with ⇧← / ⇧→", { n: n + 1 })}>{tr("{n} chats", { n: n + 1 })}</span> : null;
+          })()}
+          {drawer && v === "reminders" && t.remindAt && (
+            // Draft: a Later row shows when it comes back; a click changes the time (the remind picker, H).
+            <span
+              role="button"
+              tabIndex={-1}
+              className="srow-when"
+              data-tip={`${tr("Back {when}", { when: whenText(t.remindAt, now, tr) })} · ${tr("Click to change")} · H`}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (denied(t, "remind")) return;
+                setSelected(t.id);
+                setRemind(true);
+              }}
+            >
+              <I.clock />
+              {shortIn(t.remindAt - now)}
+            </span>
+          )}
+          {((!t.bot && t.status === "archived") || isEndedBot(t)) && !t.channel && !(drawer && !t.bot && t.workflow?.jobs.length) && (
+            // Archived chat or Ended Bot row: Restore / Unarchive + More on hover.
+            <span className="srow-acts">
+              <span
+                role="button"
+                tabIndex={-1}
+                className="srow-pin"
+                aria-label={t.bot ? tr("Restore Bot") : tr("Unarchive")}
+                data-tip={t.bot ? tr("Restore Bot") : `${tr("Unarchive")} · E`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  archiveRow(t);
+                }}
+              >
+                <I.reply />
+              </span>
+              {t.bot && (
+                <span
+                  role="button"
+                  tabIndex={-1}
+                  className="srow-pin srow-more"
+                  aria-label={tr("More")}
+                  data-tip={tr("More")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setRowMenu({ x: r.left, y: r.bottom + 2, taskId: t.id });
+                  }}
+                >
+                  <I.more />
+                </span>
+              )}
+            </span>
+          )}
+          {botsMode && t.bot && !isEndedBot(t) && !t.channel && (
+            // Active Bot row in Bots tab: Edit settings, End Bot (stops & moves to Ended Bots), and More (Rename, Pin, Later, Mark read/unread, Delete).
+            <span className="srow-acts">
+              <span
+                role="button"
+                tabIndex={-1}
+                className="srow-pin"
+                aria-label={tr("Edit settings")}
+                data-tip={`${tr("Edit settings")} · ⇧G`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setBotEdit(t.id);
+                }}
+              >
+                <I.gear />
+              </span>
+              <span
+                role="button"
+                tabIndex={-1}
+                className="srow-pin"
+                aria-label={tr("End Bot")}
+                data-tip={tr("End Bot")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  endBotRow(t);
+                }}
+              >
+                <I.stop />
+              </span>
+              <span
+                role="button"
+                tabIndex={-1}
+                className="srow-pin srow-more"
+                aria-label={tr("More")}
+                data-tip={tr("More")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setRowMenu({ x: r.left, y: r.bottom + 2, taskId: t.id });
+                }}
+              >
+                <I.more />
+              </span>
+            </span>
+          )}
+          {drawer && !t.bot && !!t.workflow?.jobs.length && (() => {
+            // Draft: a Scheduled row has the Scheduled page's actions on hover: run now, pause/resume, delete (twice).
+            const j = t.workflow!.jobs[0];
+            const name = j.about || t.title;
+            const fail = (e: unknown) => flash((e as Error).message);
+            const armed = delArmed === `${t.id}:${j.id}`;
+            return (
+              <span className={`srow-acts${armed ? " armed" : ""}`}>
+                <span role="button" tabIndex={-1} className="srow-pin" aria-label={tr("Run now")} data-tip={`${tr("Run now")} · R`} onClick={(e) => { e.stopPropagation(); void api.runJob(t.id, j.id).then(() => flash(tr("Started: {name}", { name })), fail); }}>
+                  <I.play />
+                </span>
+                <span role="button" tabIndex={-1} className="srow-pin" aria-label={tr(j.paused ? "Resume" : "Pause")} data-tip={`${tr(j.paused ? "Resume" : "Pause")} · P`} onClick={(e) => { e.stopPropagation(); void (j.paused ? api.resumeJob(t.id, j.id) : api.pauseJob(t.id, j.id)).then(() => flash(tr(j.paused ? "Resumed: {name}" : "Paused: {name}", { name })), fail); }}>
+                  {j.paused ? <I.repeat /> : <I.pause />}
+                </span>
+                <span role="button" tabIndex={-1} className={`srow-pin${armed ? " danger" : ""}`} aria-label={tr("Delete schedule")} data-tip={armed ? tr("Click again to delete the schedule") : `${tr("Delete schedule")} · ⌫`} onClick={(e) => { e.stopPropagation(); if (!armed) { setDelArmed(`${t.id}:${j.id}`); return; } setDelArmed(null); void api.unscheduleJob(t.id, j.id).then(() => flash(tr("Deleted: {name}", { name })), fail); }}>
+                  <I.trash />
+                </span>
+              </span>
+            );
+          })()}
+          {((!t.bot && t.status !== "archived") || (!botsMode && t.bot && !isEndedBot(t))) && !t.channel && !(drawer && !t.bot && t.workflow?.jobs.length) && (
+            // On hover in Chats: active chats show Archive (E), Later (H), More (⋯); active Bots in Chats show Back to Bots (E), Later (H), More (⋯).
+            <span className="srow-acts">
+              <span
+                role="button"
+                tabIndex={-1}
+                className="srow-pin"
+                aria-label={t.bot ? tr("Back to Bots") : tr("Archive##verb")}
+                data-tip={`${t.bot ? tr("Back to Bots") : tr("Archive##verb")} · E`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  archiveRow(t);
+                }}
+              >
+                <I.archive />
+              </span>
+              <span
+                role="button"
+                tabIndex={-1}
+                className="srow-pin"
+                aria-label={tr("Later")}
+                data-tip={`${tr("Later")} · H`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (denied(t, "remind")) return;
+                  setSelected(t.id);
+                  setRemind(true);
+                }}
+              >
+                <I.clock />
+              </span>
+              <span
+                role="button"
+                tabIndex={-1}
+                className="srow-pin srow-more"
+                aria-label={tr("More")}
+                data-tip={tr("More")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setRowMenu({ x: r.left, y: r.bottom + 2, taskId: t.id });
+                }}
+              >
+                <I.more />
+              </span>
+            </span>
+          )}
+        </button>
+        </Fragment>
+      );
+  };
   return (
     <TaskActions.Provider value={taskActions}>
     <div
-      className={`${sideOff && !phone ? "side-off " : ""}${phone ? `phone ${phoneChat || creating || pageView ? "phone-chat" : `phone-list phone-${phoneTab}`} ` : ""}app ${columns}${sideSplit ? " with-split" : ""}`}
+      className={`${sideOff && !phone ? "side-off " : ""}${phone ? `phone ${phoneChat || creating || pageView || (botsBoard && botsShown) ? "phone-chat" : `phone-list phone-${phoneTab}`} ` : ""}app ${columns}${sideSplit ? " with-split" : ""}`}
       style={sideSplit ? ({ "--chat-col": `${1 - sideShare}fr`, "--side-col": `${sideShare}fr` } as CSSProperties) : undefined}
     >
       <aside className="side">
@@ -7100,7 +7878,7 @@ export function App() {
           {privateSide && (
             <span
               className="private-badge"
-              data-tip={tr("Private sessions: they run only on this computer. Their chats, files, memory and connectors never reach the server.")}
+              data-tip={tr("Private chats: they run only on this computer. Their chats, files, memory and connectors never reach the server.")}
             >
               <I.lock />
               {tr("Private · this computer only")}
@@ -7109,8 +7887,8 @@ export function App() {
         </div>
         {phone && (
           <div className="phone-head">
-            <h1>{tr(phoneTab === "todos" ? "To-dos" : "Tasks")}</h1>
-            {phoneTab === "tasks" && <SideSort sidebar={sidebarSort} onChange={saveSidebar} who={who} onWho={setWho} showWho={mp && !onlyMine} groups={issueGroups.names.length} />}
+            <h1>{tr(phoneTab === "todos" ? "To-dos" : phoneTab === "bots" ? "Bots" : "Chats")}</h1>
+            {(phoneTab === "tasks" || phoneTab === "bots") && (phoneTab === "bots" ? <SideSort sidebar={{ ...sidebarSort, sort: botSort }} onChange={(x) => setBotSort(x.sort)} who={who} onWho={setWho} showWho={mp && !onlyMine} bots /> : <SideSort sidebar={sidebarSort} onChange={saveSidebar} who={who} onWho={setWho} showWho={mp && !onlyMine} />)}
           </div>
         )}
         {phone && phoneTab === "tasks" && (
@@ -7138,13 +7916,13 @@ export function App() {
             type="button"
             className={`side-item ${creating ? "sel" : ""}`}
             onClick={() => setCreating(true)}
-            data-tip={`${tr("New task")} · C`}
-            aria-label={tr("New task")}
+            data-tip={`${tr("New chat")} · C`}
+            aria-label={tr("New chat")}
             data-hint="new"
             aria-keyshortcuts={ariaKeys("C")}
           >
             <I.plus />
-            <span>{tr("New task")}</span>
+            <span>{tr("New chat")}</span>
             <Kbd hint>C</Kbd>
           </button>
           {/* A click anywhere on the row (the icon, the key) puts the cursor in the field, as the old <label> did. */}
@@ -7180,6 +7958,7 @@ export function App() {
           {TABS.map((t, i) => {
             // Later and Workflows show only when they hold a task (or are open); G R / G F reach them always.
             const rows = !phone && t.id === "workflows" ? flowTasks : byTab[t.id];
+            if (!phone) return null; // draft: folded sections at the bottom instead
             if (!t.icon || (rows.length === 0 && tab !== t.id && route.page !== VIEW_PAGE[t.id])) return null;
             const row: SideRow = t.id === "workflows" ? "scheduled" : "later";
             if (!phone && !sideShown(row)) return null;
@@ -7226,7 +8005,7 @@ export function App() {
             onHide={phone ? undefined : () => hideSideRow("todos")}
           />}
         </div>
-        {!phone && botsShown && sideShown("bots") && (
+        {false && !phone && botsShown && sideShown("bots") && (
           <BotsSide
             onHide={() => hideSideRow("bots")}
             bots={myBots}
@@ -7243,36 +8022,68 @@ export function App() {
             }}
           />
         )}
-        <div className="seg-row">
-        <Segmented
-          tabs
-          as="nav"
-          label={tr("Views")}
-          value={tab}
-          onChange={switchTab}
-          options={TABS.filter((t) => !(t.icon || (t.id === "working" && !workingTab))).map((t) => ({
-            value: t.id,
-            tip: `G ${t.key} · ⌘${TABS.indexOf(t) + 1}`,
-            label: (
-              <>
-                {TAB_ICON[t.id] && (() => { const Ic = I[TAB_ICON[t.id]!]; return <Ic />; })()}
-                {tr(tabName(t.id))}
-                {t.id !== "archived" && byTab[t.id].length > 0 && (
-                  <span className={`count ${t.id === "input" ? "strong" : ""}`}>
-                    {byTab[t.id].length}
-                  </span>
-                )}
-                {t.id === "workflows" && byTab.workflows.some((r) => needsYouShown(r)) && (
-                  <span className="count strong" title={tr("Workflows that need you")}>
-                    {byTab.workflows.filter((r) => needsYouShown(r)).length}
-                  </span>
-                )}
-              </>
-            ),
-          }))}
-        />
-          {!phone && <SideSort sidebar={sidebarSort} onChange={saveSidebar} who={who} onWho={setWho} showWho={mp && !onlyMine} groups={issueGroups.names.length} />}
-        </div>
+        {!phone && (
+          <div className="seg-row">
+            <Segmented
+              tabs
+              as="nav"
+              label={tr("Views")}
+              value={botsMode ? "bots" : "chats"}
+              onChange={(v) => setSideMode(v)}
+              options={[
+                {
+                  value: "chats" as const,
+                  tip: `${tr("Chats")} · G I`,
+                  label: (
+                    <>
+                      <I.message />
+                      {tr("Chats")}
+                      {loaded && byTab.input.length > 0 && <span className="count strong">{byTab.input.length}</span>}
+                    </>
+                  ),
+                },
+                {
+                  value: "bots" as const,
+                  tip: `${tr("Bots")} · G B`,
+                  label: (
+                    <>
+                      <I.bot />
+                      {tr("Bots")}
+                      {loaded && activeBotTasks.length > 0 && (
+                        <span className={`count${botsNeedCount > 0 ? " strong" : ""}`}>{activeBotTasks.length}</span>
+                      )}
+                    </>
+                  ),
+                },
+              ]}
+            />
+            {botsMode ? <SideSort sidebar={{ ...sidebarSort, sort: botSort }} onChange={(x) => setBotSort(x.sort)} who={who} onWho={setWho} showWho={mp && !onlyMine} bots /> : <SideSort sidebar={sidebarSort} onChange={saveSidebar} who={who} onWho={setWho} showWho={mp && !onlyMine} />}
+          </div>
+        )}
+        {botsMode && !query.trim() && (
+          <div className="side-bots-bar">
+            <Button
+              variant="ghost"
+              size={phone ? "md" : "sm"}
+              className="side-bots-btn"
+              onClick={() => setHire({})}
+              tip={`${tr("New Bot")} · ⇧N`}
+            >
+              <I.plus />
+              <span>{tr("New Bot")}</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size={phone ? "md" : "sm"}
+              className={`side-bots-btn${botsBoard && !creating ? " on" : ""}`}
+              onClick={showBoard}
+              tip={`${tr("Manage Bots")} · G B`}
+            >
+              <I.sliders />
+              <span>{tr("Manage Bots")}</span>
+            </Button>
+          </div>
+        )}
         {TABS.find((t) => t.id === tab)?.icon && (
           <div className="list-head">
             <span>{tr(TAB_NAME[tab])}</span>
@@ -7284,21 +8095,73 @@ export function App() {
           return (
             <SessionMenu
               at={rowMenu}
-              title={t.title}
+              title={t.bot?.name?.trim() || t.title}
+              bot={!!t.bot}
               unread={isUnread(t, pinWho())}
               pinned={isPinned(t, pinWho())}
-              archived={t.status === "archived"}
-              can={{ rename: canDo(t, "rename"), archive: canDo(t, t.status === "archived" ? "unarchive" : "archive"), delete: canDo(t, "delete") }}
+              archived={t.bot ? isEndedBot(t) : t.status === "archived"}
+              can={{ rename: canDo(t, "rename"), archive: canDo(t, (t.bot ? isEndedBot(t) : t.status === "archived") ? "unarchive" : "archive"), delete: canDo(t, "delete") }}
               onUnread={() => {
                 const un = !isUnread(t, pinWho());
                 keepUnreadRef.current = un ? t.id : null;
                 markSeen(t.id, un);
-                record(tr(un ? "Marked as unread {title}" : "Marked as read {title}", { title: quote(t.title) }), () => markSeen(t.id, !un));
+                record(tr(un ? "Marked as unread {title}" : "Marked as read {title}", { title: quote(t.bot?.name?.trim() || t.title) }), () => markSeen(t.id, !un));
                 flash(un ? tr("Marked as unread") : tr("Marked as read"), { undo: true });
               }}
-              onPin={t.status !== "archived" && !t.channel ? () => void setPinned(t, !isPinned(t, pinWho())) : null}
+              onPin={!(t.bot ? isEndedBot(t) : t.status === "archived") && !t.channel ? () => void setPinned(t, !isPinned(t, pinWho())) : null}
+              onLater={
+                t.bot && !isEndedBot(t) && !t.channel
+                  ? () => {
+                      if (denied(t, "remind")) return;
+                      setSelected(t.id);
+                      setRemind(true);
+                    }
+                  : null
+              }
+              onBotEdit={t.bot && !t.channel ? () => setBotEdit(t.id) : null}
+              botProjects={
+                t.bot && !t.channel
+                  ? {
+                      projects: [
+                        ...new Set([
+                          ...sidebarSort.projects.map((p) => p.name),
+                          ...tasks.map((x) => x.bot?.company?.trim()).filter((x): x is string => !!x),
+                          ...issueGroups.names,
+                          ...tasks.filter((x) => x.bot && !x.channel && botPathOf(x) !== NO_FOLDER).map(botPathOf),
+                          ...botFolders,
+                        ]),
+                      ].sort((a, b) => a.localeCompare(b)),
+                      current: botPathOf(t) === NO_FOLDER ? "" : botPathOf(t),
+                      onPick: (proj) => moveBotToProject(t.id, proj),
+                    }
+                  : null
+              }
+              botPeople={
+                t.bot && !t.channel && mp && (me?.people?.length ?? 0) > 1
+                  ? {
+                      people: me?.people ?? [],
+                      owner: t.ownerOffer?.to ?? t.owner,
+                      team: t.bot.team ?? [],
+                      onOwner: (personId) => {
+                        void api
+                          .setBot(t.id, { owner: personId })
+                          .then(() => flash(tr("{name} is offered to {person}: theirs once they take it over.", { name: t.bot!.name, person: personName(personId) })))
+                          .catch((e: Error) => flash(e.message));
+                      },
+                      onToggleTeam: (personId) => {
+                        const cur = t.bot!.team ?? [];
+                        const next = cur.includes(personId) ? cur.filter((x) => x !== personId) : [...cur, personId];
+                        setTasks((live) => live.map((x) => (x.id === t.id && x.bot ? { ...x, bot: { ...x.bot, team: next } } : x)));
+                        void api
+                          .setBot(t.id, { team: next })
+                          .catch((e: Error) => flash(e.message));
+                      },
+                    }
+                  : null
+              }
               onRename={(title) => void renameTask(t, title)}
-              onArchive={() => archiveRow(t)}
+              archiveLabel={t.bot && !botsMode && !isEndedBot(t) ? tr("Back to Bots") : undefined}
+              onArchive={() => (t.bot && botsMode ? endBotRow(t) : archiveRow(t))}
               onDelete={() => void deleteRow(t)}
               onFolder={folderSort ? () => setFolderPick({ x: rowMenu.x, y: rowMenu.y, taskId: t.id }) : null}
               onClose={() => setRowMenu(null)}
@@ -7308,216 +8171,312 @@ export function App() {
         {folderPick && (
           <FolderPick
             at={folderPick}
-            sidebar={sidebarSort}
+            sidebar={projSide}
             taskId={folderPick.taskId}
-            onMove={(f) => saveSidebar(moveToFolder(sidebarSort, folderPick.taskId, f))}
+            onMove={(f) => moveChat(folderPick.taskId, f)}
             onClose={() => setFolderPick(null)}
           />
         )}
-        <div className="side-list">
+        <div className="side-list" ref={sideListRef} onScroll={checkListCut}>
           {!loaded ? (
-            <div className="skeleton-rows">
+            <div className="skeleton-rows" aria-label={tr("Loading")}>
+              <div />
+              <div />
               <div />
               <div />
               <div />
             </div>
+          ) : botsMode && !query.trim() ? (
+            activeBotTasks.length === 0 ? (
+              <Empty className="side-empty">
+                {tr("No active Bots yet.")}
+              </Empty>
+            ) : (
+              (() => {
+                const orderRank = new Map(botOrder.map((id, i) => [id, i]));
+                const sortedActiveBots = [...activeBotTasks].sort((a, b) => {
+                  const ra = orderRank.has(a.id) ? orderRank.get(a.id)! : 1e9;
+                  const rb = orderRank.has(b.id) ? orderRank.get(b.id)! : 1e9;
+                  return ra - rb;
+                });
+                const pinnedBots = sortedActiveBots.filter((t) => isPinned(t, pinWho()));
+                const restBots = sortedActiveBots.filter((t) => !isPinned(t, pinWho()));
+                // One list: every Bot, pinned first, no folders.
+                if (botSort === "list") return <>{[...pinnedBots, ...restBots].map((t) => rowFor(t, null, false, botPathOf(t)))}</>;
+                // One folder tree: projects (bot.company), their subfolders (bot.unit), Bots in each.
+                type BotFolder = { path: string; name: string; rows: Task[]; kids: BotFolder[] };
+                const nodes = new Map<string, BotFolder>();
+                const nodeFor = (path: string): BotFolder => {
+                  let n = nodes.get(path);
+                  if (n) return n;
+                  const parts = path.split(" / ");
+                  n = { path, name: parts[parts.length - 1], rows: [], kids: [] };
+                  nodes.set(path, n);
+                  if (parts.length > 1) nodeFor(parts.slice(0, -1).join(" / ")).kids.push(n);
+                  return n;
+                };
+                for (const t of restBots) nodeFor(botPathOf(t)).rows.push(t);
+                for (const f of botFolders) if (nodes.has(f.split(" / ")[0])) nodeFor(f);
+                const projOrder = [
+                  ...sidebarSort.projects.map((p) => p.name).filter((n) => nodes.has(n)),
+                  ...[...nodes.keys()].filter((k) => !k.includes(" / ") && k !== NO_FOLDER && !sidebarSort.projects.some((p) => p.name === k)).sort((a, b) => a.localeCompare(b)),
+                  ...(nodes.has(NO_FOLDER) ? [NO_FOLDER] : []),
+                ];
+                const countOf = (n: BotFolder): number => n.rows.length + n.kids.reduce((a, k) => a + countOf(k), 0);
+                const folderNode = (n: BotFolder, depth: number): ReactNode => {
+                  const open = !shutBotProjects.includes(n.path);
+                  const label = n.path === NO_FOLDER ? tr(NO_FOLDER) : n.name;
+                  const isProjDrop = botDrop?.kind === "project" && botDrop.name === n.path;
+                  const kids = [...n.kids].sort((a, b) => a.name.localeCompare(b.name));
+                  return (
+                    <div key={n.path} className={`side-bot-group${open ? " open" : ""}${depth ? " sub" : ""}`} style={{ "--depth": depth } as CSSProperties}>
+                      {n.path === NO_FOLDER ? (
+                        <div className={`side-bot-group-head${isProjDrop ? " drop" : ""}`}>
+                          {/* design-lint: allow a sidebar folder/drawer head toggle, styled like the sidebar rows (css/sidebar-sections.css) */}
+                          <button
+                            type="button"
+                            className="side-bot-group-toggle"
+                            aria-expanded={open}
+                            title={undefined}
+                            onDragOver={(e) => {
+                              if (!e.dataTransfer.types.includes("text/x-taskdesk-bot")) return;
+                              e.preventDefault();
+                              setBotDrop((cur) => (cur?.kind === "project" && cur.name === n.path ? cur : { kind: "project", name: n.path }));
+                              if (!open && springOpen.current?.path !== n.path) {
+                                endSpring();
+                                springOpen.current = {
+                                  path: n.path,
+                                  timer: window.setTimeout(() => {
+                                    springOpen.current = null;
+                                    toggleBotProject(n.path);
+                                    window.setTimeout(checkListCut, 240);
+                                  }, 700),
+                                };
+                              }
+                            }}
+                            onDragLeave={(e) => {
+                              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                              if (springOpen.current?.path === n.path) endSpring();
+                              setBotDrop((cur) => (cur?.kind === "project" && cur.name === n.path ? null : cur));
+                            }}
+                            onDrop={(e) => {
+                              endSpring();
+                              const id = e.dataTransfer.getData("text/x-taskdesk-bot");
+                              if (!id) return;
+                              e.preventDefault();
+                              setBotDrop(null);
+                              moveBotToProject(id, n.path === NO_FOLDER ? "" : n.path);
+                            }}
+                            onClick={() => {
+                              toggleBotProject(n.path);
+                              window.setTimeout(checkListCut, 240);
+                            }}
+                          >
+                            <span className="side-bot-group-icon"><I.folder /></span>
+                            <span className="side-bot-group-label">{label}</span>
+                            <span className="side-drawer-n thin">{countOf(n)}</span>
+                            <span className="side-drawer-chev"><I.chevron /></span>
+                          </button>
+                        </div>
+                      ) : (
+                        <FolderHead
+                          path={n.path}
+                          className={`side-bot-group-head${isProjDrop ? " drop" : ""}`}
+                          canAdd={depth < MAX_FOLDER_DEPTH}
+                          onAddStart={() => shutBotProjects.includes(n.path) && toggleBotProject(n.path)}
+                          onAdd={(name) => addBotFolder(n.path, name)}
+                          onRename={(name) => renameBotFolder(n.path, name)}
+                          onDelete={() => deleteBotFolder(n.path)}
+                        >
+                          {/* design-lint: allow a sidebar folder/drawer head toggle, styled like the sidebar rows (css/sidebar-sections.css) */}
+                          <button
+                            type="button"
+                            className="side-bot-group-toggle"
+                            aria-expanded={open}
+                            title={n.path === NO_FOLDER ? undefined : n.path.split(" / ").join(" › ")}
+                            onDragOver={(e) => {
+                              if (!e.dataTransfer.types.includes("text/x-taskdesk-bot")) return;
+                              e.preventDefault();
+                              setBotDrop((cur) => (cur?.kind === "project" && cur.name === n.path ? cur : { kind: "project", name: n.path }));
+                              if (!open && springOpen.current?.path !== n.path) {
+                                endSpring();
+                                springOpen.current = {
+                                  path: n.path,
+                                  timer: window.setTimeout(() => {
+                                    springOpen.current = null;
+                                    toggleBotProject(n.path);
+                                    window.setTimeout(checkListCut, 240);
+                                  }, 700),
+                                };
+                              }
+                            }}
+                            onDragLeave={(e) => {
+                              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                              if (springOpen.current?.path === n.path) endSpring();
+                              setBotDrop((cur) => (cur?.kind === "project" && cur.name === n.path ? null : cur));
+                            }}
+                            onDrop={(e) => {
+                              endSpring();
+                              const id = e.dataTransfer.getData("text/x-taskdesk-bot");
+                              if (!id) return;
+                              e.preventDefault();
+                              setBotDrop(null);
+                              moveBotToProject(id, n.path === NO_FOLDER ? "" : n.path);
+                            }}
+                            onClick={() => {
+                              toggleBotProject(n.path);
+                              window.setTimeout(checkListCut, 240);
+                            }}
+                          >
+                            <span className="side-bot-group-icon"><I.folder /></span>
+                            <span className="side-bot-group-label">{label}</span>
+                            <span className="side-drawer-n thin">{countOf(n)}</span>
+                            <span className="side-drawer-chev"><I.chevron /></span>
+                          </button>
+                        </FolderHead>
+                      )}
+                      <div className="side-drawer-body" aria-hidden={!open}>
+                        <div className="side-drawer-inner">
+                          <div className="side-bot-group-list">
+                            {n.rows.map((t) => rowFor(t, null, false, n.path))}
+                          </div>
+                          {kids.map((k) => folderNode(k, depth + 1))}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                };
+                return (
+                  <>
+                    {pinnedBots.length > 0 && (
+                      <div className="side-bot-group open">
+                        <div className="side-group">{tr("Pinned")}</div>
+                        <div className="side-bot-group-list">
+                          {pinnedBots.map((t) => rowFor(t, null, false, botPathOf(t)))}
+                        </div>
+                      </div>
+                    )}
+                    {projOrder.map((p) => folderNode(nodes.get(p)!, 0))}
+                  </>
+                );
+              })()
+            )
           ) : sidebarRows.length === 0 ? (
             <Empty className="side-empty">
-              {query ? tr("No task here matches “{q}”.", { q: query.trim() }) : tr(EMPTY[tab][0])}
+              {query ? tr("No chat here matches “{q}”.", { q: query.trim() }) : tr(EMPTY[listTab][0])}
             </Empty>
-          ) : (
-            sidebarRows.map((row) => {
-              if ("head" in row) {
-                const { head, projectId } = row;
-                if (head === PINNED_HEAD || head === REST_HEAD || head === WORKING_HEAD) {
-                  return <div key={head} className="side-group">{tr(head === PINNED_HEAD ? "Pinned" : head === WORKING_HEAD ? "Working" : "Tasks")}</div>;
-                }
-                const project = sidebarSort.projects.find((p) => p.id === projectId);
-                const ProjectIcon = project?.icon === "star" ? I.star : project?.icon === "code" ? I.code : I.folder;
-                const collapsed = Boolean(projectId && !searchingProjects && collapsedProjects.has(projectId));
+          ) : folderSort && !query.trim() ? (
+            // Projects: a folder heading per project (the groups are projects too), folded per device like the Bots'.
+            (() => {
+              const counts = new Map<string, number>();
+              let cur: string | null = null;
+              for (const { head } of sections) {
+                if (head !== null) cur = head;
+                if (cur !== null) counts.set(cur, (counts.get(cur) ?? 0) + 1);
+              }
+              return sidebarRows.map((row) => {
+                if ("task" in row) return rowFor(row.task, null, false);
+                if (row.head === PINNED_HEAD || row.head === REST_HEAD || row.head === WORKING_HEAD)
+                  return <div key={`head-${row.head}`} className="side-group">{tr(row.head === PINNED_HEAD ? "Pinned" : row.head === WORKING_HEAD ? "Working" : "Tasks")}</div>;
+                const id = row.projectId;
+                const open = !id || !collapsedProjects.has(id);
+                const head = row.head;
                 return (
-                  <div
-                    key={projectId ?? head}
-                    className={`side-group ${dropOn === head ? "drop" : ""}`}
-                    onDragOver={folderSort ? (e) => (e.preventDefault(), setDropOn(head)) : undefined}
-                    onDragLeave={folderSort ? () => setDropOn(null) : undefined}
-                    onDrop={folderSort ? (e) => {
-                      e.preventDefault();
-                      setDropOn(null);
-                      const id = e.dataTransfer.getData("text/x-taskdesk-task");
-                      if (id) saveSidebar(moveToFolder(sidebarSort, id, head === NO_FOLDER ? null : head));
-                    } : undefined}
-                  >
-                    {projectId ? (
-                      <>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="side-project-toggle"
-                          aria-expanded={!collapsed}
-                          disabled={searchingProjects}
-                          onKeyDown={(e) => { if (e.key === "Enter") e.stopPropagation(); }}
-                          onClick={() => setCollapsedProjects((current) => {
-                            const next = new Set(current);
-                            if (next.has(projectId)) next.delete(projectId);
-                            else next.add(projectId);
-                            return next;
-                          })}
-                        >
-                          {collapsed ? <I.chevron /> : <I.chevronDown />}
-                          <span>{head}</span>
-                        </Button>
-                        <IconButton
-                          size="sm"
-                          data-project-color={project?.color}
-                          label={tr("Open project {project}", { project: head })}
-                          onKeyDown={(e) => { if (e.key === "Enter") e.stopPropagation(); }}
-                          onClick={() => {
-                            setCreating(false);
-                            go({ page: "project", id: projectId });
-                          }}
-                        >
-                          <ProjectIcon />
-                        </IconButton>
-                        <IconButton
-                          size="sm"
-                          className="side-project-new"
-                          label={tr("New task in {project}", { project: head })}
-                          onKeyDown={(e) => { if (e.key === "Enter") e.stopPropagation(); }}
-                          onClick={() => newProjectTask(head)}
-                        >
-                          <I.plus />
-                        </IconButton>
-                      </>
-                    ) : head}
+                  <div key={`proj-${head}`} className={`side-bot-group side-chat-project${open ? " open" : ""}`}>
+                    <div className={`side-bot-group-head${dropOn === head ? " drop" : ""}`}>
+                      {/* design-lint: allow a sidebar folder/drawer head toggle, styled like the sidebar rows (css/sidebar-sections.css) */}
+                      <button
+                        type="button"
+                        className="side-bot-group-toggle"
+                        aria-expanded={id ? open : undefined}
+                        onDragOver={(e) => (e.preventDefault(), setDropOn(head))}
+                        onDragLeave={() => setDropOn(null)}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setDropOn(null);
+                          const tid = e.dataTransfer.getData("text/x-taskdesk-task");
+                          if (tid) moveChat(tid, head === NO_FOLDER ? null : head);
+                        }}
+                        onClick={() => {
+                          if (!id) return;
+                          setCollapsedProjects((c) => {
+                            const n = new Set(c);
+                            if (n.has(id)) n.delete(id);
+                            else n.add(id);
+                            return n;
+                          });
+                          window.setTimeout(checkListCut, 240);
+                        }}
+                      >
+                        <span className="side-bot-group-icon"><I.folder /></span>
+                        <span className="side-bot-group-label">{head === NO_FOLDER ? tr(NO_FOLDER) : head}</span>
+                        <span className="side-drawer-n thin">{counts.get(head) ?? 0}</span>
+                        {id && <span className="side-drawer-chev"><I.chevron /></span>}
+                      </button>
+                    </div>
                   </div>
                 );
-              }
-              const t = row.task;
-              const v = viewOf(t, now);
-              const run = nextRun(t);
-              const theirs = mp && !isMine(t);
-              const shown = splitIssueKey(serverText(t.title));
-              // A Bot's task: its face in a tile instead of in the title, its name in the second line, a tinted row.
-              const face = t.bot?.face?.trim();
-              // A Bot's row always carries the Bot's name (its tasks' own titles change with each wake-up).
-              const title = t.bot?.name?.trim() || (face && shown.title.startsWith(face) ? shown.title.slice(face.length).trim() : shown.title);
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  draggable={folderSort || undefined}
-                  onDragStart={folderSort ? (e) => e.dataTransfer.setData("text/x-taskdesk-task", t.id) : undefined}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setRowMenu({ x: e.clientX, y: e.clientY, taskId: t.id });
-                  }}
-                  className={`srow ${boldRow(t, pinWho(), t.id === rowSel) ? "unread" : ""} ${t.bot ? "bot" : ""} ${isPriority(t, now) ? "prio" : ""} ${t.id === rowSel && !creating && !botsBoard && !listPage ? "sel" : ""} ${v !== tab && !(tab === "input" && v === "working" && !workingTab) && !isPinned(t, pinWho()) ? "moved" : ""}`}
-                  data-k={rowKind(t, v, needsYou(t))}
-                  title={`${theirs ? personName(t.owner) + " · " : ""}${rowStatus(t, v, run) || tr("Done")}`}
-                  onClick={() => {
-                    setCreating(false);
-                    setBotsBoard(false);
-                    leaveListPage();
-                    setSelected(chatOf(t.id));
-                    setPhoneChat(true);
-                  }}
-                >
-                  <RowMark mark={rowMark(t, v, needsYou(t))} label={rowMarkLabel(t, rowMark(t, v, needsYou(t)))} />
-                  <span className="srow-text">
-                    <span className="srow-title">
-                      {t.bot && <span className="srow-face" aria-hidden="true"><BotFace face={face || "🤖"} /></span>}
-                      {isPriority(t, now) && (
-                        <span className="srow-prio" title={priorityLeft(t, now) ? tr("Priority, {time} left · ⇧X to change", { time: priorityLeft(t, now) ?? "" }) : tr("Priority · ⇧X to change")} aria-label={tr("Priority")}>
-                          ⚡
-                        </span>
-                      )}
-                      {title}
-                      {isPriority(t, now) && priorityLeft(t, now) && <span className="srow-prio-left">{priorityLeft(t, now)}</span>}
-                    </span>
-                    {(() => {
-                      // Every row has a second line: one status word (web/rowstatus.ts), never empty. The coloured dot sits left of both lines.
-                      const st = rowStatus(t, v, run) || tr("Done");
-                      return (
-                        <span className="srow-st" title={st}>
-                          {theirs && <span className="srow-owner">{personName(t.owner)} · </span>}
-                          <span className="srow-st-text">{st}</span>
-                        </span>
-                      );
-                    })()}
-                  </span>
-                  {/* Everyone's tasks: whose task each row is, as their profile picture (else their initial). */}
-                  {mp && who === "all" && t.owner && !t.bot && (
-                    <span className="srow-col srow-own">
-                      <Avatar person={t.owner} size={18} title={theirs ? personName(t.owner) : tr("You")} />
-                    </span>
-                  )}
-                  {((t.bot && anyTimerRow) || (t.busy && t.turnStartedAt && !t.placeWait)) && <span className="srow-col srow-tm">{t.busy && t.turnStartedAt && !t.placeWait && <RowTimer since={t.turnStartedAt} />}</span>}
-                  {t.bot && <span className="srow-col srow-bt" title={t.bot.name || tr("Bot")}><BotFace face={face || "🤖"} size={14} /></span>}
-                  {t.channel === "inbox" && inboxSourceOf.get(t.id) && (
-                    <span className="srow-col srow-chan">
-                      <InboxBadge channel={inboxSourceOf.get(t.id)!.channel} connector={inboxSourceOf.get(t.id)!.connector} account={inboxSourceOf.get(t.id)!.account} small />
-                    </span>
-                  )}
-                  {(() => {
-                    const n = sideChatsOf(t, tasksAll).length;
-                    return n > 0 ? <span className="srow-sides" title={tr("{n} chats: open one with ⇧← / ⇧→", { n: n + 1 })}>{tr("{n} chats", { n: n + 1 })}</span> : null;
-                  })()}
-                  {!t.channel && (
-                    // On hover: active rows show Archive (E), Later (H) and ⋯; archived rows show Unarchive (E) and ⋯ (#1549). Same icons as the chat header.
-                    <span className="srow-acts">
-                      <span
-                        role="button"
-                        tabIndex={-1}
-                        className="srow-pin"
-                        aria-label={t.status === "archived" ? tr("Unarchive") : tr("Archive##verb")}
-                        data-tip={`${t.status === "archived" ? tr("Unarchive") : tr("Archive##verb")} · E`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          archiveRow(t);
-                        }}
-                      >
-                        {t.status === "archived" ? <I.unarchive /> : <I.archive />}
-                      </span>
-                      {t.status !== "archived" && (
-                        <span
-                          role="button"
-                          tabIndex={-1}
-                          className="srow-pin"
-                          aria-label={tr("Later")}
-                          data-tip={`${tr("Later")} · H`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (denied(t, "remind")) return;
-                            setSelected(t.id);
-                            setRemind(true);
-                          }}
-                        >
-                          <I.clock />
-                        </span>
-                      )}
-                      <span
-                        role="button"
-                        tabIndex={-1}
-                        className="srow-pin srow-more"
-                        aria-label={tr("More")}
-                        data-tip={tr("More")}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const r = e.currentTarget.getBoundingClientRect();
-                          setRowMenu({ x: r.left, y: r.bottom + 2, taskId: t.id });
-                        }}
-                      >
-                        <I.more />
-                      </span>
-                    </span>
-                  )}
-                </button>
-              );
-            })
+              });
+            })()
+          ) : (
+            sections.map(({ t, head }) => rowFor(t, head, !phone && !!query.trim()))
           )}
-          {loaded && tab === "archived" && archiveNext && !query.trim() && <ArchiveMore key={archiveNext} onMore={() => loadArchive(archiveNext)} />}
+          {loaded && phone && !botsMode && tab === "archived" && archiveNext && !query.trim() && <ArchiveMore key={archiveNext} onMore={() => loadArchive(archiveNext)} />}
         </div>
+        {!loaded && (botsMode || !phone) && (
+          <div className="side-drawers skeleton-drawers" aria-hidden="true">
+            <div className="skeleton-drawer" />
+            {!botsMode && <div className="skeleton-drawer" />}
+            {!botsMode && <div className="skeleton-drawer" />}
+          </div>
+        )}
+        {loaded && !query.trim() && (botsMode || !phone) && (() => {
+          const nonBotArchived = byTab.archived.filter((t) => !t.bot);
+          const groups: { id: string; label: string; rows: Task[]; keys?: string; more?: boolean; count?: number; thin?: boolean }[] = botsMode
+            ? [
+                { id: "archived-bots", label: "Ended Bots", rows: archivedBotTasks, count: archivedBotTasks.length, thin: true }, // i18n-ignore
+              ]
+            : [
+                { id: "reminders", label: "Later", rows: byTab.reminders, keys: "G R" }, // i18n-ignore
+                { id: "workflows", label: "Scheduled", rows: flowTasks, keys: "G F" }, // i18n-ignore
+                { id: "archived", label: "Archived", rows: nonBotArchived, keys: "G A", more: true, count: Math.max(archiveTotal - archivedBotTasks.length, nonBotArchived.length), thin: true }, // i18n-ignore
+              ];
+          return (
+            <div className={`side-drawers${listCutBottom ? " cut" : ""}`}>
+              {groups.filter((g) => g.rows.length > 0 || (g.id !== "reminders" && g.id !== "workflows")).map((g) => {
+                const open = drawers.includes(g.id);
+                return (
+                  <div key={g.id} className={`side-drawer${open ? " open" : ""}`}>
+                    {/* design-lint: allow a sidebar folder/drawer head toggle, styled like the sidebar rows (css/sidebar-sections.css) */}
+                    <button
+                      type="button"
+                      className="side-drawer-head"
+                      aria-expanded={open}
+                      onClick={() => toggleDrawer(g.id)}
+                      data-tip={g.keys ? `${tr(g.label)} · ${g.keys}` : tr(g.label)}
+                    >
+                      <span className="side-drawer-chev"><I.chevron /></span>
+                      <span className="side-drawer-label">{tr(g.label)}</span>
+                      {g.thin ? (
+                        <span className="side-drawer-n thin">{g.count ?? g.rows.length}</span>
+                      ) : (
+                        g.rows.length > 0 && <span className="side-drawer-n">{g.rows.length}</span>
+                      )}
+                    </button>
+                    <div className="side-drawer-body" aria-hidden={!open}>
+                      <div className="side-drawer-inner">
+                        <div className="side-drawer-list">
+                          {g.rows.length === 0 ? <div className="side-drawer-empty">{tr("Nothing here")}</div> : g.rows.map((t) => rowFor(t, null, true))}
+                          {open && g.more && archiveNext && !query.trim() && <ArchiveMore key={archiveNext} onMore={() => loadArchive(archiveNext)} />}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
         {!connected && (
           // The service is not reachable: the same "offline" line as a phone or Mac that is away (HostLine).
           <div className="sys-hosts">
@@ -7614,10 +8573,10 @@ export function App() {
           <nav className="phone-tabs" aria-label={tr("Environments")}>
             <button type="button" className={phoneTab === "tasks" ? "on" : ""} onClick={() => setPhoneTab("tasks")}>
               <span className="pt-icon">
-                <I.tray />
+                <I.message />
                 {byTab.input.length > 0 && <span className="pt-badge">{byTab.input.length}</span>}
               </span>
-              {tr("Tasks")}
+              {tr("Chats")}
             </button>
             <button type="button" className={phoneTab === "todos" ? "on" : ""} onClick={() => setPhoneTab("todos")}>
               <span className="pt-icon">
@@ -7626,17 +8585,16 @@ export function App() {
               </span>
               To-dos
             </button>
-            <button type="button" className="pt-new" onClick={() => setCreating(true)} aria-label={tr("New task")}>
+            <button type="button" className="pt-new" onClick={() => setCreating(true)} aria-label={tr("New chat")}>
               <span><I.plus /></span>
             </button>
-            {server ? (
-              <button type="button" onClick={() => setBrowserOpen({})}>
-                <span className="pt-icon"><I.globe /></span>
-                Browser
-              </button>
-            ) : (
-              <span />
-            )}
+            <button type="button" className={phoneTab === "bots" ? "on" : ""} onClick={() => setPhoneTab("bots")}>
+              <span className="pt-icon">
+                <I.bot />
+                {loaded && botsNeedCount > 0 && <span className="pt-badge">{botsNeedCount}</span>}
+              </span>
+              {tr("Bots")}
+            </button>
             <button type="button" onClick={() => setSettings("general")}>
               <span className="pt-icon">
                 <I.gear />
@@ -7681,7 +8639,17 @@ export function App() {
           />
           </>
         ) : botsBoard && botsShown ? (
-          <BotsBoard bots={myBots} archived={archivedBots(tasks, bots, mp ? myBot : undefined)} now={now} onOpen={openBot} onHire={(t) => setHire({ start: t })} onSettings={(id) => setBotEdit(id)} onAssistant={() => setSettings(assistantSection())} onManager={openInboxChannels} />
+          <>
+          {phone && (
+            <header className="phone-new-head">
+              <Button variant="ghost" size="sm" className="phone-back" onClick={() => setBotsBoard(false)} aria-label={tr("Back to the Bots")}>
+                <I.back />
+                <span>{tr("Bots")}</span>
+              </Button>
+            </header>
+          )}
+          <BotsBoard bots={myBots} archived={archivedBots(tasks, bots, mp ? myBot : undefined)} now={now} onOpen={openBot} onHire={(t) => setHire({ start: t })} onSettings={(id) => setBotEdit(id)} onAssistant={() => setSettings(assistantSection())} onManager={openInboxChannels} folderActions={{ folders: botFolders, add: addBotFolder, rename: renameBotFolder, remove: deleteBotFolder }} />          </>
+
         ) : inboxThread && inbox && !task ? (
           <div className={`ib-split ${inbox.threads.some((t) => t.id === inboxThread) ? "" : "solo"}`}>
             <InboxThreadPane id={inboxThread} data={inbox} now={now} flash={flash} onBack={() => go({ page: "inbox" }, true)} onOpen={(id) => go({ page: "inbox", thread: id }, true)} />
@@ -7694,7 +8662,7 @@ export function App() {
         ) : task ? (
           taskThread && inbox ? (
             <div className="ib-split">
-              <InboxThreadPane id={taskThread} data={inbox} now={now} flash={flash} inList={!inboxThread} asking={!!task && task.status !== "archived" && dockOf(events[task.id] ?? [], true).asks.length > 0} onBack={() => go({ page: "inbox" }, true)} onOpen={(id) => go({ page: "inbox", thread: id }, true)} />
+              <InboxThreadPane id={taskThread} data={inbox} now={now} flash={flash} inList={!inboxThread} onHide={!inboxThread && task ? () => hideInbox(task.id) : undefined} asking={!!task && task.status !== "archived" && dockOf(events[task.id] ?? [], true).asks.length > 0} onBack={() => go({ page: "inbox" }, true)} onOpen={(id) => go({ page: "inbox", thread: id }, true)} />
               <div className="ib-agent">{chatEl}</div>
             </div>
           ) : (
@@ -7713,7 +8681,7 @@ export function App() {
                 </Button>
               </header>
             )}
-            <h2>{tr(EMPTY[tab][0])}</h2>
+            <h2>{tr(EMPTY[listTab][0])}</h2>
             <p className="muted">{tr(EMPTY[tab][1])}</p>
             {(tab === "input" || tab === "working") && (
               <Button
@@ -7807,9 +8775,10 @@ export function App() {
           return <TerminalPane key={key} spec={spec} docked hidden={!(panelHere && panelActive === tab && task?.id === id)} onClose={() => closeShell(id, tab)} />;
         })}
         {panelHere && task && !creating && panelVisible.filter((id) => !["preview", "browser", "terminal"].includes(toolOf(id))).map((id) => (
-          <div key={id} className="rp-pane" hidden={id !== panelActive} role="tabpanel">
+          <div key={id} className={`rp-pane${toolOf(id) === "chat" ? " rp-chat" : ""}`} hidden={id !== panelActive} role="tabpanel">
             {toolOf(id) === "changes" && <ChangesView taskId={task.id} onOpen={(f) => { const tab = instanceOf(task.id, "files"); openInFiles(instKey(task.id, tab), f); openTool(tab); }} />}
             {toolOf(id) === "files" && <FilesView taskId={task.id} store={instKey(task.id, id)} folder={folderName(task.cwd)} />}
+            {toolOf(id) === "chat" && id === panelActive && sideChatPane}
           </div>
         ))}
       </RightPanel>
@@ -7865,7 +8834,9 @@ export function App() {
         <Onboarding
           firstRun={firstStart.current}
           onFinish={(then, task) => {
-            setTour(false);
+            // Into a task: the main view (Back could land on any page); a plain finish goes back where the tour began.
+            if (then === "task" || then === "agent") leaveForTask(true);
+            else setTour(false);
             firstStart.current = false;
             if (then === "task") return setCreating(true);
             if (then !== "agent") return;
@@ -7932,6 +8903,7 @@ export function App() {
         />
       )}
       {servers.adding && <AddServerDialog servers={servers} />}
+      {servers.confirmUi}
       {remind && task && (
         <RemindDialog
           title={task.title}

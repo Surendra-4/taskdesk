@@ -32,7 +32,7 @@ object SettingsTree {
     val groups = listOf("Preferences", "AI agents", "Connections", "Taskdesk")
 
     val sections = listOf(
-        Section("behavior", "Sessions", "Preferences"),
+        Section("behavior", "Chats", "Preferences"),
         Section("notifications", "Notifications", "Preferences"),
         Section("voice", "Voice", "Preferences"),
         Section("app", "App", "Preferences"),
@@ -72,20 +72,20 @@ object SettingsTree {
         )
     }
 
-    /** Settings › Sessions (BehaviorPage): the task list, what needs you, and how new tasks start. */
+    /** Settings › Chats (BehaviorPage): the task list, what needs you, and how new tasks start. */
     object Behavior {
-        const val TASK_LIST = "Session list"
-        const val WORKING_SEPARATELY = "Working sessions in their own tab"
+        const val TASK_LIST = "Chat list"
+        const val WORKING_SEPARATELY = "Working chats in their own tab"
         const val SHOW_BOTS = "Show Bots"
-        const val ONLY_MINE = "Only my sessions"
+        const val ONLY_MINE = "Only my chats"
         const val NEEDS_YOU = "Needs you"
         const val SORT_URGENCY = "Sort by urgency"
-        const val NEXT_TASK = "Open the next session after a decision"
+        const val NEXT_TASK = "Open the next chat after a decision"
         const val QUIET_FYI = "Scheduled runs decide what needs you"
-        const val NEW_TASKS = "New sessions"
+        const val NEW_TASKS = "New chats"
         const val DEFAULT_FOLDER = "Default folder"
-        const val SAME_TASK = "Follow-ups in the same session"
-        const val NAMES_IN_APP_LANGUAGE = "Session names in the app's language"
+        const val SAME_TASK = "Follow-ups in the same chat"
+        const val NAMES_IN_APP_LANGUAGE = "Chat names in the app's language"
         val groups = listOf(
             Group(TASK_LIST, listOf(WORKING_SEPARATELY, SHOW_BOTS, ONLY_MINE)),
             Group(NEEDS_YOU, listOf(SORT_URGENCY, NEXT_TASK, QUIET_FYI)),

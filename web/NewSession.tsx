@@ -737,6 +737,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
                         models={models}
                         providers={providers}
                         incognito={incognito}
+                        place={place ?? undefined}
                         current={shownModel ?? AUTO_PICK}
                         auto
                         docked

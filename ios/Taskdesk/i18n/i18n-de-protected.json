@@ -390,7 +390,7 @@
   "not checked": "nicht geprüft",
   "checked {when}: {result}": "geprüft {when}: {result}",
   "No sign-in address": "Keine Anmeldeadresse",
-  "signed in again. Your sessions use it from their next turn.": "erneut angemeldet. Deine Sitzungen nutzen es ab ihrem nächsten Zug.",
+  "signed in again. Your chats use it from their next turn.": "erneut angemeldet. Deine Chats nutzen es ab ihrem nächsten Zug.",
   "the sign-in did not finish": "die Anmeldung wurde nicht abgeschlossen",
   "{name} replaced and checked: works.": "{name} ersetzt und geprüft: funktioniert.",
   "{name} replaced, but the check failed: {error}": "{name} ersetzt, aber die Prüfung ist fehlgeschlagen: {error}",
@@ -510,5 +510,10 @@
   "Security code": "Sicherheitscode",
   "A card number has 12 to 19 digits.": "Eine Kartennummer hat 12 bis 19 Ziffern.",
   "Move {name} to {vault}": "{name} nach {vault} verschieben",
-  "Open the vault first.": "Öffne zuerst den Tresor."
+  "Open the vault first.": "Öffne zuerst den Tresor.",
+  "Sign in again on the server": "Auf dem Server neu anmelden",
+  "Enter this code at Microsoft:": "Gib diesen Code bei Microsoft ein:",
+  "Open Microsoft": "Microsoft öffnen",
+  "Waiting for Microsoft…": "Warte auf Microsoft…",
+  "Getting a code from Microsoft…": "Code von Microsoft wird geholt…"
 }

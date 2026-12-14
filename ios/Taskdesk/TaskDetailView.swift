@@ -324,7 +324,7 @@ struct TaskChat: View {
                         if layout.atNewest(card: !dockIds.isEmpty) { scrollToNewest(proxy) }
                     }
                     if isWorking { workingLine }
-                    if let t = task, t.pending == "limit", t.status == "input" { limitRow(login: t.limitLogin == true, noModel: t.limitNoModel == true) }
+                    if let t = task, t.pending == "limit", t.status == "input" { limitRow(login: t.limitLogin == true, noModel: t.limitNoModel == true, failed: t.limitFailed, removed: t.limitRemoved) }
                     if let t = task, !t.busy, t.status == "input", t.pending == "error" || t.pending == "stopped" { resumeLine(error: t.pending == "error") }
                     if dockIds.isEmpty, replyArchive { replyArchiveRow }
                     // The open card, at the end of the chat: it scrolls with the messages like any of them. Folded to one
@@ -781,12 +781,14 @@ struct TaskChat: View {
     }
 
     /// The task waits for a usage limit or an expired Claude login: the same row as the web's, with the account switch.
-    private func limitRow(login: Bool, noModel: Bool = false) -> some View {
+    private func limitRow(login: Bool, noModel: Bool = false, failed: String? = nil, removed: String? = nil) -> some View {
         Notice(tone: .danger) { VStack(alignment: .leading, spacing: 10) {
             Label(noModel ? tr("No AI model is connected yet. Connect one (a Claude account, Codex, OpenRouter or a local model), then reply to go on.")
                   : login ? tr("The Claude login expired. Sign in again (or switch the account), then reply to go on.")
-                        : tr("The Claude account hit its usage limit. Switch the account and the task goes on."),
-                  systemImage: login ? "person.crop.circle.badge.exclamationmark" : "gauge.with.dots.needle.100percent")
+                  : removed.map { tr("{provider} was removed. Pick another model to go on.", ["provider": $0]) }
+                        ?? failed.map { tr("{provider} could not finish the turn. Taskdesk goes on when another subscription has room.", ["provider": $0]) }
+                        ?? tr("The Claude account hit its usage limit. Switch the account and the task goes on."),
+                  systemImage: login ? "person.crop.circle.badge.exclamationmark" : failed != nil && removed == nil ? "exclamationmark.circle" : "gauge.with.dots.needle.100percent")
                 .font(.footnote).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
             Button { showAccounts = true } label: {
                 Text(noModel ? tr("Connect a model") : login ? tr("Sign in again") : tr("Switch account")).font(.subheadline.weight(.semibold))

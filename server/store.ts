@@ -145,10 +145,12 @@ export type Task = {
   commands?: SessionCommand[];
   /** Set while the task waits for the usage limit (pending 'limit'). */
   limitResetsAt?: number | null;
-  /** The Claude model this task ran on before it moved to another provider because of a usage limit: it goes back to
-   * it as soon as a Claude account has room again (returnFromLimit in runner.ts). A model the person picks later clears it. */
-  /** Per-task cool-down after a provider failed to run a turn. */
-  providerRetryAt?: Record<string, number> | null;
+  /** Providers that failed a turn of this task, skipped by every automatic move: until a time after an error that can
+   * pass, null (for good) after one that cannot or in the failed-turn wait, until a turn runs there again. */
+  providerRetryAt?: Record<string, number | null> | null;
+  /** The subscription (provider and model) the task ran on before it moved because of a usage limit: it goes back as
+   * soon as that subscription has room again (returnFromLimit in runner.ts). `until` is Claude's reset on a single-user
+   * computer. A model picked when the task is not at a limit clears it. */
   limitFrom?: { provider: string; model: string; until?: number } | null;
   /** Automatic model routing (modelroute.ts): on while set. A model the person picks by hand clears it. */
   route?: Route | null;
@@ -158,6 +160,10 @@ export type Task = {
   limitNoModel?: boolean | null;
   /** The wait is for another provider's sign-in (Codex, Antigravity, an ACP agent): signed out, not out of quota. */
   limitSignedOut?: boolean | null;
+  /** The wait follows a failed turn (settleTurn): the name of the provider that could not finish it, for the banner. */
+  limitFailed?: string | null;
+  /** The task's provider was removed in Settings (#1369): its id, the only name left, for the banner. */
+  limitRemoved?: string | null;
   /** On the person's Mac: since when the task waits for the Mac to connect again (runner.ts `waitForMac`). */
   macWait?: number | null;
   /** Server first, then the person's computer (placement.ts): the turn a person's message started waits for room on
@@ -184,6 +190,10 @@ export type Task = {
   freshCards?: FreshRun[] | null;
   /** Fresh runs happened since the task's own session last ran: its next turn gets what they did (since this time). */
   freshSince?: number | null;
+  /** A scheduled run in the task's own session (a job without `fresh`) that Taskdesk goes on with by itself: a retry,
+   *  another account or provider, the end of a limit. Its job and where the task was before the run, until the turn
+   *  that goes on starts (runner.ts; a fresh run keeps its job in freshRun). Kept across a restart. */
+  runOn?: { jobId: string; prior?: { status: Status; pending: Pending } } | null;
   /** A card waits for the person (a question, a Mac command): the task shows in Needs input, also while its agent still
    *  works. A suggestion of Taskdesk (merge, split, bug report, …) counts only while the agent does not work, so a working
    *  task stays in Working (waitsOnCard). Kept by addEvent/patchEvent (syncAsking) and updateTask. */

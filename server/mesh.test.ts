@@ -9,7 +9,7 @@ import path from 'node:path';
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'td-mesh-'));
 after(() => fs.rmSync(data, { recursive: true, force: true }));
 process.env.TASKDESK_DATA = data;
-const { joinCode, joinedWithOwnCode, meshConfig, meshDevices, removeDevice, removePersonDevices, personOfMeshLogin, setHeadscaleForTest, meshLogin, notAPersonText, deviceKind, selfDeviceId } = await import('./mesh.ts');
+const { joinCode, joinedWithOwnCode, meshConfig, meshDevices, removeDevice, removePersonDevices, personOfMeshLogin, setHeadscaleForTest, meshLogin, notAPersonText, deviceKind, selfDeviceId, deviceOnline, PHONE_ONLINE_MS } = await import('./mesh.ts');
 const { reloadPeople, personByLogin } = await import('./people.ts');
 
 const person = (id: string, logins: string[], port: number) => ({
@@ -152,6 +152,19 @@ test('deviceKind: the join code says it, else the phone apps\' names; everything
   assert.equal(deviceKind('studio', 'desktop'), 'computer');
   assert.equal(deviceKind('atlas-taskdesk-server'), 'server');
   assert.equal(deviceKind('iphoneish'), 'computer');
+});
+
+test('deviceOnline: a phone seen within a day is online (its app ends its node in the background); a computer only by Headscale', () => {
+  const now = Date.parse('2026-12-14T19:11:00Z');
+  const ago = (ms: number) => new Date(now - ms).toISOString();
+  assert.equal(deviceOnline('phone', false, ago(20_000), now), true); // "Offline · Last seen just now" before
+  assert.equal(deviceOnline('phone', false, ago(PHONE_ONLINE_MS - 60_000), now), true);
+  assert.equal(deviceOnline('phone', false, ago(PHONE_ONLINE_MS + 60_000), now), false); // an earlier install's node
+  assert.equal(deviceOnline('phone', false, null, now), false);
+  assert.equal(deviceOnline('phone', false, 'not a date', now), false);
+  assert.equal(deviceOnline('computer', false, ago(20_000), now), false); // a computer's node runs while it is awake
+  assert.equal(deviceOnline('server', false, ago(20_000), now), false);
+  assert.equal(deviceOnline('computer', true, null, now), true);
 });
 
 test('selfDeviceId: the device whose network address made the request; none without one', () => {

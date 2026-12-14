@@ -61,6 +61,10 @@ struct TaskItem: Codable, Identifiable, Equatable {
     /// The limit wait is for a Claude login that expired (sign in again), not a usage limit.
     var limitLogin: Bool?
     var limitNoModel: Bool?
+    /// The limit wait follows a failed turn: the name of the provider that could not finish it, for the banner.
+    var limitFailed: String?
+    /// The task's provider was removed in Settings: its id, the only name left, for the banner.
+    var limitRemoved: String?
     var workflow: Workflow?
     var place: String? // nil: the default place
     var owner: String? // multiplayer: the person the task belongs to (nil in single-user Taskdesk)
@@ -618,9 +622,20 @@ struct LoginConnector: Codable, Equatable, Identifiable {
     /// The stored keys it uses, as secret ids (`service/name`).
     var keys: [String]?
     var email: String?
+    /// "Sign in again on the server" goes with a code the server gets (a Microsoft account; POST /api/logins/device).
+    var codeLogin: Bool?
     var id: String { name }
     var ok: Bool { state == "ok" }
     var how: String { group }
+}
+
+/// `GET /api/logins/device/<id>` (server/msdevice.ts): a Microsoft sign-in's code and Microsoft's page, then done.
+struct CodeSignIn: Decodable, Equatable {
+    var code: String?
+    var url: String
+    var done: Bool
+    var ok: Bool
+    var error: String?
 }
 struct LoginSecret: Codable, Equatable, Identifiable {
     var service: String
@@ -1339,6 +1354,16 @@ struct API {
         return try JSONDecoder().decode(S.self, from: await send("/api/logins/summary", timeout: 30)).broken
     }
     func loginAgain(_ name: String) async throws -> LoginStart { try JSONDecoder().decode(LoginStart.self, from: await send("/api/logins/login", method: "POST", body: ["name": name, "app": true], timeout: 60)) }
+    /// A Microsoft account's sign-in with a code: the server starts it (and moves a phone-held one first); its id.
+    func loginDevice(_ name: String) async throws -> String {
+        let o = try JSONSerialization.jsonObject(with: await send("/api/logins/device", method: "POST", body: ["name": name], timeout: 90)) as? [String: Any]
+        guard let id = o?["terminalId"] as? String, !id.isEmpty else { throw APIError.http(500, tr("the sign-in did not finish")) }
+        return id
+    }
+    func loginDeviceState(_ id: String) async throws -> CodeSignIn {
+        let safe = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id
+        return try JSONDecoder().decode(CodeSignIn.self, from: await send("/api/logins/device/\(safe)"))
+    }
     func replaceSecret(service: String, name: String, value: String) async throws -> (LoginCheck?, LoginsPage) {
         struct R: Codable { var result: LoginCheck? }
         let data = try await send("/api/logins/secret", method: "POST", body: ["service": service, "name": name, "value": value], timeout: 130)

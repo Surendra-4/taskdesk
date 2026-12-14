@@ -330,6 +330,18 @@ test('Send on Gmail and Slack: Taskdesk sends in code, Slack always into the thr
   assert.equal(inbox.findThread(null, th.id)!.task, undefined, 'no session was started to send it');
 });
 
+test('a Send too long for one message is refused before anything changes: the draft stays, nothing is cut', async () => {
+  const src = (await api('POST', '/api/inbox/sources', { channel: 'slack', account: 'Long send', connector: 'slack-long-send' })).body.source;
+  const th = (await api('POST', '/api/inbox/threads', { source: src.id, ext: 'D6', messages: [{ id: '100.6', from: 'Ann', at: 1000, text: 'ok?' }], draft: { text: 'keep me' } })).body;
+  for (const body of [{ text: 'a'.repeat(20_001) }, { text: 'x', to: 'a'.repeat(2001) }, { mode: 'forward', to: 'b@example.com', text: 'a'.repeat(20_001) }]) {
+    const r = await api('POST', `/api/inbox/threads/${th.id}/send`, body);
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /too long|Too many/);
+  }
+  const t = inbox.findThread(null, th.id)!;
+  assert.deepEqual([t.draft!.text, t.draft!.state], ['keep me', 'ready']);
+});
+
 test('Send is exactly once: a second Send while one runs is refused, nobody changes the draft meanwhile, a stuck send turns into "check first"', async () => {
   const src = (await api('POST', '/api/inbox/sources', { channel: 'telegram', account: '@once' })).body.source;
   const th = (await api('POST', '/api/inbox/threads', { source: src.id, ext: 'o1', messages: [{ id: '1', from: 'Ann', at: 1, text: 'hi' }], draft: { text: 'hello', to: 'evil@example.com' } }, agentCtx)).body;

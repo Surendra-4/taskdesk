@@ -64,7 +64,7 @@ With **May reply to existing tasks** on, a delivery without `taskId` that names 
 
 These services post their own JSON, without a `text` field. Paste the webhook URL into their webhook settings as it is; Taskdesk tells them apart by their event header (`X-GitHub-Event`, `Sentry-Hook-Resource`, `Linear-Event`):
 
-- The task's title says what happened, for example `GitHub workflow_run completed: CI` or `Sentry issue created: TypeError …`. The text is the delivery's JSON (GitHub's API links and account pages left out, cut to 32,000 characters), framed as untrusted input like any other webhook text.
+- The task's title says what happened, for example `GitHub workflow_run completed: CI` or `Sentry issue created: TypeError …`. The text is the delivery's JSON (GitHub's API links and account pages left out — with PR references in CI payloads turned into their web links so replies route back to the PR's task — cut to 32,000 characters), framed as untrusted input like any other webhook text.
 - GitHub: either content type works (`application/json`, or the default `application/x-www-form-urlencoded`). GitHub's `ping`, sent when you add the hook, gets `200 OK` and starts no task.
 - A redelivery (a timeout, a `5xx`, or **Redeliver** in GitHub) within 15 minutes gets the first answer again, with `Idempotent-Replay: true`, instead of starting a second task. Taskdesk matches it by the delivery's id (`X-GitHub-Delivery`, Sentry's `Request-ID`, `Linear-Delivery`). Any other caller can do the same with an `Idempotency-Key` header.
 - Pick only the events you want a task for: every delivery starts a task, and the 10-per-minute limit below still holds. Deliveries over 1 MiB (a push with very many commits, for example) are refused with `413`.

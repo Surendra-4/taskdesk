@@ -65,6 +65,10 @@ data class TaskItem(
     /** Pending "limit" because Claude rejected the login (else a usage limit): the chat's row says "Sign in again". */
     val limitLogin: Boolean? = null,
     val limitNoModel: Boolean? = null,
+    /** The limit wait follows a failed turn: the name of the provider that could not finish it, for the banner. */
+    val limitFailed: String? = null,
+    /** The task's provider was removed in Settings: its id, the only name left, for the banner. */
+    val limitRemoved: String? = null,
     /** Multiplayer: a Bot offered to someone on its team (server handover.ts); theirs once they take it over. */
     val ownerOffer: OwnerOffer? = null,
     /** A side chat: its main chat's id (server Task.sideOf); a project holds it with its main chat (Projects.kt). */

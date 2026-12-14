@@ -116,6 +116,10 @@ test('what stays on the server', () => {
   assert.match(serverNeed(task({ channel: 'whatsapp' }), clean, true)!, /chat/);
   assert.match(serverNeed(task({ incognito: true }), clean, true)!, /incognito/);
   assert.match(serverNeed(task(), clean, false)!, /model/);
+  // Its agent is not installed on the computer (agentready.ts): it stays, and the reason names the computer.
+  assert.equal(serverNeed(task(), clean, true, '', undefined, 'Claude Code is not installed on anns-laptop: install it there.'), 'Claude Code is not installed on anns-laptop: install it there');
+  assert.equal(decide('prefer', null, null, serverNeed(task(), clean, true, '', undefined, 'Claude Code is not installed on x: install it there.')).where, 'server');
+  assert.equal(decide('busy', 'the server is busy', null, serverNeed(task(), clean, true, '', undefined, 'Claude Code is not installed on x: install it there.')).where, 'server', 'never waits for a computer that lacks it');
   assert.match(serverNeed(task({ prompt: 'Sign in to the Stripe dashboard and export invoices' }), clean, true)!, /server browser/);
   assert.match(serverNeed(task(), clean, true, 'check it in the browser')!, /server browser/, 'the new message counts too');
   assert.match(serverNeed(task(), { ...clean, origin: false }, true)!, /origin/);

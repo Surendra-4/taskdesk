@@ -913,7 +913,7 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
             <li>{tr('Agents use this computer’s memory and battery.')}</li>
             <li>{tr('No team, and no scheduled Bots while it is off.')}</li>
           </ul>
-          <p className="dialog-lede">{tr('Your tasks are not lost when you move later: once you connect to a server they stay on this computer as private sessions (Window › Private Sessions).')}</p>
+          <p className="dialog-lede">{tr('Your tasks are not lost when you move later: once you connect to a server they stay on this computer as private chats (Window › Private Chats).')}</p>
           <div className="dialog-bar">
             <Button
               data-anyway="1"

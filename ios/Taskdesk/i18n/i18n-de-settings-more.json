@@ -333,7 +333,6 @@
   "Search {n} sites": "{n} Websites durchsuchen",
   "Find a site": "Website finden",
   "Profile settings": "Profileinstellungen",
-  "Sessions": "Sitzungen",
   "AI agents": "KI-Agenten",
   "Connections": "Verbindungen",
   "Network": "Netzwerk",
@@ -434,5 +433,6 @@
   "Set by hand on {date}. Anthropic doesn't say which plan this account has, so it may have changed since (an upgrade or downgrade).": "Am {date} von Hand gesetzt. Anthropic sagt nicht, welchen Tarif dieses Konto hat, daher kann er sich seitdem geändert haben (ein Up- oder Downgrade).",
   "Automatic: {mode}": "Automatisch: {mode}",
   "Where a link on a card or in a message opens; hold a link to open it another way once. This device only.": "Wo sich ein Link auf einer Karte oder in einer Nachricht öffnet; halte einen Link gedrückt, um ihn einmal anders zu öffnen. Nur dieses Gerät.",
-  "Links on cards and in messages. Hold a link on a card to open it another way once. This device only.": "Links auf Karten und in Nachrichten. Halte einen Link auf einer Karte gedrückt, um ihn einmal anders zu öffnen. Nur dieses Gerät."
+  "Links on cards and in messages. Hold a link on a card to open it another way once. This device only.": "Links auf Karten und in Nachrichten. Halte einen Link auf einer Karte gedrückt, um ihn einmal anders zu öffnen. Nur dieses Gerät.",
+  "Chats": "Chats"
 }

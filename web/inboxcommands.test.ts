@@ -42,16 +42,3 @@ test("queueAct / takeAct: only for that thread, waits until ready, once", () => 
   assert.equal(takeAct("t1"), null);
 });
 
-test("inboxCommands: the split tabs in the list (Tab, ⇧Tab, each split, edit) and a split from the search", () => {
-  const sources = [src("g", "email", "google-a")];
-  const c = inboxCommands({ thread: null, open: false, sources, splits: [{ id: "important", name: "Important" }, { id: "other", name: "Other" }], query: "from:github.com" });
-  const acts = c.map((x) => x.act);
-  for (const a of ["splits:search", "splits:next", "splits:prev", "split:important", "split:other", "splits:edit"]) assert.ok(acts.includes(a as never), a);
-  assert.equal(c.find((x) => x.act === "splits:next")?.keys, "Tab");
-  assert.equal(c.find((x) => x.act === "splits:prev")?.keys, "⇧Tab");
-  // The open thread does not list them; one split has no Tab.
-  const open = inboxCommands({ thread: null, open: true, sources, splits: [{ id: "other", name: "Other" }] }).map((x) => x.act);
-  assert.ok(!open.some((a) => a.startsWith("split")));
-  const one = inboxCommands({ thread: null, open: false, sources, splits: [{ id: "other", name: "Other" }] }).map((x) => x.act);
-  assert.ok(!one.includes("splits:next"));
-});

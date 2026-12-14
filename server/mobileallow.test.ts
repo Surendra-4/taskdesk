@@ -408,3 +408,16 @@ test('Settings parity: the phone sets a connected computer up for the vaults', (
   assert.equal(ok('POST', '/api/site-logins/computer'), true);
   assert.equal(ok('GET', '/api/site-logins/computer'), false);
 });
+
+test('the phone may sign a Microsoft account in again with a code: start it, read its code; nothing else of it', () => {
+  assert.equal(ok('POST', '/api/logins/device'), true);
+  assert.equal(ok('GET', '/api/logins/device/ab12cd34'), true);
+  for (const [m, p] of [
+    ['GET', '/api/logins/device'],
+    ['POST', '/api/logins/device/ab12cd34'],
+    ['DELETE', '/api/logins/device/ab12cd34'],
+    ['GET', '/api/logins/login/ab12cd34'],
+    ['GET', '/api/logins/device/ab12cd34/x'],
+    ['POST', '/api/logins/level'],
+  ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
+});

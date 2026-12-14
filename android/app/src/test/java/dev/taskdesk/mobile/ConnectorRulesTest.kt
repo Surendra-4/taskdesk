@@ -41,6 +41,21 @@ class ConnectorRulesTest {
         assertEquals(ConnectorRules.RowActions(null, emptyList()), ConnectorRules.rowActions(LoginConnector(name = "x", state = "ok", group = "server"), page))
     }
 
+    @Test fun microsoftAccountSignsInAgainWithACode() {
+        // A phone-held Microsoft account (server/logins.ts `codeLogin`): the server gets a code, no sign-in page.
+        val ms = LoginConnector(name = "microsoft-work", state = "needs-login", group = "protected", email = "a@work.example", codeLogin = true)
+        val p = page.copy(connectors = listOf(ms), broken = listOf(LoginBroken("connector", "connector:microsoft-work", "microsoft-work", "Sign in again on the server")))
+        val fix = ConnectorRules.fix(p.broken[0], p)
+        assertTrue(fix is ConnectorRules.Action.CodeSignIn)
+        assertEquals("Sign in again on the server", fix!!.label)
+        assertTrue(ConnectorRules.rowActions(ms, p).primary is ConnectorRules.Action.CodeSignIn)
+        assertTrue(ConnectorRules.rowActions(ms, p).menu.isEmpty())
+        // The server's answer for the poll (GET /api/logins/device/<id>).
+        val s = json.decodeFromString(dev.taskdesk.mobile.api.CodeSignIn.serializer(), """{"code":"FQK8L2XMP","url":"https://microsoft.com/devicelogin","done":false,"ok":false}""")
+        assertEquals("FQK8L2XMP", s.code)
+        assertFalse(s.done)
+    }
+
     @Test fun missingKeyIsAdded() {
         val c = stripe.copy(keys = listOf("taskdesk/NEW_KEY"))
         val p = page.copy(connectors = listOf(c), broken = listOf(LoginBroken("connector", "connector:stripe", "stripe", "key missing")))

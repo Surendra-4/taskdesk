@@ -356,6 +356,14 @@ Do it like this:
 3. Else \`gh issue create --repo ${o.repo} --title … --body-file …\` with exactly the approved title and text (a label of the matching issue template in \`.github/ISSUE_TEMPLATE\` is fine). Add nothing else: no versions, logs, names or chat text.
 4. report_done with the issue or comment link. The Taskdesk team reviews it on its own: no card asking whether to check back on it later.`;
 
+/** The note a side chat's agent reads with its first message (routes/tasks.ts openSideChat): what it is, and the main
+ *  chat's conversation so far (`conversation`, runner.ts transcript: long parts cut, the first message kept), so it
+ *  starts with the main chat's context. The side chat itself starts empty on screen. */
+export function sideChatNote(main: { id: string; title: string }, conversation: string): string {
+  const conv = conversation.trim();
+  return `[Taskdesk: this is a side chat of the task “${main.title}” (${main.id}), in the same folder. ${conv ? `The main chat so far, for context (oldest first, long parts cut):\n${conv}\n\nFor more of it, or what came later, read it with the Taskdesk API (api GET /api/tasks/${main.id}/events).` : `Its chat has the background: read it with the Taskdesk API (api GET /api/tasks/${main.id}/events) when you need it.`} Do only this side chat's part; other side chats and the main chat may work in the same checkout at the same time.]`;
+}
+
 /** The first message of a task that does a to-do from the person's list (`POST /api/tasks` with `todo`): what it is,
  *  where it came from and how to tick it when done. `tick`: the api call that ticks it. */
 export function todoTaskPrompt(n: string, todo: { text: string; notes?: string; due?: string; key?: string }, tick: { path: string; body: string }, from?: { id: string; title: string }, note?: string): string {

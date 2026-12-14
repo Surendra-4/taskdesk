@@ -1,9 +1,9 @@
-// "Bring in sessions": the person's Claude Code, Codex and Antigravity sessions from outside Taskdesk, taken over as
+// "Bring in chats": the person's Claude Code, Codex and Antigravity sessions from outside Taskdesk, taken over as
 // tasks (server/sessionimport.ts). In the welcome tour (after the agent connection) and in Settings › Updates and system
-// (⌘K "Bring in sessions").
+// (⌘K "Bring in chats").
 //
 // First a simple choice, one line each: bring in all (the default), pick sessions, or skip (the tour only). Only
-// "Pick sessions" shows the list, grouped by day. Keys, choice: ↑/↓ (J/K) move, A all, P pick, N skip, ↵ goes on.
+// "Pick chats" shows the list, grouped by day. Keys, choice: ↑/↓ (J/K) move, A all, P pick, N skip, ↵ goes on.
 // List: ↑/↓ (J/K) move, Space or X ticks, A ticks all or none, ↵ brings in, Esc goes back to the choice.
 // In the tour the tour's own key handler passes every key here first (`bindKeys`), as for ImportComputer.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -158,15 +158,15 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys,
     if (picking) box.current?.querySelector('.imp-row.cur')?.scrollIntoView({ block: 'nearest' });
   }, [picking, cursor]);
 
-  const many = rows.length === 1 ? tr('Bring in your {engine} session', { engine: enginesFound(rows) }) : tr('Bring in all {n} sessions from {engines}', { n: rows.length, engines: enginesFound(rows) });
+  const many = rows.length === 1 ? tr('Bring in your {engine} chat', { engine: enginesFound(rows) }) : tr('Bring in all {n} chats from {engines}', { n: rows.length, engines: enginesFound(rows) });
   // The wizard's footer: the same Back and main button this part shows on its own elsewhere.
   useEffect(() => {
     if (!onFoot) return;
     const back = picking ? () => setPicking(false) : onBack;
     if (result) return onFoot({ back, primary: { label: tr('Continue'), onClick: () => onDone?.(result.imported) } });
     if (!rows.length) return onFoot({ back, primary: { label: tr('Continue'), onClick: () => onSkip?.(), disabled: !sources && !error } });
-    if (picking) return onFoot({ back, primary: { label: picked.size ? tr('Bring in {n}', { n: picked.size }) : tr('Tick sessions to bring in'), onClick: () => bring(picked), disabled: !picked.size, busy } });
-    onFoot({ back, primary: { label: choice === 'all' ? tr('Bring in {n}', { n: rows.length }) : choice === 'pick' ? tr('Pick sessions') : tr('Continue'), onClick: () => go(), busy } });
+    if (picking) return onFoot({ back, primary: { label: picked.size ? tr('Bring in {n}', { n: picked.size }) : tr('Tick chats to bring in'), onClick: () => bring(picked), disabled: !picked.size, busy } });
+    onFoot({ back, primary: { label: choice === 'all' ? tr('Bring in {n}', { n: rows.length }) : choice === 'pick' ? tr('Pick chats') : tr('Continue'), onClick: () => go(), busy } });
   });
 
   if (result)
@@ -177,8 +177,8 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys,
           {result.imported === 0
             ? tr('Nothing was brought in.')
             : result.imported === 1
-              ? tr('Brought in 1 session. It waits in your task list: write to it and it goes on where it stopped.')
-              : tr('Brought in {n} sessions. They wait in your task list: write to one and it goes on where it stopped.', { n: result.imported })}
+              ? tr('Brought in 1 chat. It waits in your task list: write to it and it goes on where it stopped.')
+              : tr('Brought in {n} chats. They wait in your task list: write to one and it goes on where it stopped.', { n: result.imported })}
         </p>
         {!!result.failed.length && <p className="imp-err">{tr('{n} could not be read: {why}', { n: result.failed.length, why: [...new Set(result.failed.map((f) => f.error))].join('; ') })}</p>}
         {onFoot ? null : tour ? (
@@ -198,7 +198,7 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys,
 
   return (
     <div className="imp" ref={box} tabIndex={-1}>
-      {!sources && !error && <Shimmer>{tour ? tr('Looking for your sessions…') : tr('Looking for your sessions on this computer and your other computers…')}</Shimmer>}
+      {!sources && !error && <Shimmer>{tour ? tr('Looking for your chats…') : tr('Looking for your chats on this computer and your other computers…')}</Shimmer>}
       {error && (
         <p className="imp-err">
           {error}{' '}
@@ -209,14 +209,14 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys,
       )}
       {sources && !rows.length && (
         <p className="muted">
-          {tr('No sessions found from the last 90 days.')} {!computers.length && tr('Sessions on your own computer show here once it is paired and online.')}
+          {tr('No chats found from the last 90 days.')} {!computers.length && tr('Chats on your own computer show here once it is paired and online.')}
         </p>
       )}
 
       {!!rows.length && !picking && (
-        <div className="tour-uses stack imp-choices" role="radiogroup" aria-label={tr('Which sessions to bring in')}>
+        <div className="tour-uses stack imp-choices" role="radiogroup" aria-label={tr('Which chats to bring in')}>
           <TourChoice on={choice === 'all'} k="A" title={many} onPick={() => setChoice('all')} />
-          <TourChoice on={choice === 'pick'} k="P" title={tr('Pick which sessions to bring in')} onPick={() => go('pick')} />
+          <TourChoice on={choice === 'pick'} k="P" title={tr('Pick which chats to bring in')} onPick={() => go('pick')} />
         </div>
       )}
       {/* The tour's Skip already says "not now"; a third choice for the same would only add a button to wonder about. */}
@@ -235,7 +235,7 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys,
               {picked.size === rows.length ? tr('None') : tr('All')}
             </Button>
           </div>
-          <div className="imp-scroll" role="listbox" aria-multiselectable aria-label={tr('Sessions')}>
+          <div className="imp-scroll" role="listbox" aria-multiselectable aria-label={tr('Chats')}>
             {groups.map((g) => (
               <div key={g.label} className="imp-group" role="group" aria-label={tr(g.label)}>
                 <p className="imp-group-label">{tr(g.label)}</p>
@@ -289,11 +289,11 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys,
             )
           ) : picking ? (
             <Button variant="primary" kbd="↵" busy={busy} disabled={!picked.size} onClick={() => bring(picked)}>
-              {picked.size ? tr('Bring in {n}', { n: picked.size }) : tr('Tick sessions to bring in')}
+              {picked.size ? tr('Bring in {n}', { n: picked.size }) : tr('Tick chats to bring in')}
             </Button>
           ) : (
             <Button variant="primary" kbd="↵" busy={busy} onClick={() => go()}>
-              {choice === 'all' ? tr('Bring in {n}', { n: rows.length }) : choice === 'pick' ? tr('Pick sessions') : tr('Continue')}
+              {choice === 'all' ? tr('Bring in {n}', { n: rows.length }) : choice === 'pick' ? tr('Pick chats') : tr('Continue')}
             </Button>
           )}
         </div>

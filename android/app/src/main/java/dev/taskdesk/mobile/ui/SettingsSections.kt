@@ -1127,11 +1127,21 @@ private fun SecretDetail(call: SettingsCall, r: SecretRow, devices: Boolean, off
                 Button(onClick = { replacing = true }, enabled = !offline) { Text(tr("Replace")) }
             }
             Box(Modifier.weight(1f))
-            if (r.missing != true) TextButton(onClick = {
-                if (!drop) drop = true
-                else act("delete") { call("/api/secrets/delete", "POST", mapOf("name" to r.name, "service" to svc)); onNote(Note(true, tr("{name} deleted (in the archive of its vault).", "name" to r.name))); onClose(); reload() }
-            }, enabled = busy == null && !offline) { Text(if (drop) tr("Click again to delete") else tr("Delete"), color = if (drop) LocalPalette.current.danger else LocalPalette.current.ink) }
+            if (r.missing != true) TextButton(onClick = { drop = true }, enabled = busy == null && !offline) { Text(tr("Delete")) }
         }
+        // Delete asks first in a dialog (the web's confirm dialog): Cancel or the red Delete.
+        if (drop) AlertDialog(
+            onDismissRequest = { drop = false },
+            title = { Text(tr("Delete {name}?", "name" to r.name)) },
+            text = { Text(tr("Agents can no longer use it. It stays in the archive of its vault.")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    drop = false
+                    act("delete") { call("/api/secrets/delete", "POST", mapOf("name" to r.name, "service" to svc)); onNote(Note(true, tr("{name} deleted (in the archive of its vault).", "name" to r.name))); onClose(); reload() }
+                }) { Text(tr("Delete"), color = LocalPalette.current.danger) }
+            },
+            dismissButton = { TextButton(onClick = { drop = false }) { Text(tr("Cancel")) } },
+        )
         if (r.missing == true) SetFoot(tr("Connectors that need it connect once it is stored"))
         Divider()
     }

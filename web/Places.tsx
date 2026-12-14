@@ -265,8 +265,8 @@ export function PlacesDialog({ task, onClose, onDone, title, startAdding = false
               {group === 'server' && <div className="mgroup-head">{isServerMode() ? tr("Server") : tr("This computer")}</div>}
               {group === 'devices' && <div className="mgroup-head">{tr("My devices")}</div>}
               {task && (
-                <div className="mgroup-head" data-tip={tr("A move starts a new session there with a handover of the chat; only pushed work is there")}>
-                  {tr("A move starts a new session with a handover of the chat")}
+                <div className="mgroup-head" data-tip={tr("A move starts a new chat there with a handover of the chat; only pushed work is there")}>
+                  {tr("A move starts a new chat with a handover of the chat")}
                 </div>
               )}
               {places === null && group !== 'devices' && <SkeletonRows rows={2} label={tr("Checking the places…")} className="set-skel" />}
@@ -276,8 +276,8 @@ export function PlacesDialog({ task, onClose, onDone, title, startAdding = false
                 const i = p ? list.indexOf(p) : -1;
                 const items: Item[] = [
                   ...(p && task && !p.default && !p.mac && admin ? [{ label: tr('Default for new tasks'), keys: 'D', run: () => void makeDefault(p) }] : []),
-                  ...(p?.ssh && p.tasks === 0 && admin ? [{ label: tr('Remove'), danger: true, confirm: tr('Click again to remove'), run: () => void remove(p) }] : []),
-                  ...(d ? [{ label: tr('Remove from the network'), danger: true, confirm: tr('Click again to remove'), run: () => void removeDevice(d) }] : []),
+                  ...(p?.ssh && p.tasks === 0 && admin ? [{ label: tr('Remove'), danger: true, confirm: true, run: () => void remove(p) }] : []),
+                  ...(d ? [{ label: tr('Remove from the network'), danger: true, confirm: true, run: () => void removeDevice(d) }] : []),
                 ];
                 const sub = p?.ssh ? `ssh ${p.ssh}` : p?.mac ? tr('Your computer') : '';
                 const ok = p ? p.status.ok : !!d?.online;

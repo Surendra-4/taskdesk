@@ -27,6 +27,8 @@ object ConnectorRules {
     /** What a button does: sign a connector in again, or store a new value for a key (`add`: it is not stored yet). */
     sealed class Action(val label: String) {
         class SignIn(val name: String) : Action(tr("Sign in again"))
+        /** A Microsoft account: the server gets a code, the page shows it with Microsoft's page (POST /api/logins/device). */
+        class CodeSignIn(val name: String) : Action(tr("Sign in again on the server"))
         class Key(val secret: LoginSecret, label: String, val add: Boolean = false) : Action(label)
     }
 
@@ -56,6 +58,7 @@ object ConnectorRules {
     fun fix(b: LoginBroken, page: LoginsPage): Action? {
         if (b.kind == "secret") return page.secrets.firstOrNull { "secret:${it.id}" == b.id }?.let { Action.Key(it, tr("Replace")) }
         val c = page.connectors.firstOrNull { "connector:${it.name}" == b.id } ?: return null
+        if (c.codeLogin) return Action.CodeSignIn(c.name)
         if (c.canLogin) return Action.SignIn(c.name)
         keysOf(c).firstOrNull { stored(it, page) == null }?.let { return Action.Key(missingSecret(it), tr("Add key"), add = true) }
         return keysOf(c).firstNotNullOfOrNull { stored(it, page) }?.let { Action.Key(it, tr("Replace")) }
@@ -66,6 +69,7 @@ object ConnectorRules {
 
     fun rowActions(c: LoginConnector, page: LoginsPage): RowActions {
         val keys = if (c.group == "key") keysOf(c) else emptyList()
+        if (c.codeLogin) return RowActions(Action.CodeSignIn(c.name), emptyList())
         if (!c.canLogin && keys.isEmpty()) return RowActions(null, emptyList())
         val keyActions = keys.map { k ->
             val s = stored(k, page)
@@ -121,7 +125,7 @@ object ConnectorRules {
 
     /** The note after the sign-in page sent the browser back (taskdesk://logins?connectorLogin=…&ok=1 or &error=…). */
     fun returnNote(name: String, ok: Boolean, error: String?): String =
-        if (ok) tr("{name}: signed in again. Your sessions use it from their next turn.", "name" to name)
+        if (ok) tr("{name}: signed in again. Your chats use it from their next turn.", "name" to name)
         else "$name: ${error?.takeIf { it.isNotBlank() } ?: tr("the sign-in did not finish")}"
 }
 
@@ -149,9 +153,11 @@ object AccountRules {
         else tr("The Claude account hit its usage limit. Use another account and the task goes on.")
 
     /** The chat's row of a task that waits on a limit (pending "limit"), with its button. */
-    fun limitRow(login: Boolean, noModel: Boolean = false): Pair<String, String> =
+    fun limitRow(login: Boolean, noModel: Boolean = false, failed: String? = null, removed: String? = null): Pair<String, String> =
         if (noModel) tr("No AI model is connected yet. Connect one (a Claude account, Codex, OpenRouter or a local model), then reply to go on.") to tr("Connect a model")
         else if (login) tr("The Claude login expired. Sign in again (or switch the account), then reply to go on.") to tr("Sign in again")
+        else if (removed != null) tr("{provider} was removed. Pick another model to go on.", "provider" to removed) to tr("Switch account")
+        else if (failed != null) tr("{provider} could not finish the turn. Taskdesk goes on when another subscription has room.", "provider" to failed) to tr("Switch account")
         else tr("The Claude account hit its usage limit. Switch the account and the task goes on.") to tr("Switch account")
 }
 

@@ -288,12 +288,18 @@ function eventPayload(obj: Record<string, unknown>, ev: WebhookEvent): WebhookPa
   const subject = SUBJECTS.map((p) => pick(obj, p)).find((v) => typeof v === 'string' && v.trim());
   const title = `${ev.sender} ${ev.event}${typeof action === 'string' ? ` ${action}` : ''}${subject ? `: ${String(subject).trim()}` : ''}`;
   // GitHub repeats dozens of API links in every object (`*_url`, and `url` on api.github.com); the web link (GitHub's
-  // `html_url`, Sentry's `web_url`) is the one worth reading. An account's page is left out too: every delivery names who sent it, so that link would
-  // send it into any task that once printed it (taskForLinks).
+  // `html_url`, Sentry's `web_url`) is the one worth reading. CI payloads (`workflow_run`, `check_run`, `check_suite`)
+  // list `pull_requests[]` with only an API `url` and no `html_url`, so turn that PR link into its web link before
+  // dropping the rest of `api.github.com`. An account's page is left out too: every delivery names who sent it, so
+  // that link would send it into any task that once printed it (taskForLinks).
   let text = JSON.stringify(
     obj,
     function (this: Record<string, unknown>, k, v) {
       if (k.endsWith('_url') && k !== 'html_url' && k !== 'web_url') return undefined;
+      if (k === 'url' && typeof this.html_url !== 'string' && typeof v === 'string') {
+        const pr = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/.exec(v);
+        if (pr) return `https://github.com/${pr[1]}/pull/${pr[2]}`;
+      }
       if (typeof v === 'string' && v.startsWith('https://api.github.com/')) return undefined;
       return k === 'html_url' && typeof this.login === 'string' ? undefined : v;
     },

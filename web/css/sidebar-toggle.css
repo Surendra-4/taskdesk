@@ -16,8 +16,9 @@
 .app.side-off .page-top,
 .app.side-off .is-top,
 .app.side-off .ib-head,
-.app.side-off .ib-thread-head { padding-left: var(--frame-inset); }
-/* The Bots board and the new-task view keep their own margins: their heads start below the strip. */
+.app.side-off .ib-thread-head,
+.app.side-off .ns-head { padding-left: var(--frame-inset); }
+/* The Bots board keeps its own margins: its head starts below the strip. */
 .app.side-off .bots-board-head { margin-top: 28px; }
 @media (max-width: 1180px) {
   .app.with-preview .chat-head,

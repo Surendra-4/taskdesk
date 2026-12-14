@@ -5,6 +5,8 @@
 import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { I } from './icons.tsx';
 import { useT } from './i18n.ts';
+import type { PersonInfo } from './team.ts';
+import { Avatar } from './Team.tsx';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from './components/ui/dropdown-menu.tsx';
 import { Popover, PopoverAnchor, PopoverContent } from './components/ui/popover.tsx';
 import { Input } from './components/ui/input.tsx';
@@ -14,13 +16,29 @@ export type SessionMenuProps = {
   unread: boolean;
   pinned: boolean;
   archived: boolean;
+  bot?: boolean;
   title: string;
   /** false: the task's person may not do it (shown greyed out). */
   can: { rename: boolean; archive: boolean; delete: boolean };
   onUnread: () => void;
   onPin: (() => void) | null;
+  onLater?: (() => void) | null;
+  onBotEdit?: (() => void) | null;
+  botProjects?: {
+    projects: string[];
+    current: string;
+    onPick: (project: string) => void;
+  } | null;
+  botPeople?: {
+    people: PersonInfo[];
+    owner?: string;
+    team: string[];
+    onOwner: (id: string) => void;
+    onToggleTeam: (id: string) => void;
+  } | null;
   onRename: (title: string) => void;
   onArchive: () => void;
+  archiveLabel?: string;
   onDelete: () => void;
   onFolder: (() => void) | null;
   onClose: () => void;
@@ -37,7 +55,7 @@ export function PointAnchor({ at, ...rest }: { at: { x: number; y: number } } & 
  *  another row closes this one and opens that one's, as before. */
 export function PointMenu({ at, label, className, onClose, onCloseAutoFocus, children }: { at: { x: number; y: number }; label: string; className?: string; onClose: () => void; onCloseAutoFocus?: (e: Event) => void; children: ReactNode }) {
   return (
-    <DropdownMenu open modal={false} onOpenChange={(o) => !o && onClose()}>
+    <DropdownMenu open onOpenChange={(o) => !o && onClose()}>
       <DropdownMenuTrigger asChild>
         <PointAnchor at={at} />
       </DropdownMenuTrigger>
@@ -95,6 +113,79 @@ export function SessionMenu(p: SessionMenuProps) {
         <I.pencil />
         <span>{tr('Rename')}</span>
       </DropdownMenuItem>
+      {p.onLater && (
+        <DropdownMenuItem onSelect={p.onLater}>
+          <I.clock />
+          <span>{tr('Later')}</span>
+        </DropdownMenuItem>
+      )}
+      {p.onBotEdit && (
+        <DropdownMenuItem onSelect={p.onBotEdit}>
+          <I.gear />
+          <span>{tr('Edit settings')}</span>
+        </DropdownMenuItem>
+      )}
+      {p.botProjects && (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <I.folder />
+            <span>{tr('Change project…')}</span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            {p.botProjects.projects.map((proj) => (
+              <DropdownMenuItem key={proj} onSelect={() => p.botProjects!.onPick(proj)} style={{ paddingLeft: 8 + (proj.split(' / ').length - 1) * 14 }}>
+                <I.folder />
+                <span>{proj.split(' / ').pop()}</span>
+                {p.botProjects!.current === proj && <I.check />}
+              </DropdownMenuItem>
+            ))}
+            {p.botProjects.projects.length > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuItem onSelect={() => p.botProjects!.onPick('')}>
+              <span>{tr('No project')}</span>
+              {!p.botProjects!.current && <I.check />}
+            </DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )}
+      {p.botPeople && p.botPeople.people.length > 1 && (
+        <>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <I.user />
+              <span>{tr('Assign owner…')}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              {p.botPeople.people.map((person) => (
+                <DropdownMenuItem key={person.id} onSelect={() => p.botPeople!.onOwner(person.id)}>
+                  <Avatar person={person.id} size={16} />
+                  <span>{person.name}</span>
+                  {p.botPeople!.owner === person.id && <I.check />}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <I.people />
+              <span>{tr('Add people…')}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              {p.botPeople.people
+                .filter((person) => person.id !== p.botPeople!.owner)
+                .map((person) => {
+                  const on = p.botPeople!.team.includes(person.id);
+                  return (
+                    <DropdownMenuItem key={person.id} onSelect={(e) => (e.preventDefault(), p.botPeople!.onToggleTeam(person.id))}>
+                      <Avatar person={person.id} size={16} />
+                      <span>{person.name}</span>
+                      {on && <I.check />}
+                    </DropdownMenuItem>
+                  );
+                })}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </>
+      )}
       {p.onFolder && (
         <DropdownMenuItem onSelect={(e) => (e.preventDefault(), p.onFolder?.(), onClose())}>
           <I.folder />
@@ -103,8 +194,8 @@ export function SessionMenu(p: SessionMenuProps) {
       )}
       <DropdownMenuSeparator />
       <DropdownMenuItem disabled={!p.can.archive} onSelect={p.onArchive}>
-        {p.archived ? <I.unarchive /> : <I.archive />}
-        <span>{p.archived ? tr('Unarchive') : tr('Archive##verb')}</span>
+        {p.bot && !p.archiveLabel ? (p.archived ? <I.reply /> : <I.stop />) : p.archived ? <I.unarchive /> : <I.archive />}
+        <span>{p.archiveLabel ?? (p.bot ? (p.archived ? tr('Restore Bot') : tr('End Bot')) : p.archived ? tr('Unarchive') : tr('Archive##verb'))}</span>
       </DropdownMenuItem>
       {/* Delete asks once more in its side menu (→ or a hover opens it, ← or esc goes back). */}
       <DropdownMenuSub>
@@ -113,7 +204,7 @@ export function SessionMenu(p: SessionMenuProps) {
           <span>{tr('Delete…')}</span>
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent>
-          <DropdownMenuLabel>{tr('Delete this task for good?')}</DropdownMenuLabel>
+          <DropdownMenuLabel>{p.bot ? tr('Delete this Bot for good?') : tr('Delete this chat for good?')}</DropdownMenuLabel>
           <DropdownMenuItem variant="destructive" onSelect={p.onDelete}>
             <I.trash />
             <span>{tr('Delete')}</span>

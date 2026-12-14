@@ -3,6 +3,7 @@ package dev.taskdesk.mobile.api
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.jsonObject
+import dev.taskdesk.mobile.tr
 
 /** Someone on a shared server (GET /api/people): names, colors and profile pictures (`avatar`, server/avatars.ts: its
  *  address, when the person has one; else the initial shows) for owners and authors. Single-user: nobody. */
@@ -40,9 +41,14 @@ import kotlinx.serialization.json.jsonObject
     /** The stored keys it uses, as secret ids (`service/name`). */
     val keys: List<String>? = null,
     val email: String? = null,
+    /** "Sign in again on the server" goes with a code the server gets (a Microsoft account; POST /api/logins/device). */
+    val codeLogin: Boolean = false,
 ) {
     val ok: Boolean get() = state == "ok"
 }
+
+/** `GET /api/logins/device/<id>` (server/msdevice.ts): a Microsoft sign-in's code and Microsoft's page, then done. */
+@Serializable data class CodeSignIn(val code: String? = null, val url: String = "", val done: Boolean = false, val ok: Boolean = false, val error: String? = null)
 
 @Serializable data class LoginSecret(val service: String = "", val name: String = "", val updatedAt: String? = null, val check: Check? = null) {
     @Serializable data class Check(val ok: Boolean? = null, val at: String = "", val detail: String? = null)
@@ -73,6 +79,15 @@ suspend fun Api.loginsBroken(): Int =
 /** Sign a connector in again: the provider's page, which ends on taskdesk://logins (`app`: back into the app). */
 suspend fun Api.loginAgain(name: String): LoginStart =
     json.decodeFromString(LoginStart.serializer(), call("/api/logins/login", "POST", mapOf("name" to name, "app" to true), long = true))
+
+/** A Microsoft account's sign-in with a code: the server starts it (and moves a phone-held one first); its id. */
+suspend fun Api.loginDevice(name: String): String =
+    (json.parseToJsonElement(call("/api/logins/device", "POST", mapOf("name" to name), long = true)).jsonObject["terminalId"]
+        as? kotlinx.serialization.json.JsonPrimitive)?.content?.takeIf { it.isNotBlank() } ?: error(tr("the sign-in did not finish"))
+
+/** That sign-in's code and Microsoft's page while it waits, then done. */
+suspend fun Api.loginDeviceState(id: String): CodeSignIn =
+    json.decodeFromString(CodeSignIn.serializer(), call("/api/logins/device/" + java.net.URLEncoder.encode(id, "UTF-8")))
 
 /** A new value for a key: stored on the server and checked; the answer is the page again with the check's result. */
 suspend fun Api.replaceSecret(service: String, name: String, value: String): Pair<LoginCheck?, LoginsPage> {

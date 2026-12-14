@@ -70,3 +70,17 @@ test('project headings stay in order and collapsed chats are excluded from the v
     { head: NO_FOLDER }, { task: 'ungrouped' },
   ]);
 });
+
+test('withGroupProjects: groups become projects, a task without a project sits in its group', async () => {
+  const { withGroupProjects } = await import('./sidesort.ts');
+  const side = { ...DEFAULT_SIDEBAR, sort: 'folders' as const, projects: [{ id: 'p1', name: 'Work' }], taskProjects: { a: 'p1' } };
+  const r = withGroupProjects(side, ['Personal', 'Work'], [{ id: 'a' }, { id: 'b' }, { id: 'c' }], (t) => (t.id === 'b' ? 'Personal' : t.id === 'a' ? 'Personal' : ''));
+  assert.deepEqual(r.projects.map((p) => p.name), ['Work', 'Personal']);
+  assert.equal(r.taskProjects.a, 'p1');
+  assert.equal(r.projects.find((p) => p.id === r.taskProjects.b)?.name, 'Personal');
+  assert.equal(r.taskProjects.c, undefined);
+});
+
+test('a saved Groups sort reads as Projects', () => {
+  assert.equal(sidebarOf({ sort: 'groups' }).sort, 'folders');
+});

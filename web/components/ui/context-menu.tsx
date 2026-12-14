@@ -6,7 +6,9 @@ import { cn } from "../../lib/utils.ts";
 import { I } from "../../icons.tsx";
 import { menuContent, menuItem, menuLabel, menuSeparator } from "./dropdown-menu.tsx";
 
-export const ContextMenu = (props: ComponentProps<typeof MenuPrimitive.Root>) => <MenuPrimitive.Root data-slot="context-menu" {...props} />;
+// Not modal by default, for the same reason as DropdownMenu (./dropdown-menu.tsx): a modal menu makes the browser
+// restyle the whole page on open and on close, which froze the window on long chats.
+export const ContextMenu = ({ modal = false, ...props }: ComponentProps<typeof MenuPrimitive.Root>) => <MenuPrimitive.Root data-slot="context-menu" modal={modal} {...props} />;
 export const ContextMenuTrigger = (props: ComponentProps<typeof MenuPrimitive.Trigger>) => <MenuPrimitive.Trigger data-slot="context-menu-trigger" {...props} />;
 export const ContextMenuGroup = (props: ComponentProps<typeof MenuPrimitive.Group>) => <MenuPrimitive.Group data-slot="context-menu-group" {...props} />;
 export const ContextMenuSub = (props: ComponentProps<typeof MenuPrimitive.Sub>) => <MenuPrimitive.Sub data-slot="context-menu-sub" {...props} />;

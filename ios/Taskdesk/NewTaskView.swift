@@ -401,7 +401,7 @@ struct SettingsFlash: View {
 struct SettingsView: View {
     @EnvironmentObject var store: Store
     @AppStorage(Store.autoNextKey) private var autoNext = false
-    /// Settings › Sessions. `-demoBehavior 1` opens it (screenshots).
+    /// Settings › Chats. `-demoBehavior 1` opens it (screenshots).
     @State private var showBehavior = UserDefaults.standard.bool(forKey: "demoBehavior")
     /// Settings › Environments (the map). `-demoEnvironments 1` opens it (screenshots).
     @State private var showEnvironments = UserDefaults.standard.bool(forKey: "demoEnvironments")
@@ -791,7 +791,7 @@ struct AppView: View {
     }
 }
 
-/// Settings › Sessions: how the task list, Needs you and new tasks act, on one page. Its groups and rows are the spec's
+/// Settings › Chats: how the task list, Needs you and new tasks act, on one page. Its groups and rows are the spec's
 /// (SettingsTree.Behavior, web/settings.cases.json); a new switch of that kind goes here and into the spec. How this
 /// phone itself feels (screen, touch, links) is Settings › App.
 struct BehaviorView: View {
@@ -821,7 +821,7 @@ struct BehaviorView: View {
                     }
                 }
             } header: { Text(tr(B.taskList)) } footer: {
-                Text(chipError ?? tr("Working: its own chip next to Needs you. Bots: off hides them for you, your Bots keep waking up. Only my sessions: no Mine / Everyone switch. On all your devices."))
+                Text(chipError ?? tr("Working: its own chip next to Needs you. Bots: off hides them for you, your Bots keep waking up. Only my chats: no Mine / Everyone switch. On all your devices."))
             }
             Section {
                 if personal != nil {

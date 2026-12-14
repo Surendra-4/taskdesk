@@ -2,9 +2,10 @@
 // the loop's own tool calls. Claude Code runs the command hooks of the person's and the project's settings (the kit's
 // no-ai-attribution, pinned-installs, merge-needs-green, private-scan, … from `taskdesk setup`); the loop runs the
 // same commands the same way: the call as JSON on stdin, exit 2 (or a JSON "deny"/"block" answer) refuses it with the
-// hook's text. On top, a Bot's level is always checked in process (`levelBlock`, the rule merge-needs-green runs as a
-// hook), so a Bot below level 2 or 3 never merges or deploys, also without the team profile. And on a server the
-// heavy-job slots wrap a heavy Bash command (heavy.ts), as for Claude Code. Tests: agentloop.test.ts.
+// hook's text; "ask"/"defer" refuse it too, since nobody can answer during a loop turn. On top, a Bot's level is
+// always checked in process (`levelBlock`, the rule merge-needs-green runs as a hook), so a Bot below level 2 or 3
+// never merges or deploys, also without the team profile. And on a server the heavy-job slots wrap a heavy Bash
+// command (heavy.ts), as for Claude Code. Tests: agentloop.test.ts.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -83,7 +84,11 @@ export function runHook(h: HookEntry, payload: Record<string, unknown>, o: { cwd
       if (code === 0) {
         try {
           const j = JSON.parse(out) as { decision?: string; reason?: string; hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string; updatedInput?: unknown } };
-          if (j.hookSpecificOutput?.permissionDecision === 'deny') return done({ block: j.hookSpecificOutput.permissionDecisionReason || 'Blocked by a hook.' });
+          const d = j.hookSpecificOutput?.permissionDecision;
+          const why = j.hookSpecificOutput?.permissionDecisionReason;
+          if (d === 'deny') return done({ block: why || 'Blocked by a hook.' });
+          // "ask"/"defer": nobody can answer in the middle of a loop turn, so the call is refused like "deny".
+          if (d === 'ask' || d === 'defer') return done({ block: `Refused: a hook wants the person's OK first${why ? ` (${why})` : ''}, and nobody can answer during this turn. Ask the person in your reply instead.` });
           if (j.decision === 'block') return done({ block: j.reason || 'Blocked by a hook.' });
           // The hook rewrote the call (a wrapper around a command, a path made safe): it runs as the hook says.
           const u = j.hookSpecificOutput?.updatedInput;
