@@ -74,3 +74,10 @@ test('TASKDESK_RELOGIN=off turns it off', () => {
     delete process.env.TASKDESK_RELOGIN;
   }
 });
+
+test('without cua_mac or with the Mac offline the run tries again at most three times in a row', async () => {
+  const { reloginRunPrompt } = await import('./prompts.ts');
+  const text = reloginRunPrompt('claude@acme.test');
+  assert.match(text, /Try the sign-in of claude@acme\.test again \(retry 1 of 3\)/);
+  assert.match(text, /After retry 3 of 3, set none/);
+});
