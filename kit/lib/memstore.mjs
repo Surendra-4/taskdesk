@@ -209,7 +209,8 @@ export class Store {
 
   file(name) {
     const f = name.endsWith('.md') ? name : `${name}.md`
-    if (!NOTE_FILE.test(f) || f === INDEX) throw new Error(`Not a note name: ${name}`)
+    // Also in lower case: on a case-insensitive disk (macOS's default) memory.md is the index.
+    if (!NOTE_FILE.test(f) || f.toLowerCase() === INDEX.toLowerCase()) throw new Error(`Not a note name: ${name}`)
     return path.join(this.dir, f)
   }
 

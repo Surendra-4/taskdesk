@@ -84,6 +84,13 @@ test('save: a note whose name is not a slug (Claude Code\'s feedback_testing) is
   assert.equal(store.indexText(), `- [Testing](feedback_testing.md) — ${native.description}\n`, 'its index line stays')
 })
 
+test('the name memory is refused: on a case-insensitive disk (a Mac) memory.md is the index', () => {
+  const { store } = fresh()
+  assert.throws(() => store.get('Memory'), /Not a note name/)
+  assert.throws(() => store.save({ ...fb, name: 'memory' }), /Not a note name/)
+  assert.throws(() => store.forget('memory'), /Not a note name/)
+})
+
 test('save: a description or name with no Latin letters (Bengali, Japanese) gets a stable note- name', () => {
   const { store } = fresh()
   const bn = { type: 'user', description: 'ছোট উত্তর পছন্দ করে', body: 'Short replies.' }
