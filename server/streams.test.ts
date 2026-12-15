@@ -169,6 +169,15 @@ test('Merge: the state goes to the other task, this one is archived with its cha
   assert.equal((await reply(gone.id, 'merge', card.id)).status, 409, 'answered once');
 });
 
+test('Merge puts the open side chats away with their task, like Archive', async () => {
+  const into = work('Invoice page');
+  const gone = work('Invoice copy');
+  const side = store.createTask({ prompt: 'Check the tone', cwd: repo, model: 'opus', title: 'Tone', owner: 'ann', sideOf: gone.id });
+  s.proposeMerge(gone, into, 'same branch');
+  assert.equal((await reply(gone.id, 'merge', cards(gone.id)[0].id)).status, 200);
+  assert.equal(store.getTask(side.id)?.status, 'archived');
+});
+
 test('Merge keeps both schedules, paused jobs and the original state file', async () => {
   const into = work('Weekly report');
   const gone = work('Daily checks');

@@ -174,7 +174,7 @@ function sideFirstMessage(task: Task, typed: string, voiceId?: string) {
   void (voiceId ? voicePrompt(task.id, typed, voiceId) : Promise.resolve()).then(() => summarize(task.id));
 }
 
-/** Archive puts a task's open side chats away with it; unarchive (or undo) brings back the ones it put away. */
+/** Archive and Merge put a task's open side chats away with it; unarchive (or undo) brings back the ones it put away. */
 export function archiveSideChats(main: Task, on: boolean) {
   for (const s of listTasks()) {
     if (s.sideOf !== main.id) continue;
@@ -730,11 +730,12 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
       if (existing.some((j) => j.cron === job.cron)) return { status: 409, body: { error: `Both tasks have a job at ${job.cron}. Change one of the times first.` } };
     }
     patchEvent(task.id, card.id, { answered: true });
-    // This task hands over and is archived with its chat; the other one goes on with both.
+    // This task hands over and is archived with its chat and side chats; the other one goes on with both.
     const message = mergeMessage(task, into);
     stop(task.id);
     activity(task.id, 'merge', 'Merged into', { ref: refOf(into.id) });
     updateTask(task.id, { status: 'archived', pending: null, remindAt: null, workflow: null });
+    archiveSideChats(task, true);
     activity(into.id, 'merge', 'Merged in', { ref: refOf(task.id) });
     // Archive no longer stops a workflow: its schedule goes with the chat into the other task.
     if (jobs.length) {
