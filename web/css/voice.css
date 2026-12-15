@@ -14,7 +14,7 @@
 .speech-mic-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .speech-mics { list-style: none; margin: 4px 14px 14px; padding: 0; border: 1px solid var(--line-soft); border-radius: var(--radius-lg); }
 .speech-mics li { position: relative; cursor: grab; touch-action: none; user-select: none; transition: transform 160ms ease; background: var(--surface); display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 8px 4px 12px; }
-.speech-mics li + li { border-top: 1px solid var(--line-soft); }
+.speech-mics > li:not(:first-child) { border-top: 1px solid var(--line-soft); }
 .speech-mics li.gone .speech-mic-name { color: var(--ink-muted); }
 .speech-mic-n { width: 16px; color: var(--ink-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .speech-mic-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

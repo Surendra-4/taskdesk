@@ -850,7 +850,7 @@ export function ServerBrowser({
       ref={pane}
       className={docked ? 'preview browser-dock' : 'browser-pane'}
       hidden={parked}
-      role={docked ? 'complementary' : 'dialog'}
+      role={parked ? undefined : docked ? 'complementary' : 'dialog'}
       aria-label={tr('Server browser')}
     >
       <div className="bp-bar">

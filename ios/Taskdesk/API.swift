@@ -61,6 +61,10 @@ struct TaskItem: Codable, Identifiable, Equatable {
     /// The limit wait is for a Claude login that expired (sign in again), not a usage limit.
     var limitLogin: Bool?
     var limitNoModel: Bool?
+    /// The limit wait follows a failed turn: the name of the provider that could not finish it, for the banner.
+    var limitFailed: String?
+    /// The task's provider was removed in Settings: its id, the only name left, for the banner.
+    var limitRemoved: String?
     var workflow: Workflow?
     var place: String? // nil: the default place
     var owner: String? // multiplayer: the person the task belongs to (nil in single-user Taskdesk)
@@ -285,9 +289,80 @@ struct DictationPrefs: Decodable, Equatable {
         var languages: [String]
         var words: [SpeechWord]
         var snippets: [SpeechSnippet]
+        /// Where speech becomes text (auto, local, apple, cloud, off) and with what; the Advanced switches. Optional: a
+        /// server before them does not send them.
+        var engine: String?
+        var model: String?
+        var cloud: SpeechCloudPref?
+        var filterSilence: Bool?
+        var removeFillers: Bool?
+        var cleanup: SpeechCleanup?
     }
     var prefs: Prefs
     var appLanguage: String
+}
+/// The cloud service speech goes to (`custom`: an OpenAI-compatible address of the person's own).
+struct SpeechCloudPref: Decodable, Equatable {
+    var provider: String
+    var model: String?
+    var url: String?
+}
+/// A provider's model, for the clean-up.
+struct SpeechModelRef: Decodable, Equatable, Hashable {
+    var provider: String
+    var model: String
+}
+struct SpeechCleanup: Decodable, Equatable {
+    var on: Bool
+    var model: SpeechModelRef?
+}
+/// GET /api/speech: Settings › Voice as the web shows it (server/routes/speech.ts): the person's choices, what speech
+/// goes to now, the local models of this server or computer, the cloud services and the clean-up's models.
+struct SpeechStatus: Decodable, Equatable {
+    struct Route: Decodable, Equatable { var engine: String; var label: String; var slow: Bool? }
+    struct Model: Decodable, Equatable, Identifiable {
+        var id: String
+        var name: String
+        var size: Double
+        var languages: [String]
+        /// downloadable, downloading, verifying, installed
+        var state: String
+        var downloaded: Double?
+        var error: String?
+        var active: Bool
+        /// recommended, faster, accurate (the catalog's picks for the person's languages)
+        var role: String?
+    }
+    struct Cloud: Decodable, Equatable, Identifiable {
+        var id: String
+        var label: String
+        /// The key's name in the server's env file (TASKDESK_SECRET_<key>).
+        var key: String
+        var hasKey: Bool
+    }
+    struct Apple: Decodable, Equatable { var available: Bool }
+    struct Choice: Decodable, Equatable { var provider: String; var name: String; var kind: String; var models: [String] }
+    var supported: Bool
+    var canDownload: Bool
+    var prefs: DictationPrefs.Prefs
+    var appLanguage: String?
+    var route: Route
+    var models: [Model]
+    var apple: Apple?
+    var cloud: [Cloud]
+    /// Keys can be saved from the app (a Keychain or a shared server); else they go into the server's env file.
+    var keysHere: Bool
+    var cleanupChoices: [Choice]
+    var cleanupDefault: SpeechModelRef?
+}
+/// POST /api/speech/test: the text a test recording became, before and after the clean-up, and how long each took.
+struct SpeechTestResult: Decodable, Equatable {
+    var raw: String
+    var text: String
+    var ms: Double
+    var cleanupMs: Double
+    var engine: String
+    var language: String?
 }
 struct SpeechWord: Decodable, Equatable, Identifiable {
     var term: String
@@ -323,6 +398,7 @@ struct MacPage: Decodable {
     var pendingList: [Asking]?
     var refused: [Asking]?
     /// Every paired computer with its `platform` (mac, windows, linux; missing: a Mac): the Computer guard is a Mac's alone.
+    /// `primary`: the default one (agents use it when they name no computer); `host`: its name while it is connected.
     struct Paired: Decodable, Identifiable {
         /// What the computer said in its hello: its caps (`update-channel`: its channel can be switched from here) and
         /// its own install's update channel.
@@ -331,9 +407,11 @@ struct MacPage: Decodable {
         var platform: String?
         var name: String?
         var hostName: String?
+        var host: String?
         var online: Bool?
+        var primary: Bool?
         var info: Info?
-        var label: String { hostName ?? name ?? tr("A computer") }
+        var label: String { host ?? hostName ?? name ?? tr("A computer") }
         var canSwitchChannel: Bool { online == true && info?.caps?.contains("update-channel") == true }
     }
     var macs: [Paired]?
@@ -603,6 +681,27 @@ struct LoginCatalogItem: Codable, Equatable, Identifiable {
     var title: String
     var about: String
     var connected: String?
+    /// How it connects (login, none: added at once; key, app, account: a task does it) and what Add gives the kit
+    /// (web/connectorCatalog.ts). Older servers send neither: then a task does it.
+    var how: String?
+    var add: String?
+    /// The web's Connect (web/Logins.tsx `connect`): a browser login or a service without sign-in is added at once.
+    var connectsAtOnce: Bool { (how == "login" || how == "none") && !(add ?? "").isEmpty }
+}
+/// One of the person's connectors as the kit lists it (GET /api/connectors/list): what it still waits for (a key's
+/// name, a program) and whether a browser-login connector is signed in.
+struct KitConnector: Codable, Equatable {
+    var name: String
+    var kind: String?
+    var waitsFor: [String]?
+    var signedIn: Bool?
+}
+/// A hit of the search over every catalog (GET /api/connectors/search): `id` is what Add gives the kit.
+struct KitSearchHit: Codable, Equatable, Identifiable {
+    var id: String
+    var trust: String?
+    var title: String?
+    var description: String?
 }
 struct LoginConnector: Codable, Equatable, Identifiable {
     var name: String
@@ -618,15 +717,50 @@ struct LoginConnector: Codable, Equatable, Identifiable {
     /// The stored keys it uses, as secret ids (`service/name`).
     var keys: [String]?
     var email: String?
+    /// "Sign in again on the server" goes with a code the server gets (a Microsoft account; POST /api/logins/device).
+    var codeLogin: Bool?
+    /// Its level (free, approval, never) and the levels it can have today (server/logins.ts `levelOf`).
+    var level: String?
+    var levels: [String]?
     var id: String { name }
+    var levelNow: String { level ?? (group == "protected" ? "approval" : "free") }
+    var levelChoices: [String] { levels ?? ["free", "never"] }
     var ok: Bool { state == "ok" }
     var how: String { group }
+}
+
+/// A connector's levels, as on the web (web/Logins.tsx `LEVELS`) and Android's ConnectorRules.
+enum ConnectorLevels {
+    static let order = ["free", "approval", "never"]
+    static func text(_ l: String) -> String {
+        switch l {
+        case "free": return "Fills at once"
+        case "approval": return "Asks you"
+        default: return "Never for agents"
+        }
+    }
+    /// Toward "Fills at once": agents get it with less asking (the phone asks for Face ID first).
+    static func loosens(from: String, to: String) -> Bool {
+        let rank = ["never": 0, "approval": 1, "free": 2]
+        return (rank[to] ?? 0) > (rank[from] ?? 0)
+    }
+}
+
+/// `GET /api/logins/device/<id>` (server/msdevice.ts): a Microsoft sign-in's code and Microsoft's page, then done.
+struct CodeSignIn: Decodable, Equatable {
+    var code: String?
+    var url: String
+    var done: Bool
+    var ok: Bool
+    var error: String?
 }
 struct LoginSecret: Codable, Equatable, Identifiable {
     var service: String
     var name: String
     var updatedAt: String?
     var check: Check?
+    /// false: no check is known for this kind of key (an OAuth client id, a webhook secret).
+    var checkable: Bool?
     struct Check: Codable, Equatable { var ok: Bool?; var at: String; var detail: String? }
     var id: String { "\(service)/\(name)" }
     var label: String { service == "taskdesk" ? name : "\(service) / \(name)" }
@@ -1296,11 +1430,13 @@ struct API {
     }
     /// Adding a Claude account on a shared server (accounts.ts `startAddAccount`, the web's `AddAccount` in Team.tsx):
     /// start with the account's email (or `account` to sign a known one in again), ask for the state until it has
-    /// Claude's sign-in link, then send the code that page shows. Never a token in an answer.
-    func addAccount(email: String? = nil, account: String? = nil) async throws -> AddAccountFlow {
+    /// Claude's sign-in link, then send the code that page shows. Never a token in an answer. `connectors`: a full
+    /// sign-in of the person's own account, so their tasks get their claude.ai connectors (server/claudelogin.ts).
+    func addAccount(email: String? = nil, account: String? = nil, connectors: Bool = false) async throws -> AddAccountFlow {
         var body: [String: Any] = [:]
         if let email { body["email"] = email }
         if let account { body["account"] = account }
+        if connectors { body["connectors"] = true }
         return try JSONDecoder().decode(AddAccountFlow.self, from: await send("/api/accounts/add", method: "POST", body: body, timeout: 30))
     }
     func addAccountStatus(_ id: String) async throws -> AddAccountFlow {
@@ -1333,12 +1469,56 @@ struct API {
         let q = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
         return try JSONDecoder().decode(R.self, from: await send("/api/connectors/prompt?id=\(q)")).prompt
     }
+    /// The person's connectors as the kit lists them.
+    func kitConnectors() async throws -> [KitConnector] {
+        struct R: Decodable { var connectors: [KitConnector] }
+        return try JSONDecoder().decode(R.self, from: await send("/api/connectors/list", timeout: 60)).connectors
+    }
+    /// Search every catalog (ours, Anthropic's directory, the MCP Registry).
+    func kitSearch(_ q: String) async throws -> [KitSearchHit] {
+        struct R: Decodable { var results: [KitSearchHit] }
+        let e = q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? q
+        return try JSONDecoder().decode(R.self, from: await send("/api/connectors/search?q=\(e)", timeout: 60)).results
+    }
+    /// Add a connector (a catalog name, a registry name or a URL; `name`: the name it gets). The connectors after it.
+    func kitAdd(_ input: String, name: String? = nil) async throws -> [KitConnector] {
+        struct R: Decodable { var connectors: [KitConnector] }
+        var body: [String: Any] = ["input": input]
+        if let name { body["name"] = name }
+        return try JSONDecoder().decode(R.self, from: await send("/api/connectors/add", method: "POST", body: body, timeout: 180)).connectors
+    }
+    /// Remove a connector from the server (its level and sealed sign-in go with it).
+    func kitRemove(_ name: String) async throws {
+        _ = try await send("/api/connectors/remove", method: "POST", body: ["name": name], timeout: 60)
+    }
     func logins() async throws -> LoginsPage { try JSONDecoder().decode(LoginsPage.self, from: await send("/api/logins", timeout: 60)) }
     func loginsBroken() async throws -> Int {
         struct S: Codable { var broken: Int }
         return try JSONDecoder().decode(S.self, from: await send("/api/logins/summary", timeout: 30)).broken
     }
     func loginAgain(_ name: String) async throws -> LoginStart { try JSONDecoder().decode(LoginStart.self, from: await send("/api/logins/login", method: "POST", body: ["name": name, "app": true], timeout: 60)) }
+    /// Check a connector (`["connector": name]`) or a key (`["service": …, "name": …]`): the result and the page again.
+    func checkLogin(_ target: [String: Any]) async throws -> (LoginCheck?, LoginsPage) {
+        struct R: Codable { var result: LoginCheck? }
+        let data = try await send("/api/logins/check", method: "POST", body: target, timeout: 130)
+        return (try JSONDecoder().decode(R.self, from: data).result, try JSONDecoder().decode(LoginsPage.self, from: data))
+    }
+    /// A connector's level (the person only; the route refuses agents). pending: it waits for an approval on a device.
+    func setConnectorLevel(_ name: String, _ level: String) async throws -> (Bool, LoginsPage) {
+        struct R: Codable { var pending: Bool? }
+        let data = try await send("/api/logins/level", method: "POST", body: ["name": name, "level": level], timeout: 60)
+        return (try JSONDecoder().decode(R.self, from: data).pending == true, try JSONDecoder().decode(LoginsPage.self, from: data))
+    }
+    /// A Microsoft account's sign-in with a code: the server starts it (and moves a phone-held one first); its id.
+    func loginDevice(_ name: String) async throws -> String {
+        let o = try JSONSerialization.jsonObject(with: await send("/api/logins/device", method: "POST", body: ["name": name], timeout: 90)) as? [String: Any]
+        guard let id = o?["terminalId"] as? String, !id.isEmpty else { throw APIError.http(500, tr("the sign-in did not finish")) }
+        return id
+    }
+    func loginDeviceState(_ id: String) async throws -> CodeSignIn {
+        let safe = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id
+        return try JSONDecoder().decode(CodeSignIn.self, from: await send("/api/logins/device/\(safe)"))
+    }
     func replaceSecret(service: String, name: String, value: String) async throws -> (LoginCheck?, LoginsPage) {
         struct R: Codable { var result: LoginCheck? }
         let data = try await send("/api/logins/secret", method: "POST", body: ["service": service, "name": name, "value": value], timeout: 130)
@@ -1402,6 +1582,23 @@ struct API {
     func macForgetRefused(mac: String) async throws {
         _ = try await send("/api/mac/refused/forget", method: "POST", body: ["mac": mac], timeout: 15)
     }
+    /// Several computers: the default one (run_on_mac without a name, "my-mac").
+    func macPrimary(mac: String) async throws {
+        _ = try await send("/api/mac/primary", method: "POST", body: ["mac": mac], timeout: 15)
+    }
+    /// Forget a paired computer (it asks again next time it connects).
+    func macUnpair(mac: String) async throws {
+        _ = try await send("/api/mac/unpair", method: "POST", body: ["mac": mac], timeout: 15)
+    }
+    /// Asks the computer to turn Approve commands first on or off: the computer decides with its own Touch ID (up to two
+    /// minutes). The phone's own signed way to turn it off is /api/vault/mac/unpair (MacView.unpairMac).
+    func macGuard(on: Bool) async throws {
+        _ = try await send("/api/mac/guard", method: "POST", body: ["on": on], timeout: 140)
+    }
+    /// Asks the computer to forget its paired phone (Touch ID there).
+    func macGuardForget() async throws {
+        _ = try await send("/api/mac/guard/forget", method: "POST", body: [:], timeout: 140)
+    }
     /// "I'm closing my computer" (server/closing.ts): every task there moves to the server; the answer says how many.
     func macClosing() async throws -> MacClosing {
         try JSONDecoder().decode(MacClosing.self, from: await send("/api/mac/closing", method: "POST", body: [:], timeout: 15))
@@ -1446,6 +1643,38 @@ struct API {
     func saveDictationPrefs(_ patch: [String: Any]) async throws -> DictationPrefs.Prefs {
         struct Saved: Decodable { var prefs: DictationPrefs.Prefs }
         return try JSONDecoder().decode(Saved.self, from: await send("/api/speech/prefs", method: "POST", body: patch, timeout: 15)).prefs
+    }
+    /// Settings › Voice as the web shows it (GET /api/speech): engines, models, cloud services, clean-up models.
+    func speechStatus() async throws -> SpeechStatus {
+        try JSONDecoder().decode(SpeechStatus.self, from: await send("/api/speech", timeout: 20))
+    }
+    /// Speech goes to this local model; the server downloads it when it is not there yet (an admin's pick on a shared server).
+    func useSpeechModel(_ id: String) async throws {
+        let enc = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id
+        _ = try await send("/api/speech/models/\(enc)/use", method: "POST", body: [:], timeout: 20)
+    }
+    /// The person's own key for a cloud speech service: the server tries it with one second of quiet audio and keeps it
+    /// only when the service takes it (422 with the reason otherwise); an empty value removes it. The key goes only into
+    /// this call: the app never keeps, shows or logs it. Answers whether a key is saved now.
+    func setSpeechKey(provider: String, value: String, url: String?) async throws -> Bool {
+        var body: [String: Any] = ["provider": provider, "value": value]
+        if let url, !url.isEmpty { body["url"] = url }
+        struct Saved: Decodable { var hasKey: Bool }
+        return try JSONDecoder().decode(Saved.self, from: await send("/api/speech/key", method: "POST", body: body, timeout: 40)).hasKey
+    }
+    /// A test recording (16 kHz mono WAV) through the person's speech engine and clean-up, with the timings.
+    func speechTest(wav: Data) async throws -> SpeechTestResult {
+        if API.viewOnly { throw APIError.viewOnly }
+        let (data, resp) = try await perform({
+            guard var r = request("/api/speech/test", method: "POST") else { return nil }
+            r.setValue("audio/wav", forHTTPHeaderField: "content-type")
+            r.timeoutInterval = 90
+            return r
+        }, key: API.newKey(), keyedAlways: true, timeout: 90) { try await API.session.upload(for: $0, from: wav) }
+        guard (200 ..< 300).contains(resp.statusCode) else {
+            throw APIError.http(resp.statusCode, (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? "")
+        }
+        return try JSONDecoder().decode(SpeechTestResult.self, from: data)
     }
 
     /// Settings › Profile › Profile picture (shared server only): what is set.

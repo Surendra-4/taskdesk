@@ -21,7 +21,7 @@ export function DataFlow() {
         <div className="df-link both" aria-hidden="true">
           <span className="df-track">
             <i />
-            <i />
+            <i className="back" />
           </span>
           <small>
             <I.lock /> {tr('encrypted')}

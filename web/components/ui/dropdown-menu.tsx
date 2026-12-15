@@ -10,7 +10,11 @@ export const menuItem = "relative flex h-[30px] w-full cursor-pointer items-cent
 export const menuLabel = "px-2 pt-1.5 pb-0.5 text-xs font-medium text-ink-muted";
 export const menuSeparator = "mx-1.5 my-1 h-px bg-line";
 
-export const DropdownMenu = (props: ComponentProps<typeof MenuPrimitive.Root>) => <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />;
+// Not modal by default: a modal menu puts `pointer-events: none` on <body> and `aria-hidden` on the rest of the app,
+// and the browser then works out the style of every node of the page again, on open and on close. With a long chat
+// (100k nodes) that took about 1.5 s per click and froze the window. A click outside still closes the menu; Esc,
+// arrow keys and typeahead work as before.
+export const DropdownMenu = ({ modal = false, ...props }: ComponentProps<typeof MenuPrimitive.Root>) => <MenuPrimitive.Root data-slot="dropdown-menu" modal={modal} {...props} />;
 export const DropdownMenuTrigger = (props: ComponentProps<typeof MenuPrimitive.Trigger>) => <MenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />;
 export const DropdownMenuGroup = (props: ComponentProps<typeof MenuPrimitive.Group>) => <MenuPrimitive.Group data-slot="dropdown-menu-group" {...props} />;
 export const DropdownMenuSub = (props: ComponentProps<typeof MenuPrimitive.Sub>) => <MenuPrimitive.Sub data-slot="dropdown-menu-sub" {...props} />;

@@ -42,7 +42,12 @@ A provider file's shape is the provider's own, with one key per kind of client:
 - `desktop`: an installed-app client of an open connector the kit runs (for example workspace-mcp).
 - `web`: a server-side sign-in with a redirect to the Cloud's own address.
 
-Google (`kit/lib/googleclient.mjs`): `{ "phone": "<iOS client id>", "desktop": { "id": "…", "secret": "…" } }`.
+Google (`kit/lib/googleclient.mjs`): `{ "desktop": { "id": "…", "secret": "…", "scopes": ["calendar"] } }`
+(`phone` only while a Cloud server still has phone-held Google accounts; none has, so Taskdesk Cloud's file leaves it
+out). `desktop.scopes` is the list of data scopes the Google app is verified for, short names or full URLs; the
+connector asks Google for exactly these plus `openid` and the email address and offers only the tools they run
+(`cloudScopes`, `kit/lib/google-scopes.py`). Without it: Calendar only. Google checks that the code asks for the same
+list as the app's Data Access page, so change both together (taskdeskdev/cloud `oauth/google-verification.md`).
 
 Microsoft (`kit/lib/msclient.mjs`): `{ "phone": "<application id>", "desktop": "<application id>" }`, both public
 clients without a secret (they may name the same Entra app). `phone` serves the protected Microsoft connectors,

@@ -13,6 +13,30 @@ test('a failed start waits across a reopen and further edits to another draft', 
   assert.deepEqual(openDraft(readWaiting()), { text: 'Check the totals', project: 'Reports' });
 });
 
+test('a failed start keeps its own folder without changing a newer draft (#2736)', () => {
+  const failed = { text: 'Check the latest commit', project: null, folder: '~/maintenance' };
+  saveWaiting([{ ...failed, error: 'This folder does not exist.' }]);
+  saveDraft('Write release notes', null, '~/docs');
+  assert.deepEqual(openDraft(readWaiting()), { text: 'Write release notes', project: null, folder: '~/docs' });
+
+  saveDraft();
+  const recovered = openDraft(readWaiting());
+  assert.deepEqual(recovered, failed);
+  saveWaiting([]);
+  saveDraft(recovered.text, recovered.project, recovered.folder);
+  assert.deepEqual(openDraft([]), failed);
+  saveDraft();
+  assert.deepEqual(openDraft([]), { text: '', project: null });
+});
+
+test('checking a recovered folder replaces only the stale folder error', () => {
+  const missing = 'This folder does not exist.';
+  assert.equal(shownError(missing, false, VIEW_ONLY, false), missing);
+  assert.equal(shownError(missing, false, VIEW_ONLY, true), null);
+  const model = 'Pick a model for Test first.';
+  assert.equal(shownError(model, false, VIEW_ONLY, true), model);
+});
+
 test('the offline refusal under New task shows only while the app is view only (#3019)', () => {
   assert.equal(shownError(VIEW_ONLY, true, VIEW_ONLY), VIEW_ONLY);
   assert.equal(shownError(VIEW_ONLY, false, VIEW_ONLY), null);

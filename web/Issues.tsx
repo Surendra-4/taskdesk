@@ -106,6 +106,7 @@ function TagPick({ value, onChange, tags, onPick }: { value: string; onChange: (
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const field = useRef<HTMLInputElement>(null);
+  const cancelled = useRef(false);
   const q = fold(value.trim());
   const shown = tags.filter((t) => hasFolded(t.name, q)).slice(0, 12);
   const fresh = q && !tags.some((t) => fold(t.name) === q) ? value.trim() : null;
@@ -132,14 +133,19 @@ function TagPick({ value, onChange, tags, onPick }: { value: string; onChange: (
             aria-activedescendant={listOpen && rows[hi] ? `${listId}-${hi}` : undefined}
             aria-autocomplete="list"
             aria-label={tr("Add a tag")}
-            onFocus={() => setOpen(true)}
-            onBlur={() => (setOpen(false), value.trim() && pick(value.trim()))}
+            onFocus={() => { cancelled.current = false; setOpen(true); }}
+            onBlur={() => {
+              const skip = cancelled.current;
+              cancelled.current = false;
+              setOpen(false);
+              if (!skip && value.trim()) pick(value.trim());
+            }}
             onChange={(e) => (onChange(e.target.value), setHi(0), setOpen(true))}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") (e.preventDefault(), setHi((h) => Math.min(rows.length - 1, h + 1)));
               else if (e.key === "ArrowUp") (e.preventDefault(), setHi((h) => Math.max(0, h - 1)));
               else if (e.key === "Enter") (e.preventDefault(), rows[hi] ? pick(rows[hi].name) : value.trim() && pick(value.trim()));
-              else if (e.key === "Escape") (e.stopPropagation(), onChange(""), (e.target as HTMLInputElement).blur());
+              else if (e.key === "Escape") { e.stopPropagation(); cancelled.current = true; onChange(""); (e.target as HTMLInputElement).blur(); }
             }}
           />
         </span>
@@ -1631,12 +1637,12 @@ function Detail({
             <>
               <div className="is-session-head">
                 <Avatar who="agent" people={data.people} task={task} />
-                {tr("Agent session")}
+                {tr("Agent chat")}
                 <AgentState task={task} />
               </div>
               <p>{task.now?.text && (task.busy || task.status === "working") ? serverText(task.now.text) : serverText(task.title)}</p>
               <Button size="sm" onClick={() => onOpenTask(task)}>
-                {tr("Open the session")}
+                {tr("Open the chat")}
               </Button>
             </>
           ) : i.status === "done" || i.status === "canceled" ? (
@@ -1644,7 +1650,7 @@ function Detail({
               <div className="is-session-head">{tr(STATUS_NAMES[i.status])}</div>
               {task && (
                 <Button size="sm" onClick={() => onOpenTask(task)}>
-                  {tr("Open its session")}
+                  {tr("Open its chat")}
                 </Button>
               )}
             </>

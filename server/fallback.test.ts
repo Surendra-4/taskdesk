@@ -30,6 +30,13 @@ test('resetsIn reads milliseconds and decimal seconds, as OpenAI-compatible APIs
   assert.equal(resetsIn('Please try again in 6m0s.'), 6 * 60_000);
 });
 
+test('resetsIn distinguishes spelled-out milliseconds from minutes', () => {
+  assert.equal(resetsIn('Please try again in 820 milliseconds.'), 820);
+  assert.equal(resetsIn('Retry in 1 millisecond'), 1);
+  assert.equal(resetsIn('Resets in 1 minute 2 seconds 50 milliseconds'), 62_050);
+  assert.equal(resetsIn('Retry in 1 month'), null);
+});
+
 test('quotaText: the short quota note counts, the agent work does not', () => {
   assert.equal(quotaText('⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h55m16s.'), true);
   assert.equal(quotaText('Now the App edits.'), false);

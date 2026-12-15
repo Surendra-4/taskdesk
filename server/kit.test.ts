@@ -392,3 +392,13 @@ test('gatewayStatus preserves sealed and clear flags for connseal', async () => 
     fs.writeFileSync(file, JSON.stringify(st));
   }
 });
+
+test("the phones' Connect a service says how each service connects and what to add (as the web's Connect)", async () => {
+  const { catalogFor } = await import('./routes/logins.ts');
+  const list = catalogFor(['notion']);
+  const notion = list.find((e) => e.id === 'notion');
+  assert.deepEqual({ how: notion?.how, add: notion?.add, connected: notion?.connected }, { how: 'login', add: 'com.notion/mcp', connected: 'notion' });
+  const slack = list.find((e) => e.id === 'slack');
+  assert.equal(slack?.how, 'key');
+  assert.equal(slack?.connected, null);
+});

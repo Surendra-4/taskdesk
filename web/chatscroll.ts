@@ -46,3 +46,19 @@ export function cardTop(cardOffsetTop: number, cardHeight: number, clientHeight:
   if (cardHeight + gap <= clientHeight) return null;
   return Math.max(0, cardOffsetTop - gap);
 }
+
+/** The first index whose bottom is below `top` (n when none), for rows in page order; rows without a box take the
+ *  answer of the nearest row before them. Pure; tested in chatscroll.test.ts. */
+export function firstBelow(n: number, bottom: (i: number) => number | null, top: number): number {
+  let lo = 0;
+  let hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    let j = mid;
+    let b = bottom(j);
+    while (b == null && j > lo) b = bottom(--j);
+    if (b != null && b > top) hi = j;
+    else lo = mid + 1;
+  }
+  return lo;
+}

@@ -69,6 +69,20 @@ final class PasswordVaultTests: XCTestCase {
         XCTAssertEqual(PwSave.suggested(PwPage(person: c.person, vaults: [empty, v]), site: "example.com")?.items.count, 1)
     }
 
+    /// Issue #3124: the app and the AutoFill extension flush the same queue at once; a sent save goes by its id, so
+    /// the other flush's removal before it never costs a different save. Old saves without an id match by content.
+    func testSentSaveLeavesQueueById() {
+        let a: [String: Any] = ["id": "a", PwShared.idField: "q1"]
+        let b: [String: Any] = ["id": "b", PwShared.idField: "q2"]
+        let c: [String: Any] = ["id": "c", PwShared.idField: "q3"]
+        // The other flush already removed a; b (sent at index 1 here) must go, c must stay.
+        let left = PwShared.removing(b, from: [b, c])
+        XCTAssertEqual(left.map { $0["id"] as? String }, ["c"])
+        XCTAssertEqual(PwShared.removing(a, from: [b, c]).count, 2)
+        let old: [String: Any] = ["id": "o", "vault": "v"]
+        XCTAssertEqual(PwShared.removing(old, from: [["id": "o", "vault": "w"], old, c]).map { $0["vault"] as? String }, ["w", nil])
+    }
+
     func testSiteMatchAndGenerator() {
         XCTAssertTrue(PwShared.fits(["github.com"], "https://www.github.com/login"))
         XCTAssertTrue(PwShared.fits(["github.com"], "gist.github.com"))

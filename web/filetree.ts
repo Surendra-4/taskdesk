@@ -71,14 +71,14 @@ export function readOpen(raw: unknown): OpenFiles {
 }
 
 /**
- * Inline code in the chat that names a file of the task's folder: "web/App.tsx", "web/App.tsx:120", "./a.md:3:7" or an
- * absolute path inside `cwd`. Returns the path relative to the folder and the line, or null (a command, a URL, a word,
- * a path outside the folder).
+ * Inline code in the chat that names a file of the task's folder: "web/App.tsx", "web/App.tsx:120", "./a.md:3:7",
+ * a range of lines ("web/App.tsx:120-135", which opens at its first line) or an absolute path inside `cwd`. Returns the
+ * path relative to the folder and the line, or null (a command, a URL, a word, a path outside the folder).
  */
 export function chatPath(text: string, cwd: string): { path: string; line?: number } | null {
   const s = text.trim();
   if (!s || s.length > 300 || /\s/.test(s) || /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || s.startsWith("~")) return null;
-  const m = /^(.*?)(?::(\d+))?(?::\d+)?$/.exec(s);
+  const m = /^(.*?)(?::(\d+)(?:-\d+)?)?(?::\d+)?$/.exec(s);
   if (!m) return null;
   let p = m[1];
   const line = m[2] ? Number(m[2]) : undefined;

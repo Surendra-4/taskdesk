@@ -26,3 +26,5 @@ More in `web/`: `api.ts` (calls to the service), `optimistic.ts` (instant UI), `
 See also (notes that name the same files; read them before you change shared rules): `http-server-routes`, `web-push`, `server-mode-install`, `media-images`, `first-start-tour`, `setup-checklist`, `task-list-sync`, `bots`.
 
 The preview pane shows a centered loading shimmer over its content during navigation. It clears when the frame or desktop webview finishes, and the error or stopped-server state takes precedence.
+
+Identical GETs at the same time share one request (`call` in `web/api.ts`, `inFlightGets`). A failed shared GET rejects only for its callers (never as an unhandled rejection that `web/errors.ts` would report), and any write empties the map when it starts and ends, so a reload after a save never gets the answer of a read started before it. Tests `web/api.test.ts`.

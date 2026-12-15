@@ -765,6 +765,20 @@ export function issueOfCard(taskId: string, index: number): Issue | undefined {
   return card ? load().issues.find((i) => i.card?.task === taskId && i.card.event === card.id && i.card.i === index) : undefined;
 }
 
+/** A task moved to another person (handover): its open card to-dos assigned to the old owner go with it. */
+export function moveCardTodos(taskId: string, from: string, to: string): number {
+  if (!from || !to || from === to) return 0;
+  const f = load();
+  let moved = 0;
+  for (const i of f.issues) {
+    if (i.card?.task !== taskId || i.assignee !== from || closed(i.status)) continue;
+    apply(f, i, { assignee: to }, 'taskdesk');
+    moved++;
+  }
+  if (moved) save(f);
+  return moved;
+}
+
 /** Makes the open to-dos of a task's newest done card issues of the task's person (assigned to them, `taskId` links
  *  the task) and keeps them in step with the card: ticked, text, due date, reminders, group. Idempotent: one issue per
  *  card to-do. A newer card that lists the same open to-do (same text) keeps its issue; an open one it no longer lists

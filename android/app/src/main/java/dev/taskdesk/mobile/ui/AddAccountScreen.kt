@@ -1,5 +1,6 @@
 package dev.taskdesk.mobile.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -40,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import dev.taskdesk.mobile.AccountMenu
+import dev.taskdesk.mobile.api.AccountUsage
 import dev.taskdesk.mobile.api.AddAccountFlow
 import dev.taskdesk.mobile.api.Api
 import dev.taskdesk.mobile.api.ProviderUsage
@@ -119,7 +123,11 @@ fun AddAccountScreen(api: Api, shared: Boolean, adds: Boolean = shared, onChange
                             addingKind = null
                         }
                     }, enabled = addingKind == null) { Text(if (addingKind == kind) tr("Adding {name}…", "name" to row.name) else tr("Add {name}", "name" to row.name)) }
-                    else -> AddClaude(api) { email -> note = if (shared) tr("{email} added. Everyone's tasks can use it.", "email" to email) else tr("{email} added. New tasks use it now.", "email" to email); error = null; onChanged() }
+                    else -> AddClaude(api, shared = shared) { email, full ->
+                        note = if (full) tr("{email} added. Your tasks now get your claude.ai connectors.", "email" to email)
+                            else if (shared) tr("{email} added. Everyone's tasks can use it.", "email" to email) else tr("{email} added. New tasks use it now.", "email" to email)
+                        error = null; onChanged()
+                    }
                 }
               }
             }
@@ -143,25 +151,48 @@ private fun Heading(text: String) {
     Text(text, style = MaterialTheme.typography.labelLarge, color = LocalPalette.current.inkFaint)
 }
 
-/** The three steps of the web's AddAccount: email, Claude's sign-in page, the code. */
+/** The three steps of the web's AddAccount: email, Claude's sign-in page, the code. `again`: signs that account in again
+ *  (starts at once); `upgrade`: a full sign-in that brings my claude.ai connectors to it (AccountMenu.upgradeBody).
+ *  `shared`: a shared server, where the email form has "Bring my claude.ai connectors". `onDone` gets the email and
+ *  whether it brought the connectors. */
 @Composable
-private fun AddClaude(api: Api, onDone: (String) -> Unit) {
+internal fun AddClaude(
+    api: Api,
+    shared: Boolean = false,
+    again: AccountUsage? = null,
+    upgrade: AccountUsage? = null,
+    me: String? = null,
+    onCancel: (() -> Unit)? = null,
+    onDone: (String, Boolean) -> Unit,
+) {
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current
     var email by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
+    var connectors by remember { mutableStateOf(upgrade != null) }
     var flow by remember { mutableStateOf<AddAccountFlow?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Signing an account here in again or bringing the connectors to it: no email to type, the body says which one.
+    val fixed: Map<String, Any?>? = again?.let { mapOf("account" to AccountMenu.idOf(it)) } ?: upgrade?.let { AccountMenu.upgradeBody(it, me) }
+    fun start(body: Map<String, Any?>) {
+        busy = true; error = null
+        scope.launch {
+            runCatching { api.addAccount(body) }.onSuccess { flow = it }.onFailure { error = it.message }
+            busy = false
+        }
+    }
+    LaunchedEffect(again?.id, upgrade?.id) { fixed?.let { start(it) } }
     // The flow runs on the server: ask for its state until it has the link, then until the code went through.
     val f = flow
     LaunchedEffect(f) {
         if (f == null) return@LaunchedEffect
         if (f.state == "done") {
-            val added = email.trim().lowercase()
-            flow = null; email = ""; code = ""
-            onDone(added)
+            val added = (upgrade?.email ?: again?.email ?: email).trim().lowercase()
+            val full = connectors
+            flow = null; email = ""; code = ""; connectors = false
+            onDone(added, full)
             return@LaunchedEffect
         }
         if (f.state == "starting" || f.state == "code-sent" || (f.state == "url" && f.url == null)) {
@@ -171,20 +202,37 @@ private fun AddClaude(api: Api, onDone: (String) -> Unit) {
     }
     // Leaving halfway ends the server's sign-in too (as the web's Cancel).
     DisposableEffect(Unit) { onDispose { flow?.takeIf { it.running }?.let { r -> scope.launch { runCatching { api.addAccountCancel(r.id) } } } } }
+    fun cancel() {
+        flow?.takeIf { it.running }?.let { r -> scope.launch { runCatching { api.addAccountCancel(r.id) } } }
+        flow = null; code = ""
+        onCancel?.invoke()
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(tr("Add a Claude account"), color = p.ink, fontWeight = FontWeight.SemiBold)
+        val head = when {
+            again != null -> tr("Sign {name} in again", "name" to again.title)
+            upgrade != null -> tr("Bring claude.ai connectors to {name}", "name" to upgrade.title)
+            else -> tr("Add a Claude account")
+        }
+        Text(head, color = p.ink, fontWeight = FontWeight.SemiBold)
         when {
+            fixed != null && (f == null || f.state == "cancelled") -> if (busy) Busy(tr("Getting the sign-in link from Claude…")) else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (error != null) OutlinedButton(onClick = { start(fixed) }) { Text(tr("Try again")) }
+                OutlinedButton(onClick = { cancel() }) { Text(tr("Cancel")) }
+            }
             f == null || f.state == "cancelled" -> {
                 OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(tr("Email of the Claude account")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                // A full login of the person's own account: their tasks then get their claude.ai connectors (a shared server).
+                if (shared) Row(Modifier.fillMaxWidth().clickable { connectors = !connectors }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(connectors, { connectors = it })
+                    Text(tr("Bring my claude.ai connectors"), color = p.ink, style = MaterialTheme.typography.bodyMedium)
+                }
                 Button(onClick = {
-                    busy = true; error = null
-                    scope.launch {
-                        runCatching { api.addAccount(email.trim()) }.onSuccess { flow = it }.onFailure { error = it.message }
-                        busy = false
-                    }
+                    val value = email.trim()
+                    start(if (connectors) mapOf("email" to value, "connectors" to true) else mapOf("email" to value))
                 }, enabled = !busy && EMAIL.matches(email.trim())) { Text(if (busy) tr("Starting…") else tr("Next##step")) }
+                onCancel?.let { OutlinedButton(onClick = { cancel() }) { Text(tr("Cancel")) } }
             }
             f.state == "starting" || (f.state == "url" && f.url == null) -> Busy(tr("Getting the sign-in link from Claude…"))
             f.state == "url" -> {
@@ -200,13 +248,16 @@ private fun AddClaude(api: Api, onDone: (String) -> Unit) {
                             busy = false
                         }
                     }, enabled = !busy && code.isNotBlank()) { Text(if (busy) tr("Checking…") else tr("Finish")) }
-                    OutlinedButton(onClick = { scope.launch { runCatching { api.addAccountCancel(f.id) } }; flow = null; code = "" }) { Text(tr("Cancel")) }
+                    OutlinedButton(onClick = { cancel() }) { Text(tr("Cancel")) }
                 }
             }
             f.state == "code-sent" -> Busy(tr("Checking the code…"))
             f.state == "failed" -> {
                 Text(f.message?.takeIf { it.isNotBlank() } ?: tr("The sign-in did not finish."), color = p.danger, style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = { flow = null; code = "" }) { Text(tr("Try again")) }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { flow = null; code = ""; fixed?.let { start(it) } }) { Text(tr("Try again")) }
+                    onCancel?.let { OutlinedButton(onClick = { cancel() }) { Text(tr("Cancel")) } }
+                }
             }
         }
         error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodySmall) }

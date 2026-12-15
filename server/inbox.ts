@@ -20,7 +20,6 @@ import { setAside } from './setaside.ts';
 import { AUTO_DEFAULT, cleanLevel, cleanState, keptThreads, lastOther, MAX_MESSAGES, MAX_THREADS, type AutoDraft, type InboxData, type InboxMessage, type InboxSource, type InboxThread, type SourceSync, type ThreadState } from '../web/inbox-rules.ts';
 
 export type { InboxData, InboxMessage, InboxSource, InboxThread } from '../web/inbox-rules.ts';
-import { cleanSplits, type InboxSplit } from '../web/inboxsplits.ts';
 
 const fileOf = (person: string | null) => (person ? path.join(DATA_DIR, 'people', person, 'inbox.json') : path.join(DATA_DIR, 'inbox.json'));
 const cache = new Map<string, InboxData>();
@@ -38,7 +37,7 @@ export function readInbox(person: string | null): InboxData {
   let data: InboxData = { v: 2, sources: [], threads: [], auto: { ...AUTO_DEFAULT } };
   try {
     const raw = JSON.parse(fs.readFileSync(fileOf(person), 'utf8')) as Partial<InboxData>;
-    data = { v: raw.v, agent: typeof raw.agent === 'string' ? raw.agent : undefined, ...(typeof raw.manager === 'string' ? { manager: raw.manager } : {}), ...(Array.isArray(raw.managerBatch) ? { managerBatch: raw.managerBatch.filter((x): x is string => typeof x === 'string') } : {}), ...(typeof raw.rules === 'string' && raw.rules.trim() ? { rules: raw.rules } : {}), sources: Array.isArray(raw.sources) ? raw.sources : [], threads: Array.isArray(raw.threads) ? raw.threads : [], auto: raw.auto && typeof raw.auto === 'object' ? raw.auto : { on: true }, ...(Array.isArray(raw.splits) && raw.splits.length ? { splits: raw.splits } : {}) };
+    data = { v: raw.v, agent: typeof raw.agent === 'string' ? raw.agent : undefined, ...(typeof raw.manager === 'string' ? { manager: raw.manager } : {}), ...(Array.isArray(raw.managerBatch) ? { managerBatch: raw.managerBatch.filter((x): x is string => typeof x === 'string') } : {}), ...(typeof raw.rules === 'string' && raw.rules.trim() ? { rules: raw.rules } : {}), sources: Array.isArray(raw.sources) ? raw.sources : [], threads: Array.isArray(raw.threads) ? raw.threads : [], auto: raw.auto && typeof raw.auto === 'object' ? raw.auto : { on: true } };
     // From before the Inbox manager: a conversation that already had its own agent or a draft counts as looked at
     // (its messages so far), so turning the manager on does not work through all of them again. Once.
     if (data.v !== 2) {
@@ -127,18 +126,6 @@ export function setRules(person: string | null, text: unknown): string {
   data.rules = v || undefined;
   save(person, data);
   return v;
-}
-
-// ---- Split inbox ----
-
-/** The person's own split tabs (web/inboxsplits.ts): checked by `cleanSplits`; null or [] goes back to the defaults. */
-export function setSplits(person: string | null, v: unknown): InboxSplit[] | null {
-  const data = readInbox(person);
-  const next = v === null || (Array.isArray(v) && !v.length) ? null : cleanSplits(v);
-  if (next) data.splits = next;
-  else delete data.splits;
-  save(person, data);
-  return next;
 }
 
 // ---- One session per conversation ----

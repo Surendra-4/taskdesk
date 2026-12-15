@@ -70,6 +70,10 @@ final class Dictation: ObservableObject {
     var prefix = ""
     /// The live text of the last recording finishRecording took (Apple's speech to text reads its language from it).
     private(set) var lastHeard = ""
+    /// The last dictation's text before the clean-up and how long each part took (Settings › Voice › Test dictation).
+    private(set) var lastRaw = ""
+    private(set) var lastToTextMs: Double = 0
+    private(set) var lastCleanupMs: Double = 0
     private var finishing: Task<String?, Never>?
 
     /// The box text after dictation: the text from before plus what you said.
@@ -198,6 +202,10 @@ final class Dictation: ObservableObject {
         stopCapture()
         MediaAudio.shared.end(.dictation) // deactivates unless a video or voice note still plays
         state = .transcribing
+        let started = Date()
+        lastRaw = ""
+        lastToTextMs = 0
+        lastCleanupMs = 0
         var lt = liveTranscriber
         liveTranscriber = nil
         let liveFinal = Task { [lt] in await lt?.finish() ?? "" } // runs while Taskdesk transcribes
@@ -246,8 +254,12 @@ final class Dictation: ObservableObject {
             return nil
         }
         live = raw
+        lastRaw = raw
+        lastToTextMs = Date().timeIntervalSince(started) * 1000
         state = .polishing
+        let polishing = Date()
         let text = (try? await api?.cleanup(raw, finish: engine == .apple)) ?? raw
+        lastCleanupMs = Date().timeIntervalSince(polishing) * 1000
         state = .idle
         live = ""
         return text.isEmpty ? raw : text

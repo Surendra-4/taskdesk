@@ -54,6 +54,12 @@ var n=Object.keys(pins).length?Math.max.apply(null,Object.keys(pins).map(Number)
 var r=el.getBoundingClientRect();p.style.left=(r.right+scrollX)+'px';p.style.top=(r.top+scrollY)+'px';document.body.appendChild(p);pins[n]=p;
 post({picked:{n:n,label:label(el),x:e.clientX,y:e.clientY}});},true);})();</script>`;
 
+// The opening of a whole page: comments, <!doctype html>, <html …>, <head …>, each optional, in this order (an attribute
+// may hold a quoted ">"). Groups: 1 doctype, 2 html, 3 head.
+const COMMENTS = '(?:<!--[\\s\\S]*?-->\\s*)*';
+const ATTRS = `(?:\\s(?:[^>"']|"[^"]*"|'[^']*')*)?`;
+const PROLOGUE = new RegExp(`^\\s*${COMMENTS}(<!doctype\\s+html[^>]*>\\s*${COMMENTS})?(<html${ATTRS}>\\s*${COMMENTS})?(<head${ATTRS}>)?`, 'i');
+
 /** The whole document of a widget's frame: CSP, the app's colors as CSS variables, the bridge, then the agent's HTML.
  *  A fragment also gets the app's font, padding and button look; a whole page keeps its own styles. */
 export function widgetDoc(html: string, id: string, t: WidgetTheme): string {
@@ -62,9 +68,12 @@ export function widgetDoc(html: string, id: string, t: WidgetTheme): string {
   if (isPage(html)) {
     const head = `${csp}<style>:root{${vars};color-scheme:${t.dark ? 'dark' : 'light'}}</style>${bridge(id)}`;
     // Right after <head> (else after <html> or <!doctype html>), so the CSP is in force before anything of the page loads.
-    if (/<head(?:\s[^>]*)?>/i.test(html)) return html.replace(/<head(?:\s[^>]*)?>/i, (m) => m + head);
-    if (/<html(?:\s[^>]*)?>/i.test(html)) return html.replace(/<html(?:\s[^>]*)?>/i, (m) => `${m}<head>${head}</head>`);
-    return html.replace(/<!doctype\s+html[^>]*>/i, (m) => `${m}<head>${head}</head>`);
+    // Only the page's opening tags count, not a <head> in a comment, a script or an attribute: there the CSP would not
+    // be in force (#3093).
+    const m = PROLOGUE.exec(html);
+    if (!m) return html;
+    const at = m[0].length;
+    return html.slice(0, at) + (m[3] ? head : `<head>${head}</head>`) + html.slice(at);
   }
   return `<!doctype html><html><head>${csp}
 <style>:root{${vars};color-scheme:${t.dark ? 'dark' : 'light'}}html,body{margin:0;background:transparent}body{padding:16px;color:var(--ink);font:14px/1.5 ${t.font};}

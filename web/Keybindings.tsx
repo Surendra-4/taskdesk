@@ -132,7 +132,11 @@ export function KeybindingsPage({ shown, flash, hints }: { shown: (a: KeyAction)
       }
       done(a, seqText([s]));
     });
-    return () => recordingKeys(null);
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
+      recordingKeys(null);
+    };
   }, [rec]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => stop(), []); // eslint-disable-line react-hooks/exhaustive-deps
 

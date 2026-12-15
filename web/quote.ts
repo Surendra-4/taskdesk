@@ -58,6 +58,15 @@ export function excerptOf(text: string): string {
   return cut ? `${out.trimEnd()} …` : out;
 }
 
+const excerpts = new WeakMap<object, string>();
+/** excerptOf of an event's text, worked out once per event object: a long chat has thousands of messages and the chat
+ *  asks for every one on each update (39 ms per live event on a chat of 12,000 events). A changed event is a new object. */
+export function excerptOfEvent(ev: { text: string }): string {
+  let out = excerpts.get(ev);
+  if (out === undefined) excerpts.set(ev, (out = excerptOf(ev.text)));
+  return out;
+}
+
 /** The message to send: the quote first, then the person's text (the file list the composer adds comes after). */
 export function withQuote(text: string, quote: Quote | null | undefined): string {
   if (!quote || !quote.excerpt.trim()) return text;
@@ -91,7 +100,7 @@ export function whoOf(ev: { kind: string; by?: string; person?: string }, me: st
  *  comes after all of them. */
 export function sourceOf<E extends { id: string; text: string }>(events: E[], quote: Quote, reply?: string): E | undefined {
   const at = reply === undefined ? -1 : events.findIndex((e) => e.id === reply);
-  for (let i = (at >= 0 ? at : events.length) - 1; i >= 0; i--) if (excerptOf(events[i].text) === quote.excerpt) return events[i];
+  for (let i = (at >= 0 ? at : events.length) - 1; i >= 0; i--) if (excerptOfEvent(events[i]) === quote.excerpt) return events[i];
   return undefined;
 }
 

@@ -18,6 +18,8 @@ fs.writeFileSync(path.join(work, 'site/server.pem'), 'key');
 fs.writeFileSync(path.join(work, 'site/notes.md'), '# Plan\n\nSome **bold** <script>alert(1)</script>\n');
 fs.writeFileSync(path.join(work, 'site/doc.pdf'), '%PDF-1.4');
 fs.writeFileSync(path.join(work, 'site/run.py'), 'print("<b>")');
+fs.writeFileSync(path.join(work, 'site/clip & "one".mp4'), 'not really a video');
+fs.writeFileSync(path.join(work, 'site/song.mp3'), 'not really a sound');
 fs.mkdirSync(path.join(work, 'site/docs'));
 fs.writeFileSync(path.join(work, 'site/docs/a.txt'), 'A');
 fs.writeFileSync(path.join(work, 'outside.html'), '<p>outside</p>');
@@ -165,6 +167,22 @@ test('the shim is one script that parses, and goes in whatever shape the page ha
   // No closing '>': linear, not quadratic (a 200k page of "<head" took seconds before).
   { const t = Date.now(); pv.withShim('<head'.repeat(40_000), 'S'); assert.ok(Date.now() - t < 500); }
   assert.equal(pv.withShim('<HEAD><title>t</title>', 'S'), '<HEAD>S<title>t</title>');
+});
+
+test('a video or a sound opens in a player that does not start by itself and can be quieted', async () => {
+  const url = pv.previewUrlFor(task, 'site/clip & "one".mp4');
+  const r = await get(url, { 'sec-fetch-dest': 'iframe' });
+  assert.equal(r.h.get('content-type')?.split(';')[0], 'text/html');
+  assert.match(r.body, /<video controls[^>]*src="clip%20%26%20%22one%22\.mp4\?raw=1"/);
+  assert.doesNotMatch(r.body, /autoplay/i);
+  assert.match(r.body, /kind==="quiet"/, 'the shim pauses it while the pane is hidden');
+  const raw = await get(`${url}?raw=1`);
+  assert.equal(raw.h.get('content-type'), 'video/mp4');
+  assert.equal(raw.body, 'not really a video');
+  // The player's own fetch of the file (not a page) gets the file, also without ?raw=1.
+  assert.equal((await get(url, { 'sec-fetch-dest': 'video' })).body, 'not really a video');
+  const song = await get(pv.previewUrlFor(task, 'site/song.mp3'), { 'sec-fetch-dest': 'iframe' });
+  assert.match(song.body, /<audio controls[^>]*src="song\.mp3\?raw=1"/);
 });
 
 test('secret names', () => {

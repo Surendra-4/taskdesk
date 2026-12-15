@@ -18,7 +18,16 @@ type ActionDef = {
   argv: ((a: Record<string, string>) => string[]) | null;
   /** Changes something on the Mac. */
   writes: boolean;
+  /** How much of its output comes back (characters, the end kept), when more than a command's `OUTPUT_MAX`: actions
+   *  that answer with one JSON document must arrive whole, or the server cannot read them. */
+  output?: number;
 };
+
+/** What a command's or action's output keeps (the end), on the computer and on the server. */
+export const OUTPUT_MAX = 20_000;
+/** The JSON actions' room: a long session list (300 sessions) or a session with its last 80 messages, well below the
+ *  channel's 4 MB message limit (macchannel.ts, macagent.ts). */
+const JSON_OUTPUT = 2_000_000;
 
 export const ACTIONS: Record<string, ActionDef> = {
   'account.list': { about: 'The saved Claude logins of the Mac (* = active).', args: [], argv: () => ['account', 'list'], writes: false },
@@ -30,11 +39,14 @@ export const ACTIONS: Record<string, ActionDef> = {
   'chrome.profiles': { about: 'Which Chrome profiles a switch touches (space-separated names, or "all").', args: ['profiles'], argv: (a) => ['chrome', 'profiles', ...a.profiles.split(/\s+/).filter(Boolean)], writes: true },
   'jobs.setup': { about: "Install or update the kit's launchd jobs (taskdesk setup).", args: [], argv: () => ['setup'], writes: true },
   'kit.doctor': { about: "Check the kit's setup on the Mac.", args: [], argv: () => ['doctor'], writes: false },
-  'sessions.list': { about: "The computer's own Claude Code, Codex and Antigravity sessions (titles, folders, times) as JSON, to bring into Taskdesk.", args: ['days?'], argv: (a) => ['sessions', 'list', ...(a.days ? ['--days', a.days] : []), '--json'], writes: false },
-  'sessions.show': { about: 'One of those sessions with its messages (the last 80) as JSON.', args: ['engine', 'id'], argv: (a) => ['sessions', 'show', a.engine, a.id, '--json'], writes: false },
+  'sessions.list': { about: "The computer's own Claude Code, Codex and Antigravity sessions (titles, folders, times) as JSON, to bring into Taskdesk.", args: ['days?'], argv: (a) => ['sessions', 'list', ...(a.days ? ['--days', a.days] : []), '--json'], writes: false, output: JSON_OUTPUT },
+  'sessions.show': { about: 'One of those sessions with its messages (the last 80) as JSON.', args: ['engine', 'id'], argv: (a) => ['sessions', 'show', a.engine, a.id, '--json'], writes: false, output: JSON_OUTPUT },
   'file.read': { about: 'Read a text file on the computer (at most 200 KB).', args: ['path'], argv: null, writes: false },
   'file.write': { about: 'Write a text file on the computer (creates folders). Asks first unless the person lets their computer run without asking.', args: ['path', 'content'], argv: null, writes: true },
 };
+
+/** How much output a job keeps: its action's own room, else `OUTPUT_MAX` (pure). */
+export const outputMaxOf = (name: unknown): number => (typeof name === 'string' && Object.hasOwn(ACTIONS, name) ? ACTIONS[name].output : undefined) ?? OUTPUT_MAX;
 
 const ARG_MAX = 100_000;
 // An argument of a kit action: one value, no option of its own (no leading dash), no control characters.

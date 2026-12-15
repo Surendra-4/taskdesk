@@ -57,6 +57,10 @@ import dev.taskdesk.mobile.api.ProfilePicture
 import dev.taskdesk.mobile.api.SpeechPrefs
 import dev.taskdesk.mobile.api.SpeechSnippet
 import dev.taskdesk.mobile.api.SpeechState
+import dev.taskdesk.mobile.api.SpeechStatus
+import dev.taskdesk.mobile.api.SpeechTestResult
+import dev.taskdesk.mobile.LanguageAdd
+import dev.taskdesk.mobile.SpeechRules
 import dev.taskdesk.mobile.api.SpeechWord
 import dev.taskdesk.mobile.tr
 import dev.taskdesk.mobile.vault.Note
@@ -247,17 +251,38 @@ private fun squarePicture(ctx: Context, uri: Uri): String? {
     return "data:image/webp;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
 }
 
-/** Dictation's languages, dictionary and snippets: loaded when the page opens, saved by the patch (POST /api/speech/prefs). */
+/** Settings › Voice's state: the person's choices (languages, dictionary, snippets, engine, Advanced) and, from a server
+ *  that has it, the whole speech service as the web shows it (GET /api/speech; /api/speech/prefs on an older one). */
 internal class SpeechSettings(
     private val load: (suspend () -> SpeechState)?,
     private val save: (suspend (Map<String, Any?>) -> SpeechPrefs)?,
+    private val loadStatus: (suspend () -> SpeechStatus)? = null,
+    private val use: (suspend (String) -> Unit)? = null,
+    val setKey: (suspend (String, String, String?) -> Boolean)? = null,
 ) {
     var state by mutableStateOf<SpeechState?>(null)
+    /** null: an older server or the demo (only the choices). */
+    var status by mutableStateOf<SpeechStatus?>(null)
     var note by mutableStateOf<Note?>(null)
     val ready: Boolean get() = state != null && save != null
     val prefs: SpeechPrefs get() = state?.prefs ?: SpeechPrefs()
+    /** A model downloads or is checked on the server: the page looks again every second. */
+    val busy: Boolean get() = status?.models?.any { it.state == "downloading" || it.state == "verifying" } == true
 
-    suspend fun read() { state = runCatching { load?.invoke() }.getOrNull() }
+    suspend fun read() {
+        val s = loadStatus?.let { f -> runCatching { f() }.getOrNull() }
+        if (s != null) {
+            status = s
+            state = SpeechState(s.prefs, s.appLanguage)
+        } else state = runCatching { load?.invoke() }.getOrNull()
+    }
+
+    /** The status again (a download's progress, a new key), keeping what is on screen when it fails. */
+    suspend fun refresh() {
+        val s = loadStatus?.let { f -> runCatching { f() }.getOrNull() } ?: return
+        status = s
+        state = SpeechState(s.prefs, s.appLanguage ?: state?.appLanguage)
+    }
 
     /** `record`: offer Undo in the toast, as the web's voice settings (VoiceSettings.tsx): the same keys back to what
      *  they were. Not for the Undo itself. */
@@ -267,6 +292,7 @@ internal class SpeechSettings(
         runCatching { save?.invoke(patch) }
             .onSuccess { p ->
                 if (p != null) state = was.copy(prefs = p); note = null
+                if (status != null) refresh()
                 if (record) {
                     val back = buildMap<String, Any?> {
                         if ("languages" in patch) put("languages", was.prefs.languages)
@@ -279,34 +305,46 @@ internal class SpeechSettings(
             }
             .onFailure { state = was; note = Note(false, it.message ?: tr("Did not work")) }
     }
+
+    /** Speech goes to this local model (the server downloads it when it is not there yet). */
+    suspend fun useModel(id: String) {
+        runCatching { use?.invoke(id) }
+            .onSuccess { note = null; refresh() }
+            .onFailure { note = Note(false, it.message ?: tr("Did not work")) }
+    }
 }
 
 @Composable
 internal fun rememberSpeechSettings(actions: SettingsActions): SpeechSettings {
-    val s = remember { SpeechSettings(actions.loadSpeech, actions.saveSpeech) }
+    val s = remember { SpeechSettings(actions.loadSpeech, actions.saveSpeech, actions.loadSpeechStatus, actions.useSpeechModel, actions.setSpeechKey) }
     LaunchedEffect(Unit) { s.read() }
+    // While a model downloads on the server, look every second (as the web does).
+    LaunchedEffect(s.busy) { while (s.busy) { kotlinx.coroutines.delay(1000); s.refresh() } }
     return s
 }
 
-/** Test dictation: record a few words and see the text Taskdesk makes of them, the same path as the mic in the reply box. */
+/** Test dictation: record a few words and see the text Taskdesk makes of them, the same path as the mic in the reply box,
+ *  with the details the web shows: the text before the clean-up, the engine, the language and how long each part took. */
 @Composable
-internal fun TestDictationRow(test: (suspend (ByteArray) -> String)?, offline: Boolean) {
+internal fun TestDictationRow(test: (suspend (ByteArray) -> SpeechTestResult)?, offline: Boolean, cleanup: Boolean = true) {
     val ctx = LocalContext.current
+    val p = LocalPalette.current
     val scope = rememberCoroutineScope()
     var recorder by remember { mutableStateOf<Recorder?>(null) }
     var working by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<Note?>(null) }
-    fun start() { val r = Recorder(); if (r.start()) { recorder = r; result = null } else result = Note(false, tr("The microphone is not available.")) }
+    var result by remember { mutableStateOf<SpeechTestResult?>(null) }
+    var error by remember { mutableStateOf<Note?>(null) }
+    fun start() { val r = Recorder(); if (r.start()) { recorder = r; result = null; error = null } else error = Note(false, tr("The microphone is not available.")) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) start() }
     fun stop() {
         val wav = recorder?.stop()
         recorder = null
-        if (wav == null) { result = Note(false, tr("(no text)")); return }
+        if (wav == null) { error = Note(false, tr("Nothing heard. Speak a little louder or check the microphone.")); return }
         working = true
         scope.launch {
-            result = runCatching { test?.invoke(wav).orEmpty() }
-                .map { Note(true, it.ifBlank { tr("(no text)") }) }
-                .getOrElse { Note(false, it.message ?: tr("Did not work")) }
+            runCatching { test?.invoke(wav) }
+                .onSuccess { result = it; error = null }
+                .onFailure { error = Note(false, it.message ?: tr("Did not work")) }
             working = false
         }
     }
@@ -321,43 +359,30 @@ internal fun TestDictationRow(test: (suspend (ByteArray) -> String)?, offline: B
         else ask.launch(Manifest.permission.RECORD_AUDIO)
     }
     if (recording) SetFoot(tr("Speak now, then press Stop."))
-    NoteRow(result)
-}
-
-/** Languages: the ones you speak. None picked: only the app's language; several: Taskdesk detects which one you speak. */
-@Composable
-internal fun LanguagesRow(s: SpeechSettings, offline: Boolean) {
-    val scope = rememberCoroutineScope()
-    var open by remember { mutableStateOf(false) }
-    val app = s.state?.appLanguage ?: if (I18n.lang == Lang.DE) "de" else "en"
-    val mine = s.prefs.languages.ifEmpty { listOf(app) }
-    val locale = if (I18n.lang == Lang.DE) java.util.Locale.GERMAN else java.util.Locale.ENGLISH
-    fun nameOf(code: String) = java.util.Locale(code).getDisplayLanguage(locale).ifBlank { code }.replaceFirstChar { it.uppercase() }
-    fun set(next: List<String>) {
-        val stored = if (next.size == 1 && next[0] == app) emptyList() else next
-        scope.launch { s.put(mapOf("languages" to stored, "language" to "auto"), s.prefs.copy(languages = stored)) }
-    }
-    Box {
-        SettingsRow(tr(SettingsTree.Voice.LANGUAGES), value = mine.joinToString(", ") { nameOf(it) }, enabled = s.ready && !offline, chevron = false) { open = true }
-        DropdownMenu(open, onDismissRequest = { open = false }, modifier = Modifier.align(Alignment.TopEnd)) {
-            (mine + LANGUAGE_CHOICES.filter { it !in mine }).forEach { code ->
-                val on = code in mine
-                DropdownMenuItem(
-                    text = { Text(nameOf(code), fontWeight = if (on) FontWeight.SemiBold else null) },
-                    leadingIcon = { if (on) Icon(Icons.Filled.Check, null, Modifier.size(18.dp)) else Box(Modifier.size(18.dp)) },
-                    // The last language stays: dictation needs one.
-                    onClick = { if (!on) set(mine + code) else if (mine.size > 1) set(mine - code) },
-                )
+    NoteRow(error)
+    result?.let { r ->
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Text(r.text.ifBlank { r.raw.ifBlank { tr("(no text)") } }, color = p.ink)
+            if (cleanup && r.raw.isNotBlank() && r.text.trim() != r.raw.trim()) {
+                Text(tr("Before the clean-up:") + " " + r.raw, style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.padding(top = 4.dp))
             }
+            Text(SpeechRules.testMeta(r, cleanup), style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.padding(top = 4.dp))
         }
     }
+}
+
+/** Languages: the ones you speak. None picked: only the app's language; several: Taskdesk detects which one you speak.
+ *  The row opens [LanguagesPage], which searches every language the speech engines know. */
+@Composable
+internal fun LanguagesRow(s: SpeechSettings, offline: Boolean, open: () -> Unit) {
+    val app = s.state?.appLanguage ?: if (I18n.lang == Lang.DE) "de" else "en"
+    val mine = s.prefs.languages.ifEmpty { listOf(app) }
+    SettingsRow(tr(SettingsTree.Voice.LANGUAGES), value = mine.joinToString(", ") { LanguageAdd.nameOf(it) }, enabled = s.ready && !offline, chevron = true, onClick = open)
     SetFoot(
-        if (mine.size == 1) tr("Always transcribed as {lang}. Add a language if you also speak another one.", "lang" to nameOf(mine[0]))
+        if (mine.size == 1) tr("Always transcribed as {lang}. Add a language if you also speak another one.", "lang" to LanguageAdd.nameOf(mine[0]))
         else tr("Taskdesk detects which of these languages you speak."),
     )
 }
-
-private val LANGUAGE_CHOICES = listOf("en", "de", "fr", "es", "it", "pt", "nl", "pl", "tr", "ru", "uk", "cs", "sv", "da", "no", "fi", "el", "hu", "ro", "bg", "hr", "sk", "sl", "ja", "ko", "zh", "ar", "he", "hi", "id", "vi", "th")
 
 /** Your dictionary: names and terms to spell your way; words corrected after dictating are added by Taskdesk itself. */
 @Composable

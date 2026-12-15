@@ -666,16 +666,19 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
   const rec = useRef<Recorder | null>(null);
   useEffect(() => () => rec.current?.cancel(), []);
   const start = async () => {
+    if (rec.current) return;
     setResult(null);
     setError(null);
     setLevels([]);
     const r = new Recorder((l) => setLevels((x) => [...x.slice(-71), l]));
+    // Before the mic opens: leaving the page cancels it then too.
+    rec.current = r;
     try {
       await r.start();
     } catch (e) {
+      rec.current = null;
       return setError(micErrorHere(e, tr));
     }
-    rec.current = r;
     setStarted(Date.now());
     setNow(Date.now());
     setState("recording");

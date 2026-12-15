@@ -37,10 +37,8 @@ wait_for_map() {
   return 1
 }
 
-tap_card() {
-  dump_ui
-  local x y
-  read -r x y < <(python3 - "$out/ui.xml" "$1" <<'PYMAP'
+card_center() {
+  python3 - "$out/ui.xml" "$1" <<'PYMAP'
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -51,10 +49,23 @@ for node in ET.parse(sys.argv[1]).iter("node"):
         print((left + right) // 2, (top + bottom) // 2)
         break
 else:
-    sys.exit(f"Map card not found: {sys.argv[2]}")
+    sys.exit(1)
 PYMAP
-  )
-  adb shell input tap "$x" "$y"
+}
+
+tap_card() {
+  # uiautomator sometimes returns an empty tree ("null root node"): dump again until the card is there.
+  local at x y
+  for _ in $(seq 1 10); do
+    if dump_ui && at=$(card_center "$1" 2>/dev/null); then
+      read -r x y <<<"$at"
+      adb shell input tap "$x" "$y"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "Map card not found: $1" >&2
+  return 1
 }
 
 show_details() {

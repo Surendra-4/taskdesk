@@ -19,7 +19,7 @@ used 2, 1 and 2 times; only 21 % of to-dos get ticked while open to-dos blocked 
 | The agent's done card | **Done** (never "Finished") |
 | The agent's answers to the person's questions | plain chat messages (no panel, no sheet) |
 | Open to-dos of done cards, across tasks | **Your to-dos** |
-| Split / merge / move / Mac cards | **Taskdesk suggests** |
+| Split / merge / move / computer cards | **Taskdesk suggests** |
 
 ## Web and desktop app: one stream
 
@@ -53,7 +53,7 @@ happened. There is no pinned dock and no Questions column: the open card is the 
   to it; no row of key hints (E, H, J/K, ? are in the header's tooltips and the ? help). Open, its placeholder is
   "Your answer…" while a question card is open.
 - **Web task header:** title, folder (and branch) as quiet text, then Next (J/K), Later (H), Archive (E), a ⋯ menu
-  (terminal T, Open in Claude Code, server browser ⇧B, Rename) and the details panel (⌘\). The details
+  (terminal T, export M, Rename; the side panel has its own header button, ⇧⌘\) and the details panel (⌘\). The details
   panel: the task's summary (only when it says more than the title), subagents, Outputs (filters only when two kinds
   have items), Details (folder, branch, connectors with the folder rule in the tip, model, place).
 - The cards themselves (options, option + note, Explain, multi, commands, reminders, the done card's steps and Archive)
@@ -65,7 +65,7 @@ A task has at most **one open card of its agent** (a decision stack is not such 
 closes it ("Replaced by a newer card.", `tools.ts`) and tells the agent, whose instructions say to put everything that
 still needs the person on the one new card. A done card closes open questions too. No client has tabs for several
 questions. "Taskdesk suggests" cards (merge, split, move,
-Mac) are the app's own and wait behind an open question.
+computer) are the app's own and wait behind an open question.
 
 A card also closes when the person answers it: an option, its field, or any message from the reply box while it is
 open, also a side question ("What are the options again?"). The card goes off the screen and the agent decides whether
@@ -338,10 +338,13 @@ alert (iPhone) or a toast (web).
 
 ## 7. Limit row
 
-A task that waits for a usage limit or an expired Claude login (`pending: "limit"`, `limitLogin`) shows one row at the
-end of the chat, on the web and the iPhone: "The Claude account hit its usage limit. Switch the account and the task
-goes on." with **Switch account**, or "The Claude login expired. Sign in again (or switch the account), then reply to
-go on." with **Sign in again**. The web opens ⇧A; the iPhone opens its account list: "Use this account" puts it first
+A task that waits for a usage limit, an expired Claude login, a failed turn or a removed provider (`pending: "limit"`,
+with `limitLogin`, `limitFailed` or `limitRemoved`) shows one row at the end of the chat, on the web and in the phone
+apps: "The Claude account hit its usage limit. Switch the account and the task goes on." with **Switch account**, or
+"The Claude login expired. Sign in again (or switch the account), then reply to go on." with **Sign in again**. After a
+failed turn it says "{provider} could not finish the turn. Taskdesk goes on when another subscription has room." and
+the task list row shows "!" and "Turn failed"; for a removed provider "{provider} was removed. Pick another model to go
+on." and the row keeps the gauge with "No model". The web opens ⇧A; the phone apps open their account list: "Use this account" puts it first
 (`POST /api/accounts/switch`), "Sign in again" on a rejected login starts Taskdesk's automatic re-login
 (`POST /api/accounts/:id/relogin`, shared server). These two are the only account changes the phone may make
 (`allowed` in `server/mobile.ts`).

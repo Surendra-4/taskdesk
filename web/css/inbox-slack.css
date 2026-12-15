@@ -1,7 +1,7 @@
 /* inbox-slack: loaded after styles.css (main.tsx imports every file in web/css). */
 /* A Slack conversation in the Inbox, like Slack (web/SlackBody.tsx, docs/inbox.md "Reading Slack"). */
 .sl-place { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; font-size: var(--fs-sm); color: var(--ink-muted); min-width: 0; }
-.sl-place > span:first-of-type { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-place-name { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 img.sl-av { object-fit: cover; border-radius: var(--radius-sm); background: var(--surface-hover); }
 .sl-msg .ib-macts { opacity: 0; transition: opacity 120ms; }
 .sl-msg:hover .ib-macts, .sl-msg .ib-macts:focus-within { opacity: 1; }
@@ -89,7 +89,7 @@ img.sl-av { object-fit: cover; border-radius: var(--radius-sm); background: var(
   border-radius: var(--radius-xs);
   width: 30%;
 }
-.sl-wait-lines span + span {
+.sl-wait-lines > span:not(:first-child) {
   width: 75%;
 }
 .sl-wait-av,

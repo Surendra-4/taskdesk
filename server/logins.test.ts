@@ -162,6 +162,9 @@ test('levels: a phone sign-in asks you (or is off), every other connector fills 
   assert.deepEqual(by, { 'google-home': 'never', 'microsoft-home': 'approval', bank: 'never', code: 'never' });
   // Off needs nobody; the phone-held one still in use waits for its sign-in again on the server.
   assert.deepEqual(s.broken.map((b) => [b.id, b.reason]), [['connector:microsoft-home', 'Sign in again on the server']]);
+  // Microsoft signs in again with a code (every app shows it), Google on its page.
+  const how = Object.fromEntries(s.connectors.map((c) => [c.name, [c.canLogin, c.codeLogin ?? false]]));
+  assert.deepEqual(how, { 'google-home': [true, false], 'microsoft-home': [false, true], bank: [true, false], code: [false, false] });
 });
 
 test('summarize: a Google account the kit keeps is broken when signed out, with "Sign in again" and its end', () => {

@@ -1,4 +1,4 @@
-// ⇧M: which connectors (MCP servers) the sessions in a folder get. Each session starts its own copy of every local
+// ⇧M: which connectors (MCP servers) the chats in a folder get. Each session starts its own copy of every local
 // connector, so a folder that gets only what it needs saves memory.
 import { useEffect, useId, useState } from 'react';
 import { api, type ConnectorSettings, type McpRule } from './api.ts';
@@ -24,7 +24,7 @@ function Chips({ all, on, onToggle }: { all: ConnectorSettings['servers']; on: s
       {all.map((s) => (
         <Chip on={on.includes(s.name)}
           key={s.name}
-          title={s.local ? tr('{name}: runs on {where}, one process per session', { name: s.name, where: tr(here()) }) : tr('{name}: remote, no process on {where}', { name: s.name, where: tr(here()) })}
+          title={s.local ? tr('{name}: runs on {where}, one process per chat', { name: s.name, where: tr(here()) }) : tr('{name}: remote, no process on {where}', { name: s.name, where: tr(here()) })}
           onClick={() => onToggle(s.name)}>
           {on.includes(s.name) && <I.check />}
           {s.name}
@@ -167,7 +167,7 @@ export function Connectors({
 
   // Instant: closes and says so at once; the save runs in the background, a failure is flashed.
   const save = () => {
-    onSaved(tr('Connectors saved. Sessions use them from their next turn.'));
+    onSaved(tr('Connectors saved. Chats use them from their next turn.'));
     api
       .saveConnectors({ rules: rules.filter((r) => r.folder.trim()), default: def })
       .catch((e) => onSaved(tr('Could not save the connectors: {error}', { error: (e as Error).message })));

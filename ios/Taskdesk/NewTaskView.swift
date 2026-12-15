@@ -401,7 +401,7 @@ struct SettingsFlash: View {
 struct SettingsView: View {
     @EnvironmentObject var store: Store
     @AppStorage(Store.autoNextKey) private var autoNext = false
-    /// Settings › Sessions. `-demoBehavior 1` opens it (screenshots).
+    /// Settings › Chats. `-demoBehavior 1` opens it (screenshots).
     @State private var showBehavior = UserDefaults.standard.bool(forKey: "demoBehavior")
     /// Settings › Environments (the map). `-demoEnvironments 1` opens it (screenshots).
     @State private var showEnvironments = UserDefaults.standard.bool(forKey: "demoEnvironments")
@@ -791,7 +791,7 @@ struct AppView: View {
     }
 }
 
-/// Settings › Sessions: how the task list, Needs you and new tasks act, on one page. Its groups and rows are the spec's
+/// Settings › Chats: how the task list, Needs you and new tasks act, on one page. Its groups and rows are the spec's
 /// (SettingsTree.Behavior, web/settings.cases.json); a new switch of that kind goes here and into the spec. How this
 /// phone itself feels (screen, touch, links) is Settings › App.
 struct BehaviorView: View {
@@ -821,7 +821,7 @@ struct BehaviorView: View {
                     }
                 }
             } header: { Text(tr(B.taskList)) } footer: {
-                Text(chipError ?? tr("Working: its own chip next to Needs you. Bots: off hides them for you, your Bots keep waking up. Only my sessions: no Mine / Everyone switch. On all your devices."))
+                Text(chipError ?? tr("Working: its own chip next to Needs you. Bots: off hides them for you, your Bots keep waking up. Only my chats: no Mine / Everyone switch. On all your devices."))
             }
             Section {
                 if personal != nil {
@@ -918,17 +918,19 @@ struct BehaviorView: View {
 }
 
 /// Settings › Voice: the Voice input switch (on all the person's devices), then who makes the final text of a dictation
-/// and the quick preview while you speak (both this phone's own), the languages, the dictionary and the snippets.
+/// (this phone's Apple speech to text, or the server's speech service as on the web: VoiceSpeech.swift), a test with
+/// its details, the languages, the quick preview while you speak (this phone's own), the dictionary, the snippets and
+/// Advanced.
 struct VoiceView: View {
     @EnvironmentObject var store: Store
     @ObservedObject private var liveText = LiveText.shared
     @AppStorage(SpeechToText.key) private var speechToText = SpeechToText.standard
-    /// The person's languages, dictionary and snippets on the server (GET /api/speech/prefs).
-    @State private var prefs: DictationPrefs.Prefs?
-    @State private var appLanguage = "en"
-    @State private var loadError: String?
+    /// The person's choices and the server's speech service (GET /api/speech; /api/speech/prefs on an older server).
+    @StateObject private var speech = VoiceSpeech()
     @State private var voiceError: String?
+    @State private var askGemini: SpeechStatus.Cloud?
     private typealias V = SettingsTree.Voice
+    private var onDevice: Bool { speechToText == SpeechToText.device && SpeechToText.deviceAvailable }
 
     var body: some View {
         Form {
@@ -937,40 +939,58 @@ struct VoiceView: View {
                     Toggle(tr(V.voiceInput), isOn: Binding(get: { store.me?.voice != false }, set: { on in Task { await setVoice(on: on) } }))
                         .tint(Palette.live)
                 }
-                Picker(tr(V.transcribeWith), selection: $speechToText) {
-                    Text(Host.isServer ? tr("Taskdesk (server)") : tr("Taskdesk (your computer)")).tag(SpeechToText.taskdesk)
-                    Text(SpeechToText.deviceAvailable ? tr("This {device} (Apple, on device)", ["device": Device.name]) : tr("This {device} · Needs iOS 26", ["device": Device.name])).tag(SpeechToText.device)
-                }
-                .disabled(!SpeechToText.deviceAvailable)
-                DictationTestRow()
-                if prefs != nil {
+                if speech.status != nil {
                     NavigationLink {
-                        DictationLanguagesView(appLanguage: appLanguage, languages: Binding(get: { prefs?.languages ?? [] }, set: { prefs?.languages = $0 }))
+                        SpeechServiceView(speech: speech)
                     } label: {
-                        LabeledContent(tr(V.languages), value: DictationLanguagesView.summary(prefs?.languages ?? [], app: appLanguage))
+                        LabeledContent(tr(V.transcribeWith), value: onDevice ? tr("This {device} (Apple, on device)", ["device": Device.name]) : speech.summary)
+                    }
+                    if !onDevice && speech.recommend { SpeechRecommend(speech: speech, pick: useGemini).font(.footnote).foregroundStyle(.secondary) }
+                } else {
+                    Picker(tr(V.transcribeWith), selection: $speechToText) {
+                        Text(Host.isServer ? tr("Taskdesk (server)") : tr("Taskdesk (your computer)")).tag(SpeechToText.taskdesk)
+                        Text(SpeechToText.deviceAvailable ? tr("This {device} (Apple, on device)", ["device": Device.name]) : tr("This {device} · Needs iOS 26", ["device": Device.name])).tag(SpeechToText.device)
+                    }
+                    .disabled(!SpeechToText.deviceAvailable)
+                }
+                DictationTestRow(cleanup: speech.prefs?.cleanup?.on ?? true)
+                if let prefs = speech.prefs {
+                    NavigationLink {
+                        DictationLanguagesView(appLanguage: speech.appLanguage, offered: speech.offered(prefs.languages), languages: Binding(get: { speech.prefs?.languages ?? [] }, set: { speech.prefs?.languages = $0 }))
+                    } label: {
+                        LabeledContent(tr(V.languages), value: DictationLanguagesView.summary(prefs.languages, app: speech.appLanguage))
                     }
                 }
                 Picker(tr(V.liveText), selection: $liveText.language) { ForEach(LiveText.languages, id: \.id) { Text($0.name).tag($0.id) } }
             } footer: {
-                Text(voiceError ?? loadError ?? note)
+                Text(voiceError ?? speech.error ?? [onDevice ? nil : speech.alert, note].compactMap { $0 }.joined(separator: "\n\n"))
             }
-            if prefs != nil {
-                DictionarySection(words: Binding(get: { prefs?.words ?? [] }, set: { prefs?.words = $0 }))
-                SnippetsSection(snippets: Binding(get: { prefs?.snippets ?? [] }, set: { prefs?.snippets = $0 }))
+            if speech.prefs != nil {
+                DictionarySection(words: Binding(get: { speech.prefs?.words ?? [] }, set: { speech.prefs?.words = $0 }))
+                SnippetsSection(snippets: Binding(get: { speech.prefs?.snippets ?? [] }, set: { speech.prefs?.snippets = $0 }))
+                VoiceAdvancedSection(speech: speech)
             }
         }
         .navigationTitle(tr(SettingsTree.entry("voice").key))
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            guard let api = store.api else { return }
-            do {
-                let p = try await api.dictationPrefs()
-                prefs = p.prefs
-                appLanguage = p.appLanguage
-            } catch {
-                loadError = error.localizedDescription
+        .task { await speech.load(store.api) }
+        .onDisappear { speech.stop() }
+        .sheet(item: $askGemini) { c in
+            SpeechKeySheet(cloud: c, url: "", picking: true) { text in
+                speech.note = text
+                speechToText = SpeechToText.taskdesk
+                Task { await speech.save(["engine": "cloud", "cloud": ["provider": c.id]]) }
             }
+            .environmentObject(store)
         }
+    }
+
+    /// "Use Gemini": its key first when it has none (the switch happens once the key works), else switch at once.
+    private func useGemini() {
+        guard let s = speech.status, let c = s.cloud.first(where: { $0.id == VoiceSpeech.recommendedCloud }) else { return }
+        if !c.hasKey && s.keysHere { askGemini = c; return }
+        speechToText = SpeechToText.taskdesk
+        Task { await speech.save(["engine": "cloud", "cloud": ["provider": c.id]]) }
     }
 
     /// The footer: what each row does, and the scope.

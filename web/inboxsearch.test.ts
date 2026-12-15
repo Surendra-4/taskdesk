@@ -91,6 +91,16 @@ test("matchThread: -from:, -to:, -subject:, -in:later keep their negation", () =
   assert.ok(matchThread(th("d", { state: "done" }), parseSearch("-in:later"), now));
 });
 
+test("matchThread: a domain in from:/to: matches the address's own domain, not lookalikes", () => {
+  const from = (addr: string) => th(addr, { people: ["Example"], messages: [{ id: "1", from: "Example", addr, at: now, text: "hi", to: `Tim <tim@${addr.split("@")[1]}>` }] });
+  for (const q of ["from:example.com", "to:example.com"]) {
+    assert.ok(matchThread(from("news@example.com"), parseSearch(q), now));
+    assert.ok(matchThread(from("news@mail.example.com"), parseSearch(q), now));
+    assert.ok(!matchThread(from("news@evil-example.com"), parseSearch(q), now), q); // private-scan: allow made-up lookalike domain
+    assert.ok(!matchThread(from("news@example.com.attacker.net"), parseSearch(q), now), q); // private-scan: allow made-up lookalike domain
+  }
+});
+
 test("searchThreads: every view, newest first", () => {
   const list = [th("old", { lastAt: now - 5000 }), th("done", { state: "done", lastAt: now - 100 }), th("later", { snoozeUntil: now + 1, lastAt: now - 50 }), th("other", { subject: "Lunch", messages: [] , people: ["Bob"] })];
   assert.deepEqual(searchThreads(list, "price", now).map((t) => t.id), ["later", "done", "old"]);

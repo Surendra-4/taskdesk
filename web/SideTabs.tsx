@@ -1,5 +1,7 @@
-// Side chats (web/sidechats.ts): the tab strip above the chat of a task that has them. The first tab is the main chat;
-// a click opens a chat, + opens a new side chat (N), × archives one (E on its chat). ⇧← / ⇧→ move between the tabs.
+// Side chats (web/sidechats.ts): the tab strip of a task's chats. On a phone it stands above the chat, its first tab
+// the main chat. On a wide screen it stands on top of the side panel's Side chat tab, without the main chat (it shows
+// beside it): one tab per side chat. A click opens a chat, + opens a new side chat (N), × archives one (E on its chat).
+// ⇧← / ⇧→ move between the tabs.
 // Each tab shows its chat's state with the sidebar's row mark (working, needs you, done, error).
 import type { Task } from "./api.ts";
 import { needsYou, viewOf } from "./view.ts";
@@ -17,7 +19,7 @@ const tabMark = (t: Task): RowMarkKind | null => {
   return mark === "question" && !t.asking && t.pending === "reply" ? "done" : mark;
 };
 
-type Props = { main: Task; sides: Task[]; current: string; onOpen: (id: string) => void; onNew?: () => void; onClose: (t: Task) => void };
+type Props = { main?: Task; sides: Task[]; current: string; onOpen: (id: string) => void; onNew?: () => void; onClose: (t: Task) => void };
 
 export function SideTabs({ main, sides, current, onOpen, onNew, onClose }: Props) {
   const tr = useT();
@@ -37,7 +39,7 @@ export function SideTabs({ main, sides, current, onOpen, onNew, onClose }: Props
   };
   return (
     <div className="side-tabs" role="tablist" aria-label={tr("Chats of this task")}>
-      {tab(main, false)}
+      {main && tab(main, false)}
       {sides.map((s) => tab(s, true))}
       {onNew && (
         <IconButton size="sm" className="side-tab-new" onClick={onNew} tip={tr("New side chat · N")} label={tr("New side chat")}>

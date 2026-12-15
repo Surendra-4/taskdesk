@@ -139,16 +139,6 @@ export function providerCan(id: string | undefined, cap: Exclude<keyof EngineCap
   return p.caps ? p.caps[cap] : p.engine === 'claude';
 }
 
-/** Interactive CLI name for "Open in …" (null when the engine has no interactive terminal resume). */
-export function providerCliName(id: string | undefined): string | null {
-  const p = cache.providers.find((x) => x.id === (id || 'claude'));
-  const eng = p?.engine ?? ((id || 'claude') === 'claude' ? 'claude' : null);
-  if (eng === 'claude') return 'Claude Code';
-  if (eng === 'codex') return 'Codex';
-  if (eng === 'antigravity') return 'Antigravity';
-  return null;
-}
-
 /** The cached models, providers, label helpers, and the default for new tasks (null only before first load). */
 export function useModels() {
   const [, tick] = useState(0);

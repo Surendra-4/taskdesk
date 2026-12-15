@@ -1,6 +1,8 @@
 // Right-hand details panel: the task's summary (when it says more than the title), running subagents, everything the
 // session made (artifacts, links, media, files), the context and the environment (place, folder, branch, model). The
 // lower sections fold and move (panelorder.ts).
+import { perEvent } from './evcache.ts';
+import { keyText } from './keys.ts';
 import { type ReactElement, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { record } from './undo.ts';
 import { api, type ChatEvent, type GitInfo, type LinearIssue, type Link, type Subagent, type Task } from './api.ts';
@@ -15,7 +17,7 @@ import { isMine } from './team.ts';
 import { JobButtons, pausedTip } from './jobs.tsx';
 import { ArtifactsPanel } from './Artifacts.tsx';
 import { WorkPanel } from './WorkList.tsx';
-import { planOf, showPlan } from './plan.ts';
+import { planOfList, showPlan } from './plan.ts';
 import { StepsPanel } from './Steps.tsx';
 import { t, uiLocale, useT } from './i18n.ts';
 import { cronText } from './cron.ts';
@@ -184,14 +186,11 @@ type Output = { key: string; kind: OutKind; label: string; url?: string; path?: 
 
 const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 
-/** Every artifact, link, media file and changed file of the session, in the order they first came up. */
-function collectOutputs(events: ChatEvent[]): Output[] {
-  const out = new Map<string, Output>();
-  const put = (o: Output, label?: string) => {
-    const old = out.get(o.key);
-    if (!old) out.set(o.key, o);
-    else if (label && !old.label) old.label = label;
-  };
+/** What one event adds to the outputs (`label`: a label for an output that came up without one). Cached per event: the
+ *  URL scan of every message is the costly part, and a long chat has thousands. */
+type Found = { o: Output; label?: string } | { edit: string; at: number; added: number; removed: number };
+const foundIn = perEvent((ev: ChatEvent): Found[] => {
+  const found: Found[] = [];
   const addUrl = (url: string, label: string, at: number) => {
     let clean = url.replace(/[.,;:]+$/, '');
     const pr = clean.match(PR_RE);
@@ -199,28 +198,39 @@ function collectOutputs(events: ChatEvent[]): Output[] {
     if (clean.startsWith('file://')) {
       const path = safeDecode(clean.slice(7));
       const name = path.split('/').pop() ?? path;
-      put({ key: `f:${path}`, kind: MEDIA_RE.test(path) ? 'media' : 'doc', label: label || name, path, at }, label);
+      found.push({ o: { key: `f:${path}`, kind: MEDIA_RE.test(path) ? 'media' : 'doc', label: label || name, path, at }, label });
       return;
     }
     if (LOCAL_RE.test(clean) && clean.includes('/media?path=')) return;
     const kind: OutKind = isArtifact(clean) ? 'artifact' : PR_RE.test(clean) ? 'pr' : LOCAL_RE.test(clean) ? 'local' : 'link';
-    put({ key: clean, kind, label, url: clean, at }, label);
+    found.push({ o: { key: clean, kind, label, url: clean, at }, label });
   };
   const scan = (text: string | undefined, at: number) => {
     for (const m of (text ?? '').matchAll(URL_RE)) addUrl(m[2] ?? m[3], m[1] ?? '', at);
   };
+  if (ev.kind === 'ask' || ev.kind === 'done') {
+    for (const l of ev.links) addUrl(l.url, l.label, ev.at);
+    for (const path of ev.media ?? []) found.push({ o: { key: `f:${path}`, kind: 'media', label: path.split('/').pop() ?? path, path, at: ev.at } });
+    scan(ev.kind === 'ask' ? `${ev.question}\n${ev.context ?? ''}` : ev.summary, ev.at);
+  } else if (ev.kind === 'assistant' || ev.kind === 'user') scan(ev.text, ev.at);
+  else if (ev.kind === 'tool' && ev.file && EDIT_TOOLS.includes(ev.name)) found.push({ edit: ev.file, at: ev.at, added: ev.added ?? 0, removed: ev.removed ?? 0 });
+  return found;
+});
+
+/** Every artifact, link, media file and changed file of the session, in the order they first came up. */
+function collectOutputs(events: ChatEvent[]): Output[] {
+  const out = new Map<string, Output>();
   for (const ev of events) {
-    if (ev.kind === 'ask' || ev.kind === 'done') {
-      for (const l of ev.links) addUrl(l.url, l.label, ev.at);
-      for (const path of ev.media ?? []) put({ key: `f:${path}`, kind: 'media', label: path.split('/').pop() ?? path, path, at: ev.at });
-      scan(ev.kind === 'ask' ? `${ev.question}\n${ev.context ?? ''}` : ev.summary, ev.at);
-    } else if (ev.kind === 'assistant' || ev.kind === 'user') scan(ev.text, ev.at);
-    else if (ev.kind === 'tool' && ev.file && EDIT_TOOLS.includes(ev.name)) {
-      const key = `e:${ev.file}`;
-      const f = out.get(key) ?? { key, kind: 'file' as const, label: ev.file.split('/').pop() ?? ev.file, path: ev.file, at: ev.at, added: 0, removed: 0 };
-      f.added = (f.added ?? 0) + (ev.added ?? 0);
-      f.removed = (f.removed ?? 0) + (ev.removed ?? 0);
-      out.set(key, f);
+    for (const f of foundIn(ev)) {
+      if ('edit' in f) {
+        const key = `e:${f.edit}`;
+        const old = out.get(key);
+        out.set(key, { key, kind: 'file', label: old?.label ?? f.edit.split('/').pop() ?? f.edit, path: f.edit, at: old?.at ?? f.at, added: (old?.added ?? 0) + f.added, removed: (old?.removed ?? 0) + f.removed });
+        continue;
+      }
+      const old = out.get(f.o.key);
+      if (!old) out.set(f.o.key, { ...f.o });
+      else if (f.label && !old.label) old.label = f.label;
     }
   }
   return [...out.values()].sort((a, b) => a.at - b.at);
@@ -435,11 +445,16 @@ function Movable({ sections }: { sections: Record<SectionId, ReactNode> }) {
     for (const id of order) {
       const h = refs.current[id]?.querySelector<HTMLElement>(':scope > section > h3');
       if (!h) continue;
-      h.tabIndex = 0;
-      h.setAttribute('role', 'button');
-      h.setAttribute('aria-expanded', String(!folded.includes(id)));
+      // Only what changed: this runs on every render (each live event), and every attribute written restyles the
+      // heading's siblings; outside the Mac the key observer (keys.ts) wrote the title back as "Alt+↑" each time too.
+      const set = (a: string, v: string) => {
+        if (h.getAttribute(a) !== v) h.setAttribute(a, v);
+      };
+      set('tabindex', '0');
+      set('role', 'button');
+      set('aria-expanded', String(!folded.includes(id)));
       // A title, not data-tip: the tooltip would take the ::after the chevron uses.
-      h.title = folded.includes(id) ? tr('Open (↵) · drag or ⌥↑ ⌥↓ to move') : tr('Fold (↵) · drag or ⌥↑ ⌥↓ to move');
+      set('title', keyText(folded.includes(id) ? tr('Open (↵) · drag or ⌥↑ ⌥↓ to move') : tr('Fold (↵) · drag or ⌥↑ ⌥↓ to move')));
     }
   });
   // True when the event is on the section's own heading, not on a control inside it.
@@ -529,7 +544,7 @@ export function JobsPanel({ task }: { task: Task }) {
 export function Panel({ task, events, info, onConnectors, onPreview, fullContext = false }: PanelProps) {
   const tr = useT();
   const outputs = useMemo(() => collectOutputs(events ?? []).reverse(), [events]);
-  const steps = useMemo(() => planOf(events ?? []), [events]);
+  const steps = useMemo(() => planOfList(events ?? []), [events]);
   const linear = useLinear(task.id, events?.length ?? 0);
   const [filter, setFilter] = useState('all');
   const kinds = FILTERS.find((f) => f.id === filter)?.kinds ?? [];
@@ -610,7 +625,7 @@ function Scheduled({ task }: { task: Task }) {
                 const t = window.prompt(tr('Name of this scheduled job'), j.title || schedTitle(j.prompt));
                 if (t !== null) (record(tr('Renamed the job “{name}”', { name: j.title || schedTitle(j.prompt) }), () => api.nameJob(task.id, j.id, j.title ?? '')), void api.nameJob(task.id, j.id, t));
               }}
-              title={[j.prompt, j.fresh ? tr('Each run is a short session of its own') : '', j.model ? tr('Model: {model}', { model: j.model }) : '', j.gate ? (j.skips ? tr('Gate: {gate} ({n} skipped)', { gate: j.gate, n: j.skips }) : tr('Gate: {gate}', { gate: j.gate })) : '', j.connectors?.length ? tr('Connectors: {list}', { list: j.connectors.join(', ') }) : '', j.tally ? tr('Since {date}: {checks} checks, {runs} runs, {quiet} quiet', { date: new Date(j.tally.since).toLocaleDateString(uiLocale()), checks: j.tally.checks, runs: j.tally.runs, quiet: j.tally.quiet }) : '', tr('Double-click to rename')].filter(Boolean).join('\n')}
+              title={[j.prompt, j.fresh ? tr('Each run is a short chat of its own') : '', j.model ? tr('Model: {model}', { model: j.model }) : '', j.gate ? (j.skips ? tr('Gate: {gate} ({n} skipped)', { gate: j.gate, n: j.skips }) : tr('Gate: {gate}', { gate: j.gate })) : '', j.connectors?.length ? tr('Connectors: {list}', { list: j.connectors.join(', ') }) : '', j.tally ? tr('Since {date}: {checks} checks, {runs} runs, {quiet} quiet', { date: new Date(j.tally.since).toLocaleDateString(uiLocale()), checks: j.tally.checks, runs: j.tally.runs, quiet: j.tally.quiet }) : '', tr('Double-click to rename')].filter(Boolean).join('\n')}
             >
               {j.title || schedTitle(j.prompt)}
             </div>

@@ -34,7 +34,7 @@ enum SettingsTree {
     static let profileSub = "" // i18n-ignore
 
     static let sections: [Entry] = [
-        Entry(id: "behavior", label: "Sessions", group: "Preferences", icon: "slider.horizontal.3"), // i18n-ignore
+        Entry(id: "behavior", label: "Chats", group: "Preferences", icon: "slider.horizontal.3"), // i18n-ignore
         Entry(id: "notifications", label: "Notifications", group: "Preferences", icon: "bell"), // i18n-ignore
         Entry(id: "voice", label: "Voice", group: "Preferences", icon: "mic"), // i18n-ignore
         Entry(id: "app", label: "App", group: "Preferences", icon: "square.grid.2x2"), // i18n-ignore
@@ -73,21 +73,21 @@ enum SettingsTree {
         ]
     }
 
-    /// Settings › Sessions (`BehaviorView`): how the task list, Needs you and new tasks act. The Inbox and Bring in
+    /// Settings › Chats (`BehaviorView`): how the task list, Needs you and new tasks act. The Inbox and Bring in
     /// sessions blocks are the computer's (web only).
     enum Behavior {
-        static let taskList = "Session list" // i18n-ignore
-        static let workingSeparately = "Working sessions in their own tab" // i18n-ignore
+        static let taskList = "Chat list" // i18n-ignore
+        static let workingSeparately = "Working chats in their own tab" // i18n-ignore
         static let showBots = "Show Bots" // i18n-ignore
-        static let onlyMine = "Only my sessions" // i18n-ignore
+        static let onlyMine = "Only my chats" // i18n-ignore
         static let needsYou = "Needs you" // i18n-ignore
         static let sortByUrgency = "Sort by urgency" // i18n-ignore
-        static let nextTask = "Open the next session after a decision" // i18n-ignore
+        static let nextTask = "Open the next chat after a decision" // i18n-ignore
         static let quietFyi = "Scheduled runs decide what needs you" // i18n-ignore
-        static let newTasks = "New sessions" // i18n-ignore
+        static let newTasks = "New chats" // i18n-ignore
         static let defaultFolder = "Default folder" // i18n-ignore
-        static let sameTask = "Follow-ups in the same session" // i18n-ignore
-        static let namesInAppLanguage = "Session names in the app's language" // i18n-ignore
+        static let sameTask = "Follow-ups in the same chat" // i18n-ignore
+        static let namesInAppLanguage = "Chat names in the app's language" // i18n-ignore
         static let groups = [
             Group(title: taskList, rows: [workingSeparately, showBots, onlyMine]),
             Group(title: needsYou, rows: [sortByUrgency, nextTask, quietFyi]),
@@ -114,10 +114,16 @@ enum SettingsTree {
         static let liveText = "Live text" // i18n-ignore
         static let dictionary = "Your dictionary" // i18n-ignore
         static let snippets = "Your snippets" // i18n-ignore
+        static let advanced = "Advanced" // i18n-ignore
+        static let skipSilence = "Skip silence" // i18n-ignore
+        static let removeFillers = "Remove filler words" // i18n-ignore
+        static let cleanup = "Clean up transcripts" // i18n-ignore
+        static let cleanupModel = "Clean-up model" // i18n-ignore
         static let groups = [
             Group(title: "", rows: [voiceInput, transcribeWith, test, languages, liveText]),
             Group(title: dictionary, rows: []),
             Group(title: snippets, rows: []),
+            Group(title: advanced, rows: [skipSilence, removeFillers, cleanup, cleanupModel]),
         ]
     }
 
@@ -244,7 +250,7 @@ enum SettingsTree {
 
     /// Settings › Your computer (`MacView`): the computer (Computer use, Import, Closing), Security, then the phone's own
     /// blocks (the computer's requests this phone approves with Approve commands first, and its access now) and the
-    /// Command history. This computer (keep awake, private sessions) is the computer's own (web only).
+    /// Command history. This computer (keep awake, private chats) is the computer's own (web only).
     enum Mac {
         /// The Computer use module's own switch (agents use apps on the computer, Cua Driver).
         static let computerUse = "Computer use" // i18n-ignore
@@ -368,6 +374,7 @@ enum SettingsTree {
         static let liveView = "Live view" // i18n-ignore
         static let exits = "Network exit per site" // i18n-ignore
         static let signOut = "Sign out after each task" // i18n-ignore
+        /// On the child pages Network exit per site and Sign out after each task (not in the spec).
         static let addSite = "Add a site" // i18n-ignore
         /// On the child page Network exit per site (not in the spec, like the web's `browser-sites`).
         static let otherSites = "All other sites" // i18n-ignore
@@ -375,8 +382,7 @@ enum SettingsTree {
         static let yourChrome = "Your Chrome" // i18n-ignore
         static let retryBrowser = "Retry failed browser steps on my computer" // i18n-ignore
         static let groups = [
-            Group(title: "", rows: [liveView, exits]),
-            Group(title: signOut, rows: [addSite]),
+            Group(title: "", rows: [liveView, exits, signOut]),
             Group(title: yourChrome, rows: [yourChrome, retryBrowser]),
         ]
     }

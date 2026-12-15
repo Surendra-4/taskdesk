@@ -25,6 +25,17 @@ function mainWindowOptions(bounds, preload, platform = process.platform, icon = 
   };
 }
 
+/**
+ * Shows the main window on the whole screen. macOS draws the window under its hidden title bar, so the work area
+ * bounds fill it. Windows and Linux keep the system title bar and borders: setting the bounds to the work area
+ * leaves that chrome inside the bounds and the window not maximized, so maximize it instead.
+ */
+function showMainWindow(win, bounds, platform = process.platform) {
+  if (platform === 'darwin') win.setBounds(bounds);
+  else win.maximize();
+  win.show();
+}
+
 /** The window's color before its page draws: the `bg` token of design/tokens.json, light or dark as the system. */
 function windowBackground(dark) {
   return dark ? '#09090b' : '#ffffff';
@@ -36,4 +47,4 @@ function defaultIcon(platform) {
   return require('node:path').join(__dirname, '..', 'assets', platform === 'win32' ? 'Taskdesk.ico' : 'Taskdesk.png');
 }
 
-module.exports = { mainWindowOptions, windowBackground };
+module.exports = { mainWindowOptions, showMainWindow, windowBackground };

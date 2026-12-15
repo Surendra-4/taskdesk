@@ -86,4 +86,8 @@ test("proxyCss: remote url()s through Taskdesk, unknown ones emptied; matchLabel
   assert.deepEqual(matchLabels(all, "offen kun").map((l) => l.id), ["Label_1"]);
   assert.deepEqual(matchLabels(all, "").length, 2);
   assert.deepEqual(matchLabels([{ id: "a", name: "Contracts" }, { id: "b", name: "Travel" }], "tra").map((l) => l.id), ["b", "a"]);
+  const accented = [{ id: "f", name: "Facturación" }, { id: "m", name: "Kunden/Müller" }];
+  assert.deepEqual(matchLabels(accented, "facturacion").map((l) => l.id), ["f"], "typed without accents");
+  assert.deepEqual(matchLabels(accented, "FACTURACIÓN").map((l) => l.id), ["f"], "typed with accents");
+  assert.deepEqual(matchLabels(accented, "muller kun").map((l) => l.id), ["m"]);
 });

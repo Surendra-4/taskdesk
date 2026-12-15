@@ -73,6 +73,9 @@ export type ProviderStatus = Provider & {
   signIn?: string;
   /** The person may set the address (local servers, custom endpoints); fixed for OpenRouter, Codex, Antigravity. */
   editableUrl: boolean;
+  /** Places where its agent cannot run now, with the reason in words (the person's computer: not installed or signed
+   *  in there, agentready.ts). Missing: it can run wherever its engine may (`caps`). */
+  places?: Record<string, string>;
   ready: boolean;
   status: string;
   keyCommand?: string;

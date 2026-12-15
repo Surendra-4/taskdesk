@@ -27,6 +27,7 @@ import { listProviders, type Provider } from './providers.ts';
 import { modelFor } from './routes/accounts.ts';
 import { activity } from './activity.ts';
 import { addEvent, createTask, listTasks, ownSessionIds, updateTask, type CreatedBy, type Task } from './store.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export type Source = { id: string; name: string; computer: boolean; sessions: SessionMeta[]; error?: string };
 export type Pick = { from: string; engine: Engine; id: string };
@@ -143,7 +144,7 @@ async function importOne(person: string | null, pick: Pick, sources: Map<string,
   const run = provider ?? providerFor('claude') ?? listProviders()[0];
   const model = (await modelFor(run, undefined)) ?? '';
   const from = sources.get(pick.from) ?? (computer ? 'your computer' : 'this computer');
-  const task = createTask({ prompt: s.messages.find((m) => m.role === 'user')?.text ?? s.title, cwd, model, provider: run.id, title: s.title.slice(0, 90), ...(person ? { owner: person } : {}), ...(createdBy ? { createdBy } : {}) });
+  const task = createTask({ prompt: s.messages.find((m) => m.role === 'user')?.text ?? s.title, cwd, model, provider: run.id, title: clip(s.title, 90), ...(person ? { owner: person } : {}), ...(createdBy ? { createdBy } : {}) });
   const head = `Brought in from ${ENGINE_NAMES[pick.engine]} on ${from}${s.cut ? ` (its last ${s.messages.length} messages; ${s.cut} older ones stay in the session)` : ''}.`;
   activity(task.id, 'import', head);
   for (const m of s.messages) addEvent(task.id, m.role === 'user' ? { kind: 'user', text: m.text, by: 'person', mode: 'continue' } : { kind: 'assistant', text: m.text });

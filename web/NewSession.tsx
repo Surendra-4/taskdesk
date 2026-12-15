@@ -143,6 +143,8 @@ export function FolderPicker({ folders, current, onPick, onClose }: { folders: F
 export type NewTask = {
   task: Task;
   text: string;
+  /** Only an explicit pick. The optimistic task uses "~" for Automatic too. */
+  folder?: string;
   create: () => Promise<Task>;
   /** started with a voice message: its bubble shows at once */
   voice?: VoiceMeta;
@@ -157,8 +159,8 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
   const [draft] = useState(() => openDraft(read(NEW_FILES) ? [] : waiting, initialProject));
   const nextDraft = waiting.find((d) => d !== draft);
   const [prompt, setPrompt] = useState(draft.text);
-  // Every new task starts on "Automatic"; a folder picked here is for this task only.
-  const [cwdPicked, setCwd] = useState(AUTO_FOLDER);
+  // A folder belongs to this draft. The next new task still starts on Automatic.
+  const [cwdPicked, setCwd] = useState(draft.folder ?? AUTO_FOLDER);
   // Developer off: always the automatic folder.
   const cwd = developer ? cwdPicked : AUTO_FOLDER;
   const startProject = initialProject ?? draft.project;
@@ -200,6 +202,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
   const [canIncognito, setCanIncognito] = useState(() => getCaps().incognito);
   const [incognitoOn, setIncognitoOn] = useState(false);
   const incognito = incognitoOn && canIncognito;
+  const folder = !incognito && cwd !== AUTO_FOLDER ? cwd : undefined;
   const [privateError, setPrivateError] = useState<string | null>(null);
   // Follows the live connection (api.ts setViewOnly), so an "Offline" refusal goes once Taskdesk is back.
   const [viewOnly, setViewOnlyState] = useState(isViewOnly);
@@ -207,7 +210,8 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
     setViewOnlyState(isViewOnly());
     return onViewOnly(setViewOnlyState);
   }, []);
-  const error = shownError(privateError ?? draft.error, viewOnly, VIEW_ONLY);
+  const folderChecked = !!draft.folder && (draft.folder !== folder || info !== null);
+  const error = shownError(privateError ?? draft.error, viewOnly, VIEW_ONLY, folderChecked);
   const textRef = useRef<HTMLTextAreaElement>(null);
   // Enter or R on the New task page while its text field lost focus (App's key handler sends it).
   useEffect(() => {
@@ -233,17 +237,30 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
     // Confirm the person's default model (fast settings read, no slow provider checks).
     void syncDefaultModel();
   }, []);
-  useEffect(() => saveDraft(prompt, project), [prompt, project]);
+  useEffect(() => saveDraft(prompt, project, folder), [prompt, project, folder]);
   useEffect(() => {
     if (waiting.includes(draft)) onTake(draft);
   }, [draft, waiting, onTake]);
+  // Closing the picker also checks a folder picked again at the same path.
+  const pickingFolder = picker === 'folder';
   useEffect(() => {
-    if (!cwd || cwd === AUTO_FOLDER) return setInfo(null);
-    api
-      .folderInfo(cwd)
-      .then(setInfo)
-      .catch(() => setInfo(null));
-  }, [cwd]);
+    if (pickingFolder) return;
+    setInfo(null);
+    if (!folder) return;
+    let current = true;
+    const check = async () => {
+      const result = await api.folderInfo(folder).catch(() => null);
+      if (!current) return;
+      setInfo(result);
+      // The person may have switched away to restore the missing checkout.
+      if (!result?.exists) window.addEventListener('focus', check, { once: true });
+    };
+    void check();
+    return () => {
+      current = false;
+      window.removeEventListener('focus', check);
+    };
+  }, [folder, viewOnly, pickingFolder]);
 
   // The pickers open at the composer box (their frame), below it, as before.
   const composerRef = useRef<HTMLDivElement>(null);
@@ -383,12 +400,11 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
       write('last-place', placeId);
     }
     saveDraft();
+    const start = { task, text, folder, ...(project && !incognito ? { project, projectId } : {}) };
     if (take) {
       setPrompt('');
       onStart({
-        task,
-        text,
-        ...(project && !incognito ? { project, projectId } : {}),
+        ...start,
         voice: { id: 'local', seconds: take?.seconds ?? 0, state: 'pending', asText: true },
         // With Taskdesk transcribing, the service waits for the text (voiceText); with Apple Speech here, the app does.
         create: async () => {
@@ -401,7 +417,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
       });
       return;
     }
-    onStart({ task, text, ...(project && !incognito ? { project, projectId } : {}), create: async () => api.create({ ...body, prompt: await compose(text) }) });
+    onStart({ ...start, create: async () => api.create({ ...body, prompt: await compose(text) }) });
   };
 
   const submitRef = useRef(submit);
@@ -737,6 +753,7 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
                         models={models}
                         providers={providers}
                         incognito={incognito}
+                        place={place ?? undefined}
                         current={shownModel ?? AUTO_PICK}
                         auto
                         docked

@@ -159,3 +159,15 @@ test('readAll keeps the tabs of several instances and drops broken ones', () => 
   const raw = JSON.stringify({ t1: { tabs: ['preview', 'preview~2', 'files~3', 'preview~1', 'preview~x', 'bogus~2', 'file:a.md'], active: 'files~3', open: true } });
   assert.deepEqual(readAll(raw).get('t1'), { tabs: ['preview', 'preview~2', 'files~3', 'files'], active: 'files~3', open: true });
 });
+
+test('the Side chat tool has one tab only: "+" focuses it, never a second one; a stored chat~2 is dropped', () => {
+  const s = newTab(CLOSED, 'chat');
+  assert.deepEqual(s.tabs, ['chat']);
+  const again = newTab({ ...s, active: null }, 'chat');
+  assert.deepEqual(again.tabs, ['chat']);
+  assert.equal(again.active, 'chat');
+  assert.equal(nextInstance(s, 'browser'), 'browser');
+  const read = readAll(JSON.stringify([['t1', { tabs: ['chat', 'chat~2', 'files'], active: 'chat~2' }]]));
+  assert.deepEqual(read.get('t1')?.tabs, ['chat', 'files']);
+  assert.equal(read.get('t1')?.active, 'files');
+});

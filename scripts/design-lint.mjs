@@ -28,6 +28,10 @@
 //                   (Skeleton, Shimmer, <Button busy>; web/css/motion.css)
 //   loading-static  an un-animated loading state: <Suspense> with fallback={null}/false/empty element, or static
 //                   "Loading…" / "Checking…" / "Connecting…" / "Searching…" / "Starting…" text without Shimmer/Skeleton
+//   selector-slow   a CSS selector the browser must check against every element of a tag (or all of them) and that
+//                   marks their parents: a bare tag or `*` next to `+`/`~` (`span + span`, `> * + *`), or :nth-*/:*-of-type
+//                   on a compound without a class, id or attribute (`div:nth-child(2)`). Then every row added to a long
+//                   chat restyled all the other rows (~10-17 ms per live event); put a class on the element instead
 //   toggle-hover    a :hover rule on a toggle (.chip-btn, [aria-pressed]) that does not leave the pressed one out
 //                   (:not(.on) / :not([aria-pressed=true])): the hover face must never make an off toggle look on
 //
@@ -120,6 +124,32 @@ export function topRules(lines) {
   return out
 }
 
+const POSITIONAL = /:(?:nth-child|nth-last-child|nth-of-type|nth-last-of-type|first-of-type|last-of-type|only-of-type)\b/
+/** The compounds of one selector and the combinator before each (' ', '>', '+', '~'), outside parentheses. */
+function compounds(sel) {
+  const out = []
+  let cur = '', comb = '', depth = 0, pending = ''
+  const push = () => { if (cur.trim()) { out.push({ comb: pending || comb, text: cur.trim() }); comb = ''; pending = '' } cur = '' }
+  for (const ch of sel) {
+    if (ch === '(') depth++
+    if (ch === ')') depth--
+    if (depth === 0 && /[\s>+~]/.test(ch)) { if (cur.trim()) push(); if (ch !== ' ' && ch !== '\t' && ch !== '\n') pending = ch; else if (!pending) comb = ' '; continue }
+    cur += ch
+  }
+  push()
+  return out
+}
+/** A compound the browser can only look up by tag or not at all: no class, id or attribute (:is/:where count by their
+ *  contents; :not, :has and the positional pseudo-classes do not). */
+const keyless = (c) => !/[.#[]/.test(c.replace(/:(?:is|where)\(((?:[^()]|\([^()]*\))*)\)/g, ' $1 ').replace(/::?[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?/g, ''))
+/** Whether a selector list has a selector-slow part. */
+export function slowSelector(list) {
+  return list.split(',').some((sel) => {
+    const cs = compounds(sel)
+    return cs.some((c, i) => ((c.comb === '+' || c.comb === '~') && (keyless(c.text) || keyless(cs[i - 1]?.text ?? '*'))) || (POSITIONAL.test(c.text.replace(/:(?:not|has)\((?:[^()]|\([^()]*\))*\)/g, '')) && keyless(c.text)))
+  })
+}
+
 /** Findings of one file: [{ rule, line, text }]. `file` is the repo-relative path with forward slashes. */
 export function lintText(file, text, defined = null) {
   const ext = path.extname(file)
@@ -151,6 +181,7 @@ export function lintText(file, text, defined = null) {
       if (/rotate\(\s*(?:360deg|1turn)\s*\)/.test(l)) hit('spinner', i)
       // Every selector of the rule on this line that hovers a toggle must leave the pressed state out.
       const sel = /^([^{}]*)\{/.exec(l)?.[1]
+      if (sel && !/^\s*@/.test(sel) && slowSelector(sel)) hit('selector-slow', i)
       if (sel && sel.split(',').some((x) => /(?:\.chip-btn|\[aria-pressed\])[^\s,>+~]*:hover/.test(x) && !/:not\((?:\.on|\[aria-pressed=["']?true["']?\]|\[data-state=["']?on["']?\])\)/.test(x) && !/(?:\.on|\[aria-pressed=["']?true["']?\]|\[data-state=["']?on["']?\])(?![\w-])/.test(x.replace(/:not\([^)]*\)/g, '')))) hit('toggle-hover', i)
     } else if (kind === 'tsx') {
       // Inside an open <label …> (up to its </label>), a <Select is a dropdown the whole row opens.

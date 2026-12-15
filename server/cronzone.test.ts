@@ -14,7 +14,7 @@ process.env.HOME = dir;
 process.env.TASKDESK_MOBILE = '0';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 
-const { nextCron, jobZone, personZone, zoneOrNull, replanJobs } = await import('./cronzone.ts');
+const { nextCron, jobZone, personZone, sessionZoneEnv, zoneOrNull, replanJobs } = await import('./cronzone.ts');
 const { addJob, checkCron } = await import('./addjob.ts');
 const store = await import('./store.ts');
 const { callApi } = await import('./tools.ts');
@@ -203,4 +203,12 @@ test("the agent's schedule tool: next run 9:00 in the person's zone (#1183)", as
   assert.equal(job.tz, LA);
   assert.match(cronWords(job.cron), /9:00/);
   assert.equal(laTime(job.nextRunAt), '09:00');
+});
+
+test("an agent turn gets the person's zone as TZ (#2864); none without a known zone or in an incognito task", () => {
+  saveSettings({ timeZone: LA });
+  assert.deepEqual(sessionZoneEnv({ owner: null }), { TZ: LA });
+  assert.deepEqual(sessionZoneEnv({ owner: null, incognito: true }), {});
+  saveSettings({ timeZone: null });
+  assert.deepEqual(sessionZoneEnv({ owner: null }), {});
 });

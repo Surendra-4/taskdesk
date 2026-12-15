@@ -11,6 +11,7 @@
 import path from 'node:path';
 import dns from 'node:dns/promises';
 import { internalAddress } from './netaddr.ts';
+import { quoteHeadAt } from '../kit/lib/quotehead.mjs';
 import { ImapFlow } from 'imapflow';
 import { simpleParser, type ParsedMail } from 'mailparser';
 import nodemailer from 'nodemailer';
@@ -106,13 +107,6 @@ export function toEmail(md: string): string {
 // agent sent in the same thread is left out: the agent wrote it and has it already. Commands and link codes read the
 // own words alone.
 
-/** An address in <…>, also when the line wraps right after the "<" ("Ada <" / "ada@example.com>"). */
-const BRACKETED = /<\s?[^\s<>@]+@[^\s<>]+>/;
-/** A quote header by its shape, in any language: it names the sender's address, a date or time beside it, and ends with ":". */
-const namesSender = (s: string) => s.length <= 400 && BRACKETED.test(s) && /\d/.test(s.replace(BRACKETED, '')) && /:\s*$/.test(s);
-/** The next line with text is a "> " line. */
-const quoteBelow = (lines: string[], i: number) => isQuote(lines.slice(i).find((l) => l.trim()) ?? '');
-
 /**
  * "On Mon, 7 Dec 2026 at 22:01, Taskdesk <…> wrote:" (may wrap onto the next line), German "Am … schrieb …:": how many lines.
  * Other languages by the header's shape, right above the quote: "El lun, 7 dic 2026 a las 22:01, Taskdesk (<…>) escribió:",
@@ -124,19 +118,17 @@ function attribAt(lines: string[], i: number): number {
   if (/^On .{4,200} wrote:\s*$/.test(l) || /^Am .{4,200} schrieb .{0,200}:\s*$/.test(l)) return 1;
   if (/^On .{4,200}$/.test(l) && /^[^>].{0,200}wrote:\s*$/.test(n)) return 2;
   if (/^Am .{4,200}$/.test(l) && /^[^>].{0,200}schrieb.{0,200}:\s*$/.test(n)) return 2;
-  if (isQuote(l)) return 0;
-  if (namesSender(l) && quoteBelow(lines, i + 1)) return 1;
-  if (n.trim() && !isQuote(n) && !/:\s*$/.test(l) && !namesSender(n) && namesSender(`${l} ${n}`) && quoteBelow(lines, i + 2)) return 2;
-  return 0;
+  return quoteHeadAt(lines, i);
 }
 /** A line below which the mail is no longer the person's message: a signature ("-- "), an earlier or forwarded mail. */
 const SIG = /^-- ?$/;
-const SEPARATOR = /^(-{2,}\s*(Original Message|Ursprüngliche Nachricht|Forwarded message|Weitergeleitete Nachricht)\s*-{2,}|_{10,}|Begin forwarded message:|Anfang der weitergeleiteten Nachricht:)\s*$/i;
+/** In any language a phrase between dashes is one too: "-----Mensaje original-----", "---------- Mesaj redirecționat ---------". */
+const SEPARATOR = /^(-{2,}\s*(Original Message|Ursprüngliche Nachricht|Forwarded message|Weitergeleitete Nachricht)\s*-{2,}|-{4,}\s*\p{L}[^-]{0,60}?\s*-{4,}|_{10,}|Begin forwarded message:|Anfang der weitergeleiteten Nachricht:)\s*$/iu;
 const isQuote = (l: string) => /^>/.test(l);
 /** "Sent from my iPhone" and the like, that mail apps add at the end. */
 const SENT_FROM = /^(sent from (my )?|von meinem |gesendet von |get outlook for )/i;
-/** Outlook's header fields of a quoted or forwarded mail. */
-const FIELD = /^(from|sent|to|cc|subject|date|von|gesendet|an|betreff|datum):\s/i;
+/** Outlook's header fields of a quoted or forwarded mail, in any language by their shape: a short label and ":" ("From:", "Asunto:", "De :"). */
+const FIELD = /^\p{L}[\p{L} ]{0,20}\s?:\s/u;
 /** Whitespace and line wrapping do not count, nor the <…> a mail app puts around links. */
 const norm = (s: string) => s.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
 const tidy = (lines: string[]) => lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();

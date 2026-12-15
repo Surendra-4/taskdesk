@@ -66,17 +66,6 @@ The Inbox manager decides where each conversation belongs, every time it looks a
 - The list: one thin line per conversation (channel logo, sender, a pill only when something is going on, subject, the summary in gray, time; ✓ and snooze on hover), grouped Needs you, Drafts ready, Handled by the agent, FYI. A conversation whose session you wrote to also shows that session's mark before the subject, the same as in the task lists: the wave while its agent works on your message, "?" when it is your turn again.
 - A conversation: the subject big on top, the messages as one stack like Superhuman (`foldThread` in `web/inbox-rules.ts`: the newest message and the ones not answered yet open, older ones one line each, a long run folded into "N more messages"; chats show every message), and the draft right under it as the reply (To, the text, Send ⌘↵, Shorter, More formal, Other changes).
 
-## Splits
-
-The Inbox view is split into tabs across the top of the list, like Superhuman's split inbox: "Important 3 · Other 12 · Slack 4" (the active tab dark, a small count after each). Rules in `web/inboxsplits.ts` (pure, tested), the tabs and the editor in `web/InboxPage.tsx`, styles in `web/css/inbox-split.css`.
-
-- Kinds: Important (the agent's Needs you and Drafts ready), Other (everything no other split takes; always there), a channel (e.g. Slack), or a search (`from:github.com`, the search's own matching, `web/inboxsearch.ts`; `from:` also matches the sender's address).
-- Every open conversation shows in one split: search and channel splits first, in tab order, then Important, then Other. Inside a split the list keeps the agent's groups.
-- Defaults: Important, Other, and one split per other kind of channel when there is more than one kind (mail stays in Important and Other).
-- The person's own list is kept next to `rules` in the inbox file (`splits`; `POST /api/inbox/splits {splits}`, null = the defaults). Only the person's own click changes it (agents get 403). Each edit is one undo step (Z).
-- Add: search (/), then Make a split, or the + and Edit splits (the pencil): rename, move left or right, remove; in place, no dialog. ⌘K has every split, Next and Previous split, Edit splits and Make a split from this search.
-- Keys: Tab and ⇧Tab move between splits. The picked split is kept on this device (`inbox:split`); J/K in an open thread stay in it.
-
 ## Search
 
 Like Superhuman's: `/` in the list (or the search button in its header) opens a search bar at the top; Esc closes it and the list is back as it was.
@@ -167,7 +156,7 @@ Like Superhuman's compose: C in the Inbox (or the pencil in its header, or ⌘K 
 
 Like Superhuman's: saved texts with a name, an optional subject and optional To, Cc and Bcc. `web/Snippets.tsx` (picker, Save as snippet, the page), pure rules in `web/snippets.ts` (tests `web/snippets.test.ts`), the store `server/snippets.ts` and `server/routes/snippets.ts` (tests `server/snippets.test.ts`).
 
-- Insert: in any compose (Reply, Reply all, Forward, New mail) ⌘; (Ctrl+; on Windows and Linux) or ";" plus the name typed at a word's start opens the picker: fuzzy search over the names (then the text), ↑/↓, ↵ or Tab, Esc. The picker fades and scales in (about 120 ms; none with reduced motion).
+- Insert: in any compose (Reply, Reply all, Forward, New mail) ⌘; (Ctrl+; on Windows and Linux) or ";" plus the name typed at a word's start opens the picker: fuzzy search over the names (then the text; case and accents do not count), ↑/↓, ↵ or Tab, Esc. The picker fades and scales in (about 120 ms; none with reduced motion).
 - Variables: {first_name} and {name} of the first person the compose goes to (its To; a Slack reply: the sender answered), {my_name} (the person's name, `userName()`), {date} (today, in the browser's language). Every other {word}, and a variable without a value, is a field: after the insert the cursor selects the first one, Tab and ⇧Tab move between them.
 - A snippet's To, Cc and Bcc join the compose's fields (each address once); its subject goes in only while the subject is empty. A reply takes To and Cc only: it keeps the thread's subject, and a reply has no Bcc.
 - Save as snippet: the text button in a compose's bar (or ⌘K) saves its text under a name; from New mail optionally the subject and recipients too.

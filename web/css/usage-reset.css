@@ -1,0 +1,3 @@
+/* The reset time under a usage bar (Bar with resetBelow in dialogs.tsx: LimitBars, UsageBars, WinBars): a line of its
+   own, so it shows also in narrow rows, where the bar's top line has room only for the label. */
+.ubar-reset { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--ink-faint); font-variant-numeric: tabular-nums; }

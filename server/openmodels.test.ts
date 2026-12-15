@@ -24,6 +24,24 @@ test('familyOf: versions and dated snapshots fold together', () => {
   assert.notEqual(familyOf('deepseek/deepseek-v4-pro'), familyOf('deepseek/deepseek-v4-flash'));
 });
 
+test('familyOf: a parameter count is the size, not a version', () => {
+  assert.notEqual(familyOf('openai/gpt-oss-20b'), familyOf('openai/gpt-oss-120b'));
+  assert.notEqual(familyOf('meta-llama/llama-3.1-8b-instruct'), familyOf('meta-llama/llama-3.1-70b-instruct'));
+  assert.notEqual(familyOf('qwen/qwen3-coder-30b-a3b-instruct'), familyOf('qwen/qwen3-coder-480b-a35b-instruct'));
+  assert.notEqual(familyOf('mistralai/mixtral-8x7b-instruct'), familyOf('mistralai/mixtral-8x22b-instruct'));
+  // The same size in a newer release is still the same family.
+  assert.equal(familyOf('meta-llama/llama-3.1-8b-instruct'), familyOf('meta-llama/llama-3.3-8b-instruct'));
+});
+
+test('nextTiers: a cheap small model is not swapped for a bigger one of its family', () => {
+  const models = [m('z-ai/glm-5.4'), m('openai/gpt-oss-20b'), m('openai/gpt-oss-120b')];
+  const r = nextTiers({ best: ['z-ai/glm-5.4'], cheap: ['openai/gpt-oss-20b'] }, models, z('z-ai/glm-5.4', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b'), []);
+  assert.deepEqual(r.cheap, ['openai/gpt-oss-20b']);
+  // With the bigger one in best, the small one stays in cheap rather than being dropped as a duplicate.
+  const both = nextTiers({ best: ['openai/gpt-oss-120b'], cheap: ['openai/gpt-oss-20b'] }, models, z('openai/gpt-oss-20b', 'openai/gpt-oss-120b'), []);
+  assert.deepEqual([both.best, both.cheap], [['openai/gpt-oss-120b'], ['openai/gpt-oss-20b']]);
+});
+
 test('nextTiers: the newest open release with a ZDR endpoint', () => {
   const models = [m('z-ai/glm-5.4'), m('z-ai/glm-5.5', { created: 2 }), m('moonshotai/kimi-k3.1-pro'), m('deepseek/deepseek-v4-pro'), m('qwen/qwen3-coder-next'), m('deepseek/deepseek-v4.1-flash'), m('deepseek/deepseek-v4.1-flash-1017')];
   const r = nextTiers(SEED, models, z('z-ai/glm-5.4', 'z-ai/glm-5.5', 'moonshotai/kimi-k3.1-pro', 'qwen/qwen3-coder-next', 'deepseek/deepseek-v4.1-flash-1017'), []);

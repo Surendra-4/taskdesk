@@ -23,6 +23,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { Marked } from 'marked';
 import { pickInPage } from '../web/picker.ts';
+import { quietInPage } from '../web/quiet.ts';
 import { DOC_KINDS, LIB_SEGMENT, MAX_DOC, docxPage, documentPage, libFile, pdfPage } from './docview.ts';
 import { personHome } from './authz.ts';
 import { getPerson, isMultiplayer } from './people.ts';
@@ -53,7 +54,7 @@ const MIME: Record<string, string> = {
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon',
-  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
   '.txt': 'text/plain', '.csv': 'text/csv', '.log': 'text/plain',
 };
@@ -254,17 +255,20 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 
 /**
  * The first script of every served page: storage in memory (the sandbox has none), the page's title and address
- * for the pane, and the element picker on the pane's request. It talks only to its parent window. (Anyone who
+ * for the pane, the element picker on the pane's request, and quiet while the pane is hidden (web/quiet.ts: its
+ * sound pauses). It talks only to its parent window. (Anyone who
  * frames the page needs its token; what it hears is the page's own title, address and the elements picked in it.)
  */
 export function shimOf(): string {
   const pick = pickInPage.toString();
+  const quiet = quietInPage.toString();
   return `<script>(function(){
 function mem(){var d={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d={}},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}
 ["localStorage","sessionStorage"].forEach(function(n){try{window[n].length}catch(e){try{Object.defineProperty(window,n,{value:mem(),configurable:true})}catch(_){}}});
 try{document.cookie}catch(e){try{Object.defineProperty(document,"cookie",{get:function(){return""},set:function(){},configurable:true})}catch(_){}}
 if(window.parent===window)return;
 var P=${pick};
+var Q=${quiet};
 function say(m){try{window.parent.postMessage(Object.assign({taskdesk:1},m),"*")}catch(e){}}
 var last="";function info(){var k=document.title+"\\n"+location.href;if(k===last)return;last=k;say({kind:"page",title:document.title,url:location.href})}
 addEventListener("DOMContentLoaded",info);addEventListener("load",function(){last="";info()});addEventListener("hashchange",info);
@@ -275,6 +279,7 @@ addEventListener("message",function(e){
   if(d.kind==="pick"){Promise.resolve(P(d.opts||{})).then(function(p){say({kind:"picked",id:d.id,pick:p})},function(){say({kind:"picked",id:d.id,pick:null})})}
   else if(d.kind==="stop"){try{P({stop:true})}catch(_){}}
   else if(d.kind==="focus"){try{window.focus()}catch(_){}}
+  else if(d.kind==="quiet"){try{Q(!!d.on)}catch(_){}}
 });
 })();</script>`;
 }
@@ -310,6 +315,16 @@ export function markdownPage(name: string, md: string, shim: string): string {
   const html = md2html.parse(md, { async: false }) as string;
   const title = /^#\s+(.+)$/m.exec(md)?.[1]?.trim() || name;
   return page(title, html, shim);
+}
+
+/** Video and sound files the pane shows in a player of its own (`mediaPage`). */
+const MEDIA_KIND: Record<string, 'video' | 'audio'> = { '.mp4': 'video', '.webm': 'video', '.mov': 'video', '.mp3': 'audio', '.wav': 'audio', '.ogg': 'audio', '.m4a': 'audio' };
+
+/** A video or sound file in a player: controls, no autoplay; the file itself comes from `?raw=1`. */
+export function mediaPage(name: string, kind: 'video' | 'audio', shim: string): string {
+  const src = `${encodeURIComponent(name)}?raw=1`;
+  const player = kind === 'video' ? `<video controls playsinline preload="metadata" src="${esc(src)}" style="max-width:100%;max-height:80vh"></video>` : `<audio controls preload="metadata" src="${esc(src)}" style="width:100%"></audio>`;
+  return page(name, `<h1>${esc(name)}</h1>${player}`, shim);
 }
 
 export function textPage(name: string, text: string, shim: string): string {
@@ -446,6 +461,13 @@ export function servePreview(req: http.IncomingMessage, res: http.ServerResponse
       () => notFound(),
     );
     return;
+  }
+  // A video or a sound as a page with a player that does not start by itself (the browser's own media page plays at
+  // once, also in a hidden pane after a restart) and has the shim, so a hidden pane can pause it.
+  const media = MEDIA_KIND[ext];
+  if (media && url.searchParams.get('raw') !== '1' && (!dest || dest === 'iframe' || dest === 'document')) {
+    fs.closeSync(r.fd);
+    return send('text/html', mediaPage(path.basename(r.file), media, shim));
   }
   // Code and text as a readable page when opened as a page; ?raw=1 and a page's own fetch get the file itself.
   if (url.searchParams.get('raw') !== '1' && (MARKDOWN.has(ext) || TEXT.has(ext)) && r.size <= MAX_RENDER && (!dest || dest === 'iframe' || dest === 'document')) {

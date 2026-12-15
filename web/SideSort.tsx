@@ -7,26 +7,26 @@ import type { ProjectAppearance, Sidebar, SidebarProject } from './api.ts';
 import { I } from './icons.tsx';
 import { useT } from './i18n.ts';
 import { NO_FOLDER, addFolder, removeFolder, updateProject } from './sidesort.ts';
-import { Button, Dialog, IconButton } from './ui.tsx';
+import { Button, Dialog, IconButton, Select } from './ui.tsx';
 import { Textarea } from './components/ui/textarea.tsx';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.tsx';
 import { Input } from './components/ui/input.tsx';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './components/ui/dropdown-menu.tsx';
 import { PointMenu } from './SessionMenu.tsx';
 
 type Who = 'mine' | 'all';
 
-/** `groups`: how many groups the person has; Groups is offered only with two or more. */
-export function SideSort({ sidebar, onChange, who, onWho, showWho, groups }: { sidebar: Sidebar; onChange: (s: Sidebar) => void; who: Who; onWho: (w: Who) => void; showWho: boolean; groups: number }) {
+/** Sort into One list or Projects (the person's projects and the groups of the To-dos page are one: web/sidesort.ts
+ *  withGroupProjects). `bots`: the Bots view, whose projects are the Bots' own project and subfolders, so the menu
+ *  has no project list to edit there. */
+export function SideSort({ sidebar, onChange, who, onWho, showWho, bots = false }: { sidebar: Sidebar; onChange: (s: Sidebar) => void; who: Who; onWho: (w: Who) => void; showWho: boolean; groups?: number; bots?: boolean }) {
   const tr = useT();
   const [name, setName] = useState('');
   const [editing, setEditing] = useState<SidebarProject | null>(null);
-  const sort = sidebar.sort === 'groups' && groups < 2 ? 'list' : sidebar.sort;
-  const active = sort !== 'list' || who === 'all';
+  const sort = sidebar.sort === 'groups' ? 'folders' : sidebar.sort;
+  const active = sort !== (bots ? 'folders' : 'list') || who === 'all';
   const sorts: { id: Sidebar['sort']; label: string; tip: string }[] = [
-    { id: 'list', label: tr('One list'), tip: tr('All tasks in one list') },
-    ...(groups >= 2 ? [{ id: 'groups' as const, label: tr('Groups'), tip: tr('Personal and your companies, as on the To-dos page') }] : []),
-    { id: 'folders', label: tr('Projects'), tip: tr('Your projects; right-click a task or drag it onto a project') },
+    { id: 'list', label: tr('One list'), tip: bots ? tr('All Bots in one list') : tr('All chats in one list') },
+    { id: 'folders', label: tr('Projects'), tip: bots ? tr('Each Bot in its project and subfolder') : tr('Your projects and companies; drag a chat onto a project') },
   ];
   const add = () => {
     const next = addFolder(sidebar, name);
@@ -62,12 +62,12 @@ export function SideSort({ sidebar, onChange, who, onWho, showWho, groups }: { s
           <DropdownMenuRadioGroup value={sort} onValueChange={(v) => onChange({ ...sidebar, sort: v as Sidebar['sort'] })}>
             {sorts.map((s) => (
               <DropdownMenuRadioItem key={s.id} value={s.id} data-tip={s.tip} onSelect={keep}>
-                {s.id === 'folders' ? <I.folder /> : s.id === 'groups' ? <I.people /> : <I.filter />}
+                {s.id === 'folders' ? <I.folder /> : <I.filter />}
                 <span>{s.label}</span>
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
-          {sidebar.sort === 'folders' && (
+          {!bots && sidebar.sort === 'folders' && (
             <div className="side-sort-folders">
               {sidebar.projects.map((p) => (
                 <div className="side-sort-folder" key={p.id}>
@@ -129,25 +129,11 @@ export function ProjectSettings({ project, onClose, onSave }: { project: Sidebar
         </label>
         <div className="sidebar-project-field">
           <span>{tr("Project icon")}</span>
-          <Select value={icon ?? "default"} onValueChange={(value) => setIcon(value === "star" || value === "code" ? value : undefined)}>
-            <SelectTrigger aria-label={tr("Project icon")}><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="default">{tr("Folder")}</SelectItem>
-              <SelectItem value="star">{tr("Star")}</SelectItem>
-              <SelectItem value="code">{tr("Code")}</SelectItem>
-            </SelectContent>
-          </Select>
+          <Select value={icon ?? "default"} ariaLabel={tr("Project icon")} onChange={(value) => setIcon(value === "star" || value === "code" ? value : undefined)} options={[{ value: "default", label: tr("Folder") }, { value: "star", label: tr("Star") }, { value: "code", label: tr("Code") }]} />
         </div>
         <div className="sidebar-project-field">
           <span>{tr("Project color")}</span>
-          <Select value={color ?? "default"} onValueChange={(value) => setColor(value === "green" || value === "amber" ? value : undefined)}>
-            <SelectTrigger aria-label={tr("Project color")}><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="default">{tr("Default")}</SelectItem>
-              <SelectItem value="green">{tr("Green")}</SelectItem>
-              <SelectItem value="amber">{tr("Amber")}</SelectItem>
-            </SelectContent>
-          </Select>
+          <Select value={color ?? "default"} ariaLabel={tr("Project color")} onChange={(value) => setColor(value === "green" || value === "amber" ? value : undefined)} options={[{ value: "default", label: tr("Default") }, { value: "green", label: tr("Green") }, { value: "amber", label: tr("Amber") }]} />
         </div>
         <div className="sidebar-project-settings-actions">
           <Button onClick={onClose}>{tr("Cancel")}</Button>

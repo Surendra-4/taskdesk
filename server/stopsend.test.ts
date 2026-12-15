@@ -29,6 +29,7 @@ fs.writeFileSync(path.join(dir, 'sudo'), `#!/bin/bash\n[ "$1" = -n ] || exit 1\n
 // Fake Claude Code (session <unit>.<k>): reads a turn's first message at once (logged "read:<text>") and starts a Bash
 // call that runs until <unit>.<k>.release exists; messages that come meanwhile wait (logged "queued:<text>"). The
 // first session of a task does not end when its input closes, only on SIGTERM (exit 1 with <unit>.fail-on-stop).
+// <unit>.<k>.fail makes session k exit 1 during its step, with the file's text on stderr.
 const fakeClaude = path.join(dir, 'fake-claude.mjs');
 fs.writeFileSync(
   fakeClaude,
@@ -49,6 +50,7 @@ const startTurn = (m) => {
   out(msg('assistant', [{ type: 'tool_use', id: 'tool-1', name: 'Bash', input: { command: 'sleep' } }]));
   ev('tool-start');
   const timer = setInterval(() => {
+    if (fs.existsSync(L + '/' + unit + '.fail')) { process.stderr.write(fs.readFileSync(L + '/' + unit + '.fail', 'utf8') + '\\n'); process.exit(1); }
     if (!fs.existsSync(L + '/' + unit + '.release')) return;
     clearInterval(timer);
     out(msg('user', [{ type: 'tool_result', tool_use_id: 'tool-1', content: 'ok' }]));
@@ -80,7 +82,8 @@ process.on('SIGTERM', () => { ev('sigterm'); process.exit(fs.existsSync(task + '
 
 // Fake Codex (start <unit>.codex.<k>): saves its prompt (stdin) to <unit>.codex.<k>.prompt and starts a turn. The first
 // start of a task works until SIGTERM, then exits 2 s later (1 with <unit>.fail-on-stop). A later start answers once
-// <unit>.codex.<k>.release exists, or fails at once with "out of credits" when <unit>.codex-out-of-credits exists.
+// <unit>.codex.<k>.release exists, or fails at once with "out of credits" when <unit>.codex-out-of-credits exists. The
+// first start's turn fails once <unit>.codex.0.fail exists.
 const fakeCodex = path.join(dir, 'fake-codex.mjs');
 fs.writeFileSync(
   fakeCodex,
@@ -97,7 +100,11 @@ process.stdin.on('end', () => {
   out({ type: 'turn.started' });
   if (first) {
     process.on('SIGTERM', () => setTimeout(() => process.exit(fs.existsSync(task + '.fail-on-stop') ? 1 : 0), 2000));
-    setInterval(() => {}, 1000);
+    setInterval(() => {
+      if (!fs.existsSync(L + '/' + unit + '.fail')) return;
+      out({ type: 'turn.failed', error: { message: 'The model stopped.' } });
+      process.exit(1);
+    }, 50);
     return;
   }
   if (fs.existsSync(task + '.codex-out-of-credits')) {
@@ -127,7 +134,7 @@ user=$1 mode=$2 unit=$3; shift 3
 # The orchestrator's judge starts as a turn ends: it must write nothing.
 case "$unit" in td-judge-*) exit 0 ;; esac
 if [ "$mode" = codex ]; then
-  case "$*" in *"login status") echo "Logged in using ChatGPT"; exit 0;; *app-server*) exit 1;; esac
+  case "$*" in *"login status") echo "Logged in using ChatGPT"; exit 0;; *"mcp list --json") echo '[]'; exit 0;; *app-server*) exit 1;; esac
 fi
 n=0
 while [ $# -gt 0 ] && [ "$1" != -- ]; do [ "$1" = --secrets ] && n=$2; shift; done
@@ -353,6 +360,50 @@ describe('a message after Stop', { concurrency: true }, () => {
       { startsWithKeep: reads('codex', unit, 1)[0].startsWith('Keep'), sentNow: store.getEvents(id).filter((e) => e.kind === 'activity' && /^Sent now/.test(e.text)).length, stopped: stoppedRows(id), sessions: sessions('codex', unit) },
       { startsWithKeep: true, sentNow: 0, stopped: 1, sessions: 2 },
     );
+  });
+});
+
+// #3033: a message counts as delivered only when the engine read it. One queued when the session fails waits and the
+// next turn reads it first, once; the turn's first message, which the engine had read, is not sent again.
+describe('a message queued when the session fails', { concurrency: true }, () => {
+  const after = (read: string) => read.slice(read.lastIndexOf(']') + 1).trim();
+  const times = (read: string, s: string) => read.split(s).length - 1;
+
+  test('claude: the crash retry reads the queued message first, once; the read first message is not resent', async () => {
+    // Given: the session read its first message; "and check the logs" waits queued in it.
+    const { id, unit } = await working('claude');
+    await send(id, 'and check the logs', 'continue', 'person', undefined, SAM);
+    await until('the session holds it queued', () => fs.readFileSync(path.join(log, `${unit}.0.events`), 'utf8').includes('queued:and check the logs'));
+    // When: the session fails (it is gone: the retry starts a new one with the conversation so far).
+    fs.writeFileSync(path.join(log, `${unit}.0.fail`), 'No conversation found with session ID: s-x');
+    await until('the message waits Queued', () => store.getTask(id)?.unread?.length === 1);
+    const queued = userEv(id, 'and check the logs')?.queued;
+    await until('the retry read a message', () => reads('claude', unit, 1).length > 0);
+    // Then
+    const read = reads('claude', unit, 1)[0];
+    assert.deepEqual(
+      { queued, reads: reads('claude', unit, 1).length, after: after(read), held: times(read, 'and check the logs'), first: times(read, 'start the long job') },
+      { queued: true, reads: 1, after: 'and check the logs  Continue where you stopped.', held: 1, first: 1 },
+    );
+    await finish('claude', id, unit);
+  });
+
+  test('codex: a message queued when the turn fails reaches Claude first, once, after the move', async () => {
+    // Given
+    const { id, unit } = await working('codex');
+    void send(id, 'and check the logs', 'continue', 'person', undefined, SAM);
+    await until('the message waits in the turn', () => userEv(id, 'and check the logs')?.queued === true);
+    // When
+    fs.writeFileSync(path.join(log, `${unit}.codex.0.fail`), '');
+    await until('Claude read a message', () => reads('claude', unit, 0).length > 0);
+    // Then
+    const read = reads('claude', unit, 0)[0];
+    assert.deepEqual(
+      { after: after(read), held: times(read, 'and check the logs'), first: times(read, 'start the long job') },
+      { after: 'and check the logs  OpenAI Codex could not finish the turn. Continue where you stopped and check which actions already completed.', held: 1, first: 1 },
+    );
+    stop(id);
+    await until('no turn runs', () => !isRunning(id));
   });
 });
 

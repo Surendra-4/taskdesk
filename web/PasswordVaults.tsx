@@ -5,11 +5,13 @@
 // bind its key to the signed helper),
 // / search the open vault, Esc closes the open item.
 import { keyAway } from "./surface.tsx";
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useConfirm } from "./ConfirmDialog.tsx";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { api, type PwComputer, type PwToSetUp, type PwItem, type PwLevel, type PwPage, type PwPreview, type PwSecrets, type PwSplitSuggestion } from "./api.ts";
 import { fold, hasFolded } from "./find.ts";
-import { SetGroup, SetRow } from "./Settings.tsx";
-import { Select, Notice, Segmented, Badge, Button, Kbd, SkeletonRows } from "./ui.tsx";
+import { SetGroup, SetRow, SetTitle } from "./Settings.tsx";
+import { I } from "./icons.tsx";
+import { Select, Notice, Segmented, Badge, Button, Dot, type DotTone, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
@@ -50,101 +52,114 @@ export function vaultAction(kind: "new" | "import" | "computer") {
   window.dispatchEvent(new Event(VAULT_ACTION));
 }
 
-export function OwnVaults({ flash }: { flash: (text: string) => void }) {
+
+type Tr = ReturnType<typeof useT>;
+type Vault = Extract<PwPage, { available: true }>["vaults"][number];
+
+/** Who may use a vault, said in a sentence with a traffic-light dot (the vault list, its page and its items say it the same way). */
+const ACCESS: Record<PwLevel, { tone: DotTone; sentence: string }> = {
+  // i18n-ignore: translated at render
+  free: { tone: "ok", sentence: "Agents can use it directly" },
+  // i18n-ignore: translated at render
+  approval: { tone: "warn", sentence: "Agents ask you first" },
+  // i18n-ignore: translated at render
+  never: { tone: "bad", sentence: "Never for agents" },
+};
+function Access({ level }: { level: PwLevel }) {
   const tr = useT();
+  return (
+    <span className="pw-access" data-tip={tr(LEVEL[level].tip)}>
+      <Dot tone={ACCESS[level].tone} /> {tr(ACCESS[level].sentence)}
+    </span>
+  );
+}
+export type PwOpenPage = Extract<PwPage, { available: true }>;
+
+/** The vaults of website logins: a vault that holds only keys for programs belongs to the Keys page (docs/secrets.md). */
+export const loginVaults = (page: PwOpenPage) => page.vaults.filter((v) => !((v.secrets ?? 0) > 0 && !v.logins && !v.cards && !v.notes && !v.passkeys));
+/** A device holds the keys of the vaults that ask you or never fill: the phone, this computer, or both. */
+export const hasDevices = (page: PwOpenPage) => page.phone || !!page.computers?.length;
+
+/** The vaults' page of the server (null until it loaded), reloaded when the website logins change. */
+export function usePwPage() {
   const [page, setPage] = useState<PwPage | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [importing, setImporting] = useState(false);
   const load = useCallback(() => void api.passwords().then(setPage).catch(() => {}), []);
   useEffect(() => {
     load();
     window.addEventListener(SITE_LOGINS_EVENT, load);
     return () => window.removeEventListener(SITE_LOGINS_EVENT, load);
   }, [load]);
+  return [page, load] as const;
+}
+
+/** N and I on the page, and the ⌘K actions (vaultAction). "computer" stays pending until the Devices tab mounts and takes it. */
+export function useVaultAction(on: (kind: "new" | "import" | "computer") => void) {
+  const cb = useRef(on);
+  cb.current = on;
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (keyAway()) return;
       if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "n" || e.key === "N") (e.preventDefault(), setCreating(true));
-      else if (e.key === "i" || e.key === "I") (e.preventDefault(), setImporting(true));
+      if (e.key === "n" || e.key === "N") (e.preventDefault(), cb.current("new"));
+      else if (e.key === "i" || e.key === "I") (e.preventDefault(), cb.current("import"));
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, []);
   useEffect(() => {
     const take = () => {
-      // Devices may not be mounted until the passwords request finishes.
-      if (pendingAction === "computer") return;
-      if (pendingAction === "new") setCreating(true);
-      else if (pendingAction === "import") setImporting(true);
-      pendingAction = null;
+      if (!pendingAction) return;
+      cb.current(pendingAction);
+      if (pendingAction !== "computer") pendingAction = null;
     };
     take();
     window.addEventListener(VAULT_ACTION, take);
     return () => window.removeEventListener(VAULT_ACTION, take);
   }, []);
+}
 
-  if (page === null)
-    return (
-      <SetGroup title={tr("Your vaults")}>
-        <SkeletonRows rows={2} label={tr("Loading…")} className="set-skel" />
-      </SetGroup>
-    );
-  if (!page.available) return null;
-  // Vaults that hold only keys for programs belong to the Keys tab (docs/secrets.md), not website logins.
-  const keysOnly = (v: (typeof page.vaults)[number]) => (v.secrets ?? 0) > 0 && !v.logins && !v.cards && !v.notes && !v.passkeys;
-  const vaults = page.vaults.filter((v) => !keysOnly(v));
-  // A device holds the keys of the vaults that ask you or never fill: the phone, this computer, or both.
-  const devices = page.phone || !!page.computers?.length;
+const counts = (tr: Tr, v: Vault) =>
+  [tr("{n} logins", { n: v.logins }), v.cards ? tr("{n} cards", { n: v.cards }) : "", v.passkeys ? tr("{n} passkeys", { n: v.passkeys }) : "", v.notes ? tr("{n} notes", { n: v.notes }) : ""].filter(Boolean).join(" · ");
+
+/** The back link of a page inside Passwords, the same as Settings' own back to a parent section. */
+export function BackTo({ label, onBack }: { label: string; onBack: () => void }) {
+  const tr = useT();
   return (
-    <>
-      <SetGroup
-        title={tr("Your vaults")}
-        note={tr("Stored on this server, every password, code and card sealed to the vault's own key. The level decides who can open a vault: agents at once, only after your approval, or never.")}
-        actions={
-          <>
-            <Button size="sm" disabled={!vaults.length} onClick={() => setImporting(true)} tip={tr("Import an export file of another password manager · I")} kbd="I">
-              {tr("Import")}
-            </Button>
-            <Button variant="primary" size="sm" onClick={() => setCreating(true)} tip={tr("A new vault · N")} kbd="N">
-              {tr("New vault")}
-            </Button>
-          </>
-        }
-      >
-        {vaults.length === 0 && !creating && <SetRow label={tr("No vault yet")} />}
-        {vaults.map((v) => (
-          <div key={v.slug}>
-            <SetRow
-              label={v.name}
-              tip={tr(LEVEL[v.level].tip)}
-              sub={
-                <>
-                  {tr("{n} logins", { n: v.logins })}{v.cards ? ` · ${tr("{n} cards", { n: v.cards })}` : ""}{v.passkeys ? ` · ${tr("{n} passkeys", { n: v.passkeys })}` : ""}
-                  {v.notes ? ` · ${tr("{n} notes", { n: v.notes })}` : ""}
-                  {v.from?.sync && <span className="live-word"> · {tr("kept in sync")}</span>}
-                </>
-              }
-            >
-              <Badge tone={v.level === "free" ? "neutral" : "outline"}>{tr(LEVEL[v.level].label)}</Badge>
-              <Button size="sm" onClick={() => setOpen(open === v.slug ? null : v.slug)} aria-expanded={open === v.slug}>
-                {tr(open === v.slug ? "Close" : "Open")}
-              </Button>
-            </SetRow>
-            {open === v.slug && <VaultView key={v.slug} vault={v} all={vaults} flash={flash} reload={load} onGone={() => setOpen(null)} phone={devices} />}
-          </div>
-        ))}
-        {creating && <NewVault phone={devices} onDone={(slug) => (setCreating(false), slug && (load(), setOpen(slug)))} flash={flash} />}
-        {importing && vaults.length > 0 && <ImportFile page={page} onClose={() => setImporting(false)} flash={flash} reload={load} />}
-      </SetGroup>
-      <Devices page={page} flash={flash} reload={load} />
-      {page.connected.some((c) => c.tier === "free") && vaults.length > 0 && <CopyConnected page={page} flash={flash} reload={load} />}
-    </>
+    <Button variant="ghost" size="sm" className="page-back set-parent" onClick={onBack} tip={tr("Back to {section}", { section: label })}>
+      <I.back />
+      <span>{label}</span>
+    </Button>
   );
 }
 
-type Tr = ReturnType<typeof useT>;
+/** The person's vaults: one row per vault with its access as a sentence and Open ›, which opens the vault's own page. */
+export function VaultList({ page, onOpen, onAdd }: { page: PwOpenPage; onOpen: (slug: string) => void; onAdd: () => void }) {
+  const tr = useT();
+  const vaults = loginVaults(page);
+  return (
+    <SetGroup title={tr("Your vaults")} note={tr("Stored on this server, every password, code and card sealed to the vault's own key. The level decides who can open a vault: agents at once, only after your approval, or never.")}>
+      {vaults.length === 0 && (
+        <SetRow label={tr("No vault yet")}>
+          <Button variant="primary" size="sm" kbd="N" onClick={onAdd}>
+            {tr("Add")}
+          </Button>
+        </SetRow>
+      )}
+      {vaults.map((v) => (
+        <SetRow key={v.slug} label={v.name} status={<Access level={v.level} />}>
+          <span className="muted small">
+            {counts(tr, v)}
+            {v.from?.sync && <span className="live-word"> · {tr("kept in sync")}</span>}
+          </span>
+          <Button variant="outline" size="sm" onClick={() => onOpen(v.slug)}>
+            {tr("Open ›")}
+          </Button>
+        </SetRow>
+      ))}
+    </SetGroup>
+  );
+}
+
 type Platform = "mac" | "windows" | "linux";
 /** How a computer keeps its key and asks, in its own words: a Mac (Secure Enclave, Touch ID), Windows (Windows' data
  *  protection, Windows Hello or the app's dialog) or Linux (the keyring or a file only that user reads, the app's
@@ -184,11 +199,11 @@ const setUpTip = (tr: Tr, platform: Platform) =>
 /** Your devices: the phone and each of the person's computers (any number: Mac, Windows, Linux) hold their own keys of
  *  the vaults that ask you, and each works alone. Linked (the pairing, Settings › Your computer on the phone), they
  *  show the same vaults; a request goes to every device and any one decides. Each computer is removed on its own. */
-function Devices({ page, flash, reload }: { page: Extract<PwPage, { available: true }>; flash: (t: string) => void; reload: () => void }) {
+export function Devices({ page, flash, reload }: { page: Extract<PwPage, { available: true }>; flash: (t: string) => void; reload: () => void }) {
   const tr = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [confirmUi, ask] = useConfirm();
   const computers = page.computers ?? [];
   const toSetUp = page.toSetUp ?? [];
   const run = (p: Promise<unknown>, done: string) => {
@@ -204,10 +219,9 @@ function Devices({ page, flash, reload }: { page: Extract<PwPage, { available: t
   // (the new key cannot open the old key's copies; the phone gives its own again after a new pairing).
   const canBind = (c: PwComputer) => !c.bound && !!c.canBind && !c.onlyHere;
   const bind = (c: PwComputer) => run(api.computerSetUp(true, c.mac), tr("The key of {host} is bound to Taskdesk's signed helper now.", { host: c.host }));
-  // Removing asks a second click on the same row: its copies go, the other devices keep theirs.
-  const remove = (c: PwComputer) => {
-    if (removing !== c.publicKey) return setRemoving(c.publicKey);
-    setRemoving(null);
+  // Removing asks first: its copies go, the other devices keep theirs.
+  const remove = async (c: PwComputer) => {
+    if (!(await ask({ title: tr("Remove {host}?", { host: c.host }), body: tr("Its copies of your vaults are deleted. Your other devices keep theirs."), action: tr("Remove") }))) return;
     run(api.siteLoginsRemoveMac(c.publicKey), tr("{host} removed: its copies are gone, your other devices keep approving.", { host: c.host }));
   };
   // C: set up a computer, give the linked phone a computer's vaults, or bind a key (also ⌘K "Set up this computer for passwords").
@@ -240,6 +254,7 @@ function Devices({ page, flash, reload }: { page: Extract<PwPage, { available: t
       <SetRow label={tr("Phone")} status={page.phone ? tr("Set up: opens your vaults with Face ID and approves") : tr("Not set up: open Passwords in the phone app")}>
         <Badge tone={page.phone ? "neutral" : "outline"}>{tr(page.phone ? "Ready" : "Not set up")}</Badge>
       </SetRow>
+      {confirmUi}
       {computers.map((c) => (
         <SetRow key={c.publicKey} label={c.host} status={computerSub(tr, c)}>
           {c.linked && c.toShare > 0 && (
@@ -252,8 +267,8 @@ function Devices({ page, flash, reload }: { page: Extract<PwPage, { available: t
               {tr("Bind key")}
             </Button>
           )}
-          <Button size="sm" variant={removing === c.publicKey ? "danger" : "ghost"} disabled={busy} onClick={() => remove(c)} onBlur={() => setRemoving(null)} tip={tr("Remove this computer: its copies of your vaults go, your other devices keep theirs")}>
-            {tr(removing === c.publicKey ? "Click again to remove" : "Remove")}
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void remove(c)} tip={tr("Remove this computer: its copies of your vaults go, your other devices keep theirs")}>
+            {tr("Remove")}
           </Button>
           <Badge>{tr("Ready")}</Badge>
         </SetRow>
@@ -275,7 +290,8 @@ function Devices({ page, flash, reload }: { page: Extract<PwPage, { available: t
   );
 }
 
-function NewVault({ phone, onDone, flash }: { phone: boolean; onDone: (slug?: string) => void; flash: (t: string) => void }) {
+
+export function NewVault({ phone, onDone, flash }: { phone: boolean; onDone: (slug?: string) => void; flash: (t: string) => void }) {
   const tr = useT();
   const [name, setName] = useState("");
   const [level, setLevel] = useState<PwLevel>(phone ? "approval" : "free");
@@ -289,7 +305,7 @@ function NewVault({ phone, onDone, flash }: { phone: boolean; onDone: (slug?: st
     <div className="pw-form">
       <Input autoFocus className="plain" placeholder={tr("Vault name, e.g. Work")} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => (e.key === "Enter" ? make() : e.key === "Escape" ? onDone() : undefined)} aria-label={tr("Vault name")} />
       <LevelPick value={level} onChange={setLevel} phone={phone} />
-      {!phone && <div className="muted small">{tr("“Asks you” and “Never for agents” need a device that holds their key: set up a computer above, or the phone app.")}</div>}
+      {!phone && <div className="muted small">{tr("“Asks you” and “Never for agents” need a device that holds their key: set up a computer on the Devices tab, or the phone app.")}</div>}
       <div className="pw-actions">
         <Button variant="ghost" size="sm" onClick={() => onDone()} kbd="Esc">
           {tr("Cancel")}
@@ -351,17 +367,18 @@ function LevelPick({ value, onChange, phone, min }: { value: PwLevel; onChange: 
   );
 }
 
-type Vault = Extract<PwPage, { available: true }>["vaults"][number];
 
-function VaultView({ vault, all, flash, reload, onGone, phone }: { vault: Vault; all: Vault[]; flash: (t: string) => void; reload: () => void; onGone: () => void; phone: boolean }) {
+/** A vault's own page: its access, rename and delete on top; below, the items as a list with the open one beside it. */
+export function VaultPage({ vault, all, flash, reload, onBack, phone }: { vault: Vault; all: Vault[]; flash: (t: string) => void; reload: () => void; onBack: () => void; phone: boolean }) {
   const tr = useT();
   const [items, setItems] = useState<PwItem[] | null>(null);
   const [suggestions, setSuggestions] = useState<PwSplitSuggestion[]>([]);
   const [splitting, setSplitting] = useState(false);
   const [q, setQ] = useState("");
+  const [sel, setSel] = useState<string | null>(null);
   const [edit, setEdit] = useState<PwItem | "new" | null>(null);
   const [archive, setArchive] = useState(false);
-  const [drop, setDrop] = useState(false);
+  const [confirmUi, ask] = useConfirm();
   const [renaming, setRenaming] = useState(false);
   const search = useRef<HTMLInputElement | null>(null);
   const load = useCallback(
@@ -389,95 +406,221 @@ function VaultView({ vault, all, flash, reload, onGone, phone }: { vault: Vault;
   const level = (l: PwLevel) =>
     api
       .passwordLevel(vault.slug, l)
-      .then(() => (flash(`${vault.name}: ${tr(LEVEL[l].label)}.`), reload()))
+      .then(() => (flash(`${vault.name}: ${tr(ACCESS[l].sentence)}.`), reload()))
       .catch((e) => flash((e as Error).message));
-  const del = () => {
-    if (!drop) return setDrop(true);
+  const del = async () => {
+    if (!(await ask({ title: tr("Delete the vault {name}?", { name: vault.name }), body: tr("Every item in it is deleted for good."), action: tr("Delete vault") }))) return;
     api
       .passwordDeleteVault(vault.slug)
-      .then(() => (flash(tr("{name} deleted.", { name: vault.name })), onGone(), reload()))
+      .then(() => (flash(tr("{name} deleted.", { name: vault.name })), onBack(), reload()))
       .catch((e) => flash((e as Error).message));
   };
   const needle = fold(q.trim());
   const shown = (items ?? []).filter((i) => i.archived === archive && (!needle || hasFolded(`${i.title} ${i.hosts.join(" ")} ${i.user ?? ""} ${i.folder ?? ""}`, needle)));
   const archived = (items ?? []).filter((i) => i.archived).length;
+  const open = items?.find((i) => i.id === sel) ?? null;
+  const sub = (i: PwItem) => (i.kind === "card" ? `•••• ${i.last4 ?? ""}${i.exp ? ` · ${i.exp}` : ""}` : i.kind === "note" ? tr("Note") : i.kind === "passkey" ? `${tr("Passkey")} · ${i.hosts[0] ?? ""}` : [i.hosts[0], i.user].filter(Boolean).join(" · "));
   return (
-    <div className="pw-vault">
-      <div className="pw-actions">
-        <LevelPick value={vault.level} onChange={level} phone={phone} min={vault.level} />
-        <span className="mrow-fill" />
+    <>
+      <BackTo label={tr("Passwords")} onBack={onBack} />
+      <SetTitle title={vault.name}>
         <Button variant="ghost" size="sm" onClick={() => setRenaming(true)} tip={tr("A new name; agents, login_fill and your phone keep using the vault · R")} kbd="R">
           {tr("Rename")}
         </Button>
-        <Button variant={drop ? "danger" : "ghost"} size="sm" onClick={del} onBlur={() => setDrop(false)}>
-          {tr(drop ? "Click again: delete the vault and every item" : "Delete vault")}
+        <Button variant="ghost" size="sm" onClick={() => void del()}>
+          {tr("Delete vault")}
         </Button>
-      </div>
-      {renaming && <RenameVault vault={vault} onDone={(done) => (setRenaming(false), done && (flash(done), reload()))} />}
-      {vault.level === "free" && suggestions.length > 0 && !splitting && (
-        <div className="pw-actions">
-          <span className="small muted">{tr("{n} items look like banking, shopping or cards.", { n: suggestions.length })}</span>
-          <span className="mrow-fill" />
-          <Button size="sm" onClick={() => setSplitting(true)}>
-            {tr("Move to a protected vault…")}
-          </Button>
+        {confirmUi}
+      </SetTitle>
+      {renaming && (
+        <SetGroup>
+          <RenameVault vault={vault} onDone={(done) => (setRenaming(false), done && (flash(done), reload()))} />
+        </SetGroup>
+      )}
+      <SetGroup>
+        <SetRow
+          label={tr("Who can use it")}
+          status={
+            <>
+              <Access level={vault.level} /> · {counts(tr, vault)}
+            </>
+          }
+        >
+          <LevelPick value={vault.level} onChange={level} phone={phone} min={vault.level} />
+        </SetRow>
+        {vault.level === "free" && suggestions.length > 0 && !splitting && (
+          <div className="pw-actions">
+            <span className="small muted">{tr("{n} items look like banking, shopping or cards.", { n: suggestions.length })}</span>
+            <span className="mrow-fill" />
+            <Button size="sm" onClick={() => setSplitting(true)}>
+              {tr("Move to a protected vault…")}
+            </Button>
+          </div>
+        )}
+        {splitting && suggestions.length > 0 && (
+          <GuidedSplit
+            fromSlug={vault.slug}
+            fromName={vault.name}
+            suggestions={suggestions}
+            vaults={all}
+            phone={phone}
+            flash={flash}
+            onDone={(moved) => {
+              setSplitting(false);
+              if (moved) after();
+            }}
+          />
+        )}
+      </SetGroup>
+      <div className="pw-browse">
+        <div className="pw-list">
+          <div className="pw-list-head">
+            <Input ref={search} className="plain" placeholder={tr("Search · /")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={tr("Search")} />
+            <Button variant="primary" size="sm" onClick={() => (setEdit("new"), setSel(null))} tip={tr("Add a login, card or note")} aria-label={tr("Add item")}>
+              +
+            </Button>
+          </div>
+          <div className="pw-list-body">
+            {items === null ? (
+              <SkeletonRows rows={3} label={tr("Loading…")} />
+            ) : shown.length === 0 ? (
+              <div className="muted small pw-pad">{tr(needle ? "Nothing matches." : archive ? "The archive is empty." : "No items yet. Add one, or import an export file (I).")}</div>
+            ) : (
+              shown.slice(0, 500).map((i) => (
+                <button /* design-lint: allow a list row that opens its item */ key={i.id} type="button" className={`pw-item${sel === i.id && !edit ? " on" : ""}`} onClick={() => (setSel(i.id), setEdit(null))}>
+                  <span className="pw-av" aria-hidden>
+                    {(i.title[0] ?? "?").toUpperCase()}
+                  </span>
+                  <span className="pw-item-text">
+                    <span className="pw-item-title">{i.title}</span>
+                    <span className="pw-item-sub">{sub(i)}</span>
+                  </span>
+                </button>
+              ))
+            )}
+            {shown.length > 500 && <div className="muted small pw-pad">{tr("Showing 500 of {n}: search to find the rest.", { n: shown.length })}</div>}
+          </div>
+          {archived > 0 && (
+            <Button variant="ghost" size="sm" className="pw-list-foot" onClick={() => setArchive(!archive)}>
+              {archive ? `‹ ${tr("Back to the items")}` : tr("Archive ({n})", { n: archived })}
+            </Button>
+          )}
         </div>
-      )}
-      {splitting && suggestions.length > 0 && (
-        <GuidedSplit
-          fromSlug={vault.slug}
-          fromName={vault.name}
-          suggestions={suggestions}
-          vaults={all}
-          phone={phone}
-          flash={flash}
-          onDone={(moved) => {
-            setSplitting(false);
-            if (moved) after();
-          }}
-        />
-      )}
-      <div className="pw-actions">
-        <Input ref={search} className="plain" placeholder={tr("Search title, site, username · /")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={tr("Search")} />
-        <Button size="sm" onClick={() => setEdit("new")} tip={tr("Add a login, card or note")}>
-          {tr("Add item")}
+        <div className="pw-detail">
+          {edit ? (
+            <ItemEditor key={edit === "new" ? "new" : edit.id} vault={vault} item={edit === "new" ? null : edit} all={all} onClose={(changed) => (setEdit(null), changed && after())} flash={flash} />
+          ) : open ? (
+            <ItemDetail key={open.id} vault={vault} item={open} onEdit={() => setEdit(open)} onRestore={() => void api.passwordRestoreItem(vault.slug, open.id).then(after)} flash={flash} />
+          ) : (
+            <div className="muted small pw-pad pw-empty">{tr("Pick an item to see it, or add one with +.")}</div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function PwField({ label, children, onCopy }: { label: string; children: ReactNode; onCopy?: () => void }) {
+  const tr = useT();
+  return (
+    <div className="pw-field">
+      <span className="pw-field-label">{label}</span>
+      <span className="pw-field-value">{children}</span>
+      {onCopy && (
+        <Button variant="ghost" size="sm" onClick={onCopy}>
+          {tr("Copy")}
         </Button>
-        {archived > 0 && (
-          <Button variant="ghost" size="sm" onClick={() => setArchive(!archive)}>
-            {archive ? tr("Back to the items") : tr("Archive ({n})", { n: archived })}
+      )}
+    </div>
+  );
+}
+
+/** One item, read only: its fields with Copy; a vault that fills at once can also show the secrets (and the live one-time code). */
+function ItemDetail({ vault, item, onEdit, onRestore, flash }: { vault: Vault; item: PwItem; onEdit: () => void; onRestore: () => void; flash: (t: string) => void }) {
+  const tr = useT();
+  const [secrets, setSecrets] = useState<PwSecrets | null>(null);
+  const [shown, setShown] = useState(false);
+  const free = vault.level === "free";
+  const reveal = () => (secrets ? Promise.resolve(secrets) : api.passwordReveal(vault.slug, item.id).then((r) => (setSecrets(r.secrets), r.secrets)));
+  const toggle = () => (shown ? setShown(false) : void reveal().then(() => setShown(true)).catch((e) => flash((e as Error).message)));
+  const copy = (pick: (s: PwSecrets) => string | undefined, what: string) =>
+    reveal()
+      .then((s) => {
+        const text = pick(s);
+        return text ? navigator.clipboard.writeText(text).then(() => flash(tr("{what} copied.", { what }))) : flash(tr("Nothing to copy."));
+      })
+      .catch((e) => flash((e as Error).message));
+  const showBtn = free && (
+    <Button variant="ghost" size="sm" onClick={toggle}>
+      {tr(shown ? "Hide" : "Show")}
+    </Button>
+  );
+  const dots = "••••••••••••";
+  const kind = item.kind === "card" ? tr("Card") : item.kind === "note" ? tr("Note") : item.kind === "passkey" ? tr("Passkey") : tr("Login");
+  return (
+    <div className="pw-card">
+      <div className="pw-card-head">
+        <span className="pw-av big" aria-hidden>
+          {(item.title[0] ?? "?").toUpperCase()}
+        </span>
+        <div className="pw-card-title">
+          <b>{item.title}</b>
+          <span className="muted small">
+            {kind}
+            {item.folder ? ` · ${item.folder}` : ""}
+          </span>
+        </div>
+        {item.archived ? (
+          <Button size="sm" onClick={onRestore}>
+            {tr("Restore")}
+          </Button>
+        ) : (
+          <Button size="sm" onClick={onEdit}>
+            {tr("Edit")}
           </Button>
         )}
       </div>
-      {edit && <ItemEditor vault={vault} item={edit === "new" ? null : edit} all={all} onClose={(changed) => (setEdit(null), changed && after())} flash={flash} />}
-      {items === null ? (
-        <SkeletonRows rows={2} label={tr("Loading…")} />
-      ) : shown.length === 0 ? (
-        <div className="muted small">{tr(needle ? "Nothing matches." : archive ? "The archive is empty." : "No items yet. Add one, or import an export file (I).")}</div>
-      ) : (
-        <table className="pw-items">
-          <tbody>
-            {shown.slice(0, 500).map((i) => (
-              <tr key={i.id} onClick={() => setEdit(i)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && setEdit(i)}>
-                <td>{i.title}</td>
-                <td className="muted">{i.kind === "card" ? `•••• ${i.last4 ?? ""}${i.exp ? ` · ${i.exp}` : ""}` : i.kind === "note" ? tr("Note") : i.kind === "passkey" ? `${tr("Passkey")} · ${i.hosts[0] ?? ""}` : (i.hosts[0] ?? "")}</td>
-                <td className="muted">{i.user ?? (i.has.includes("username") ? "••••" : "")}</td>
-                <td className="muted">{i.folder ?? ""}</td>
-                <td className="pw-code-cell">{i.has.includes("otp") && <RowCode vault={vault} item={i} flash={flash} />}</td>
-                {archive && (
-                  <td>
-                    <Button variant="ghost" size="sm"
-                      onClick={(e) => (e.stopPropagation(), void api.passwordRestoreItem(vault.slug, i.id).then(after))}
-                    >
-                      {tr("Restore")}
-                    </Button>
-                  </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {item.kind === "login" && (
+        <>
+          {item.urls.length > 0 && (
+            <PwField label={tr("Website")}>
+              {item.urls.map((u) => (
+                <a key={u} href={/^https?:/.test(u) ? u : `https://${u}`} target="_blank" rel="noreferrer">
+                  {u}
+                </a>
+              ))}
+            </PwField>
+          )}
+          <PwField label={tr("Username")} onCopy={free || item.user ? () => copy((s) => s.username ?? item.user, tr("Username")) : undefined}>
+            {shown && secrets ? (secrets.username ?? "") : (item.user ?? (item.has.includes("username") ? "••••" : ""))}
+          </PwField>
+          {item.has.includes("password") && (
+            <PwField label={tr("Password")} onCopy={free ? () => copy((s) => s.password, tr("Password")) : undefined}>
+              <span className="k">{shown && secrets ? (secrets.password ?? "") : dots}</span>
+              {showBtn}
+            </PwField>
+          )}
+          {item.has.includes("otp") && (
+            <PwField label={tr("One-time code")}>{free ? <OtpCode vault={vault} item={item} flash={flash} /> : <span className="k">••• •••</span>}</PwField>
+          )}
+        </>
       )}
-      {shown.length > 500 && <div className="muted small">{tr("Showing 500 of {n}: search to find the rest.", { n: shown.length })}</div>}
+      {item.kind === "card" && (
+        <>
+          <PwField label={tr("Card number")} onCopy={free ? () => copy((s) => s.card?.number, tr("Card number")) : undefined}>
+            <span className="k">{shown && secrets?.card ? secrets.card.number : `•••• •••• •••• ${item.last4 ?? "••••"}`}</span>
+            {showBtn}
+          </PwField>
+          {item.exp && <PwField label={tr("Expires")}>{item.exp}</PwField>}
+        </>
+      )}
+      {item.kind === "passkey" && <PwField label={tr("Site")}>{item.hosts[0] ?? ""}</PwField>}
+      {shown && secrets?.notes && <PwField label={tr("Notes")}>{secrets.notes}</PwField>}
+      <PwField label={tr("Who can use it")}>
+        <Access level={vault.level} />
+      </PwField>
+      {!free && <div className="muted small pw-pad">{tr("Shown only in the phone app ({level})", { level: tr(LEVEL[vault.level].label).toLowerCase() })}</div>}
+      {item.versions > 0 && <div className="muted small pw-pad">{tr("{n} older versions kept", { n: item.versions })}</div>}
     </div>
   );
 }
@@ -525,40 +668,22 @@ function OtpCode({ vault, item, big, flash }: { vault: Vault; item: PwItem; big?
 /** A secret a vault keeps that is not shown right now (a click on Show, or the phone app, opens it). */
 const SAVED = "••••••••••";
 
-/** The list's code column: dots until clicked (no request per row), then the live code. Vaults that ask show the
- *  dots only: their codes open in the phone app. */
-function RowCode({ vault, item, flash }: { vault: Vault; item: PwItem; flash: (t: string) => void }) {
-  const tr = useT();
-  const [on, setOn] = useState(false);
-  if (on) return <OtpCode vault={vault} item={item} flash={flash} />;
-  const free = vault.level === "free";
-  return (
-    <Button
-      size="sm"
-      className="pw-code"
-      onClick={(e) => (e.stopPropagation(), free && setOn(true))}
-      tip={tr(free ? "Show the current one-time code" : "This login has a one-time code: shown in the phone app")}
-      aria-label={tr("Show the one-time code")}
-    >
-      <span className="pw-code-digits">••• •••</span>
-    </Button>
-  );
-}
-
 function ItemEditor({ vault, item, all, onClose, flash }: { vault: Vault; item: PwItem | null; all: Vault[]; onClose: (changed: boolean) => void; flash: (t: string) => void }) {
   const tr = useT();
   const [kind, setKind] = useState<PwItem["kind"]>(item?.kind ?? "login");
   const [v, setV] = useState<Record<string, string>>({ title: item?.title ?? "", url: item?.urls.join(" ") ?? "", folder: item?.folder ?? "", username: item?.user ?? "" });
   const [secrets, setSecrets] = useState<PwSecrets | null>(null);
+  // Fields the person typed in: one they emptied again is removed, not left as it was.
+  const [touched, setTouched] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
-  const [drop, setDrop] = useState(false);
+  const [confirmUi, ask] = useConfirm();
   const free = vault.level === "free";
   useEffect(() => {
     const k = (e: KeyboardEvent) => !keyAway() && !inOverlay(e) && e.key === "Escape" && onClose(false);
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
-  const set = (k: string, x: string) => setV({ ...v, [k]: x });
+  const set = (k: string, x: string) => (setV({ ...v, [k]: x }), setTouched(new Set(touched).add(k)));
   const reveal = () =>
     item &&
     api
@@ -570,7 +695,7 @@ function ItemEditor({ vault, item, all, onClose, flash }: { vault: Vault; item: 
       })
       .catch((e) => setError((e as Error).message));
   const save = () => {
-    // Only what was typed (or shown and kept): an empty secret field of a protected vault stays as it is.
+    // Only what was typed (or shown and kept): a secret field left untouched and empty stays as it is; one emptied by hand is removed.
     const body: Record<string, unknown> = { ...(item ? { id: item.id } : {}), kind, title: v.title, urls: v.url, folder: v.folder };
     // A passkey keeps its site (the relying party) and its key; only the title, the notes and the folder change here.
     if (kind === "passkey") {
@@ -579,7 +704,7 @@ function ItemEditor({ vault, item, all, onClose, flash }: { vault: Vault; item: 
       api.passwordItem(vault.slug, body).then(() => onClose(true)).catch((e) => setError((e as Error).message));
       return;
     }
-    for (const f of ["username", "password", "otp", "notes"]) if (v[f] !== undefined && (v[f] !== "" || secrets || !item)) body[f] = v[f];
+    for (const f of ["username", "password", "otp", "notes"]) if (v[f] !== undefined && (v[f] !== "" || secrets || !item || touched.has(f))) body[f] = v[f];
     if (!item && kind === "login" && v.username === "") delete body.username;
     if (kind === "card" && v.number) {
       const [m, y] = (v.exp ?? "").split("/");
@@ -590,9 +715,10 @@ function ItemEditor({ vault, item, all, onClose, flash }: { vault: Vault; item: 
       .then(() => onClose(true))
       .catch((e) => setError((e as Error).message));
   };
-  const remove = () => {
+  const remove = async () => {
     if (!item) return;
-    if (!drop) return setDrop(true);
+    // To the archive needs no ask (it comes back from there); for good asks first.
+    if (item.archived && !(await ask({ title: tr("Delete {name} for good?", { name: item.title }), body: tr("It cannot be brought back."), action: tr("Delete for good") }))) return;
     api.passwordDeleteItem(vault.slug, item.id, !item.archived).then(() => (flash(item.archived ? tr("{name} deleted.", { name: item.title }) : tr("{name} is in the archive.", { name: item.title })), onClose(true)));
   };
   const move = (to: string) =>
@@ -674,10 +800,11 @@ function ItemEditor({ vault, item, all, onClose, flash }: { vault: Vault; item: 
           <Select value="" placeholder={tr("Move to…")} onChange={(v) => v && move(v)} ariaLabel={tr("Move to")} options={all.filter((x) => x.slug !== vault.slug).map((x) => ({ value: x.slug, label: x.name }))} />
         )}
         {item && (
-          <Button variant={drop ? "danger" : "ghost"} size="sm" onClick={remove} onBlur={() => setDrop(false)}>
-            {tr(drop ? (item.archived ? "Click again: delete for good" : "Click again") : item.archived ? "Delete for good" : "Delete")}
+          <Button variant="ghost" size="sm" onClick={() => void remove()}>
+            {tr(item.archived ? "Delete for good" : "Delete")}
           </Button>
         )}
+        {confirmUi}
         {item && item.versions > 0 && <span className="muted small">{tr("{n} older versions kept", { n: item.versions })}</span>}
         <span className="mrow-fill" />
         <Button variant="ghost" size="sm" onClick={() => onClose(false)} kbd="Esc">
@@ -697,7 +824,7 @@ const LAST_APP = "taskdesk:pw-import-app";
 /** Import, two steps: pick the password manager (logo grid, type to filter, Enter picks the first), then its export
  *  steps and the file (drop or choose). The server detects the format itself; when the file is another app's export,
  *  the preview says so and imports it as what it is. */
-function ImportFile({ page, onClose, flash, reload }: { page: Extract<PwPage, { available: true }>; onClose: () => void; flash: (t: string) => void; reload: () => void }) {
+export function ImportFile({ page, onClose, flash, reload }: { page: Extract<PwPage, { available: true }>; onClose: () => void; flash: (t: string) => void; reload: () => void }) {
   const tr = useT();
   const tn = useTN();
   const [app, setApp] = useState<PwApp | null>(null);
@@ -1023,7 +1150,7 @@ function GuidedSplit({
       </div>
       {creating && !phone && (
         <div className="muted small">
-          {tr("“Asks you” and “Never for agents” need a device that holds their key: set up a computer above, or the phone app.")}
+          {tr("“Asks you” and “Never for agents” need a device that holds their key: set up a computer on the Devices tab, or the phone app.")}
         </div>
       )}
       {error && <Notice tone="danger" inline>{error}</Notice>}
@@ -1040,7 +1167,8 @@ function GuidedSplit({
   );
 }
 
-function CopyConnected({ page, flash, reload }: { page: Extract<PwPage, { available: true }>; flash: (t: string) => void; reload: () => void }) {
+/** Copy a connected vault into one of yours, once or kept in sync (a step of the Add panel). */
+export function CopyForm({ page, flash, reload, onDone }: { page: PwOpenPage; flash: (t: string) => void; reload: () => void; onDone: () => void }) {
   const tr = useT();
   const free = page.connected.filter((c) => c.tier === "free");
   const [from, setFrom] = useState(free[0]?.slug ?? "");
@@ -1048,17 +1176,19 @@ function CopyConnected({ page, flash, reload }: { page: Extract<PwPage, { availa
   const [sync, setSync] = useState(true);
   const syncId = useId();
   const [busy, setBusy] = useState(false);
-  const syncing = page.vaults.filter((v) => v.from?.sync);
+  const [error, setError] = useState("");
   const run = () => {
     setBusy(true);
+    setError("");
     api
       .passwordCopy(from, to, sync)
-      .then((r) => (flash(tr(r.failed ? "Copied: {added} new, {updated} updated, {failed} could not be read." : "Copied: {added} new, {updated} updated.", { added: r.added, updated: r.updated, failed: r.failed })), reload()))
-      .catch((e) => flash((e as Error).message))
+      .then((r) => (flash(tr(r.failed ? "Copied: {added} new, {updated} updated, {failed} could not be read." : "Copied: {added} new, {updated} updated.", { added: r.added, updated: r.updated, failed: r.failed })), reload(), onDone()))
+      .catch((e) => setError((e as Error).message))
       .finally(() => setBusy(false));
   };
   return (
-    <SetGroup title={tr("Copy a connected vault in")} note={tr("Reads every login of a connected vault that fills at once and stores it in one of your vaults. Kept in sync: copied again every 6 hours. Vaults that ask you each time cannot be read by the server: export them from the app and import the file.")}>
+    <div className="pw-form" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onDone())}>
+      <p className="muted small pw-lede">{tr("Reads every login of a connected vault that fills at once and stores it in one of your vaults. Kept in sync: copied again every 6 hours. Vaults that ask you each time cannot be read by the server: export them from the app and import the file.")}</p>
       <div className="pw-actions">
         <Select value={from} onChange={setFrom} ariaLabel={tr("From")} options={free.map((c) => ({ value: c.slug, label: `${c.name} (${c.manager})` }))} />
         <span className="small">{tr("into")}</span>
@@ -1067,18 +1197,36 @@ function CopyConnected({ page, flash, reload }: { page: Extract<PwPage, { availa
           <Checkbox id={syncId} checked={sync} onCheckedChange={(c) => setSync(c === true)} />
           <Label htmlFor={syncId} className="pw-check-label">{tr("Keep in sync")}</Label>
         </span>
+      </div>
+      {error && <Notice tone="danger" inline>{error}</Notice>}
+      <div className="pw-actions">
+        <span className="mrow-fill" />
+        <Button variant="ghost" size="sm" kbd="Esc" onClick={onDone}>
+          {tr("Cancel")}
+        </Button>
         <Button variant="primary" size="sm" disabled={busy || !from || !to} onClick={run}>
           {tr(busy ? "Copying…" : "Copy")}
         </Button>
       </div>
-      {syncing.map((v) => (
-        <SetRow key={v.slug} label={`${v.name} ← ${page.connected.find((c) => c.slug === v.from!.vault)?.name ?? v.from!.vault}`}>
-          <span className="muted small">{v.from!.error ? v.from!.error : v.from!.at ? tr("last copied {when}", { when: new Date(v.from!.at).toLocaleString(uiLocale()) }) : ""}</span>
-          <Button variant="ghost" size="sm" onClick={() => void api.passwordStopSync(v.slug).then(reload)}>
-            {tr("Stop syncing")}
-          </Button>
-        </SetRow>
-      ))}
-    </SetGroup>
+    </div>
+  );
+}
+
+/** Vaults kept in sync with a connected one: where from, when last copied, and Stop syncing. */
+export function SyncRows({ page, reload }: { page: PwOpenPage; reload: () => void }) {
+  const tr = useT();
+  return (
+    <>
+      {page.vaults
+        .filter((v) => v.from?.sync)
+        .map((v) => (
+          <SetRow key={v.slug} label={`${v.name} ← ${page.connected.find((c) => c.slug === v.from!.vault)?.name ?? v.from!.vault}`}>
+            <span className="muted small">{v.from!.error ? v.from!.error : v.from!.at ? tr("last copied {when}", { when: new Date(v.from!.at).toLocaleString(uiLocale()) }) : ""}</span>
+            <Button variant="ghost" size="sm" onClick={() => void api.passwordStopSync(v.slug).then(reload)}>
+              {tr("Stop syncing")}
+            </Button>
+          </SetRow>
+        ))}
+    </>
   );
 }

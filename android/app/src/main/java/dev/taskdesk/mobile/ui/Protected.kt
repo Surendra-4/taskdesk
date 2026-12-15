@@ -3,6 +3,7 @@ package dev.taskdesk.mobile.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,9 +23,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,6 +73,7 @@ import dev.taskdesk.mobile.vault.LoginGrant
 import dev.taskdesk.mobile.vault.LoginVaultInfo
 import dev.taskdesk.mobile.vault.LoginsPage
 import dev.taskdesk.mobile.vault.MacGrant
+import dev.taskdesk.mobile.vault.MacPage
 import dev.taskdesk.mobile.vault.Note
 import dev.taskdesk.mobile.vault.OAuth
 import dev.taskdesk.mobile.vault.Passwords
@@ -664,6 +669,8 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
     var pickWindow by remember { mutableStateOf(false) }
     var allLog by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
+    /** The computer whose Forget waits for the confirmation (then this phone's own approval). */
+    var forgetting by remember { mutableStateOf<MacPage.Paired?>(null) }
     val M = dev.taskdesk.mobile.SettingsTree.Mac
     if (importing) {
         androidx.activity.compose.BackHandler { importing = false }
@@ -706,13 +713,17 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
             }
             item { Foot(tr("A refused computer cannot ask again. Forget lets it ask again.")) }
         }
-        item {
+        // One row per paired computer (web/Mac.tsx); an older server sends only `paired` (one line).
+        val computers = mac?.macs.orEmpty()
+        if (computers.isEmpty()) item {
             Panel {
                 val m = mac
                 Text(tr("Computer"), style = MaterialTheme.typography.labelMedium, color = p.inkFaint)
                 Text(if (m == null) "…" else if (m.paired == null) tr("Not set up") else "${m.host ?: m.paired.name.ifEmpty { tr("Computer") }} · ${if (m.online == true) tr("Connected") else tr("Offline")}")
                 if (m != null && m.paired == null) Text(tr("Connect your computer in Taskdesk on the computer first (⇧D on the web)."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
             }
+        } else {
+            computers.forEach { c -> item(key = "mc-" + c.id) { ComputerRow(vm, c, several = computers.size > 1, busy = busy) { forgetting = c } } }
         }
         val paired = mac?.takeIf { it.paired != null }
         // The first block: the Computer use module's switch, Import from your computer, then "I'm closing my computer"
@@ -761,6 +772,13 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
                     }
                     // The phone app is paired with Taskdesk already; this line only says which phone approves the guard's requests.
                     if (g.paired || g.unpairQueued == true) Text(tr("Approvals: {where}", "where" to if (here) tr("On this phone") else if (g.unpairQueued == true) tr("Ending (the computer hears it when back)") else tr("On another phone")), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                    // Turn on / Turn off / Forget the phone as on the web: these only ask the computer, which decides with
+                    // its own Touch ID. The phone that approves turns the guard off with its signed message (below).
+                    if (g.connected && g.setOnMac == true) {
+                        if (!on) Button(onClick = { vm.switchGuard(true) }, enabled = busy == null) { Text(if (busy == "guard-on") tr("Confirm on your computer (fingerprint, face or password)…") else tr("Turn on")) }
+                        else if (!here) OutlinedButton(onClick = { vm.switchGuard(false) }, enabled = busy == null) { Text(if (busy == "guard-off") tr("Confirm on your computer (fingerprint, face or password)…") else tr("Turn off"), color = p.danger) }
+                        if (g.paired && !here) TextButton(onClick = vm::forgetPhone, enabled = busy == null) { Text(if (busy == "guard-forget") tr("Confirm on your computer (fingerprint, face or password)…") else tr("Forget the phone"), color = p.danger) }
+                    } else if (g.connected) Text(tr("Update Taskdesk on your computer to switch the guard there."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                     if (!here) pairButton()
                     if (here && on) OutlinedButton(onClick = { vm.unpair(g, keep = false) }, enabled = busy == null && g.connected) { Text(tr("Turn Computer guard off"), color = p.danger) }
                     if (here && g.unpairQueued != true) TextButton(onClick = { vm.unpair(g, keep = true) }, enabled = busy == null) { Text(tr("Stop approvals on this phone"), color = p.danger) }
@@ -826,6 +844,15 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
             if (!allLog && log.size > 15) item { TextButton(onClick = { allLog = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text(tr("Show all {n}", "n" to log.size)) } }
         }
     }
+    forgetting?.let { c ->
+        AlertDialog(
+            onDismissRequest = { forgetting = null },
+            title = { Text(tr("Forget {name}?", "name" to c.label)) },
+            text = { Text(tr("Agents can no longer run anything on it. It asks again the next time it connects.")) },
+            confirmButton = { TextButton(onClick = { forgetting = null; vm.forgetComputer(c) }) { Text(tr("Forget this computer"), color = p.danger) } },
+            dismissButton = { TextButton(onClick = { forgetting = null }) { Text(tr("Cancel")) } },
+        )
+    }
     if (pickWindow) AlertDialog(
         onDismissRequest = { pickWindow = false },
         title = { Text(tr("One approval lasts")) },
@@ -841,6 +868,28 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
         },
         confirmButton = { TextButton(onClick = { pickWindow = false }) { Text(tr("Done")) } },
     )
+}
+
+/** A paired computer: its name, platform word, state and Default; its menu has Make default and Forget this computer. */
+@Composable
+private fun ComputerRow(vm: VaultModel, c: MacPage.Paired, several: Boolean, busy: String?, onForget: () -> Unit) {
+    val p = LocalPalette.current
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Dot(if (c.online == true) DotTone.ok else DotTone.wait)
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(c.label)
+            val parts = listOfNotNull(ComputerCheck.word(c.platform ?: "mac"), if (c.online == true) tr("Connected") else tr("Offline"), if (several && c.primary == true) tr("Default") else null)
+            Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+        }
+        Box {
+            IconButton(onClick = { menu = true }, enabled = busy == null) { Icon(Icons.Filled.MoreVert, tr("Computer")) }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (several && c.primary != true) DropdownMenuItem(text = { Text(tr("Make default")) }, onClick = { menu = false; vm.makeDefault(c) })
+                DropdownMenuItem(text = { Text(tr("Forget this computer"), color = p.danger) }, onClick = { menu = false; onForget() })
+            }
+        }
+    }
 }
 
 /**

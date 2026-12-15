@@ -145,10 +145,12 @@ export type Task = {
   commands?: SessionCommand[];
   /** Set while the task waits for the usage limit (pending 'limit'). */
   limitResetsAt?: number | null;
-  /** The Claude model this task ran on before it moved to another provider because of a usage limit: it goes back to
-   * it as soon as a Claude account has room again (returnFromLimit in runner.ts). A model the person picks later clears it. */
-  /** Per-task cool-down after a provider failed to run a turn. */
-  providerRetryAt?: Record<string, number> | null;
+  /** Providers that failed a turn of this task, skipped by every automatic move: until a time after an error that can
+   * pass, null (for good) after one that cannot or in the failed-turn wait, until a turn runs there again. */
+  providerRetryAt?: Record<string, number | null> | null;
+  /** The subscription (provider and model) the task ran on before it moved because of a usage limit: it goes back as
+   * soon as that subscription has room again (returnFromLimit in runner.ts). `until` is Claude's reset on a single-user
+   * computer. A model picked when the task is not at a limit clears it. */
   limitFrom?: { provider: string; model: string; until?: number } | null;
   /** Automatic model routing (modelroute.ts): on while set. A model the person picks by hand clears it. */
   route?: Route | null;
@@ -158,6 +160,10 @@ export type Task = {
   limitNoModel?: boolean | null;
   /** The wait is for another provider's sign-in (Codex, Antigravity, an ACP agent): signed out, not out of quota. */
   limitSignedOut?: boolean | null;
+  /** The wait follows a failed turn (settleTurn): the name of the provider that could not finish it, for the banner. */
+  limitFailed?: string | null;
+  /** The task's provider was removed in Settings (#1369): its id, the only name left, for the banner. */
+  limitRemoved?: string | null;
   /** On the person's Mac: since when the task waits for the Mac to connect again (runner.ts `waitForMac`). */
   macWait?: number | null;
   /** Server first, then the person's computer (placement.ts): the turn a person's message started waits for room on
@@ -184,6 +190,10 @@ export type Task = {
   freshCards?: FreshRun[] | null;
   /** Fresh runs happened since the task's own session last ran: its next turn gets what they did (since this time). */
   freshSince?: number | null;
+  /** A scheduled run in the task's own session (a job without `fresh`) that Taskdesk goes on with by itself: a retry,
+   *  another account or provider, the end of a limit. Its job and where the task was before the run, until the turn
+   *  that goes on starts (runner.ts; a fresh run keeps its job in freshRun). Kept across a restart. */
+  runOn?: { jobId: string; prior?: { status: Status; pending: Pending } } | null;
   /** A card waits for the person (a question, a Mac command): the task shows in Needs input, also while its agent still
    *  works. A suggestion of Taskdesk (merge, split, bug report, …) counts only while the agent does not work, so a working
    *  task stays in Working (waitsOnCard). Kept by addEvent/patchEvent (syncAsking) and updateTask. */
@@ -679,7 +689,9 @@ export function updateTask(id: string, patch: Partial<Task>): Task | undefined {
   // the agent wakes up as planned then, the person is not needed.
   const result = (p: Task['pending'] | undefined) => p === 'done' || p === 'error';
   const followUp = patch.pending === 'done' && !!task.remindThen?.reply && !('remindThen' in patch);
-  if ('pending' in patch && result(patch.pending) && !result(task.pending) && task.remindAt && task.remindAt > now && !('remindAt' in patch) && !followUp) patch = { ...patch, remindAt: null };
+  // An error is new unless the task already shows one: one after the same turn's done report needs the person too.
+  const isNew = patch.pending === 'error' ? task.pending !== 'error' : !result(task.pending);
+  if ('pending' in patch && result(patch.pending) && isNew && task.remindAt && task.remindAt > now && !('remindAt' in patch) && !followUp) patch = { ...patch, remindAt: null };
   if (Array.isArray(patch.commands) && patch.commands.length) patch = { ...patch, commands: intern(patch.commands) };
   Object.assign(task, patch, { updatedAt: now });
   if (typeof patch.sessionId === 'string' && patch.sessionId) rememberOwnSession(patch.sessionId);
@@ -726,6 +738,7 @@ export function deleteTask(id: string) {
   tasks = tasks.filter((t) => t.id !== id);
   byId = new Map(tasks.map((t) => [t.id, t]));
   dropEvents(id);
+  changed.delete(id);
   // Its chat goes too, also an incognito one; lines still waiting for a write retry must not bring it back.
   unwritten.delete(id);
   broken.delete(id);
@@ -925,7 +938,7 @@ export function addEvent(taskId: string, input: EventInput): ChatEvent {
   storedEvents(taskId).push(ev);
   noteEvent(taskId, ev);
   appendEventLine(taskId, `${JSON.stringify(ev)}\n`);
-  emit({ type: 'event', taskId, event: ev });
+  emit({ type: 'event', taskId, event: ev, rev: eventsVersion(taskId) });
   if (ev.kind === 'ask' || ev.kind === 'stack') syncAsking(taskId);
   if (ev.kind === 'done') syncTodos(taskId);
   if (ev.kind === 'done' || ev.kind === 'user') plans.delete(taskId);
@@ -938,6 +951,7 @@ export function addEvent(taskId: string, input: EventInput): ChatEvent {
 /** Keeps the indexes that outlive a dropped list (askIndex, lastAt) in step with a new event of a loaded list. */
 function noteEvent(taskId: string, ev: ChatEvent) {
   revs.set(taskId, eventsRev(taskId) + 1);
+  noteChange(taskId, ev.id);
   if (ev.kind === 'ask' || ev.kind === 'stack') askIndex.get(taskId)?.push(ev);
   lastAt.set(taskId, Math.max(lastAt.get(taskId) ?? 0, ev.at));
 }
@@ -1040,12 +1054,86 @@ export const eventPatches = (taskId: string): number => patchCount.get(taskId) ?
  *  kept until it grows (streams.ts cachedWorkInfo). */
 const revs = new Map<string, number>();
 export const eventsRev = (taskId: string): number => revs.get(taskId) ?? 0;
+/** This process: a version from before a restart names other revs, so it never passes for a current one. */
+const BOOT = randomUUID().slice(0, 8);
+/** Which events changed (added or patched) in this process, and at which rev: what a client with an older version
+ *  needs (eventsSince). Kept while a list is dropped from memory, so a reconnect after a quiet hour still gets a delta. */
+const changed = new Map<string, Map<string, number>>();
+function noteChange(taskId: string, eventId: string) {
+  let m = changed.get(taskId);
+  if (!m) changed.set(taskId, (m = new Map()));
+  m.set(eventId, eventsRev(taskId));
+}
+
+/** A task's chat version: it changes with every new or changed event (a hidden one too) and with every restart. The
+ *  events route's ETag and the base of a delta (`since`); every live event carries it (`rev`). */
+export const eventsVersion = (taskId: string): string => `${BOOT}.${eventsRev(taskId)}`;
+
+/** A page of a task's visible events, oldest first, without building the whole list: the `limit` events before event
+ *  `before` (the chat's end when none). The chat's end also brings the newest question and done card when they are
+ *  older (as web/chattail.ts: the dock and the list read them). `older`: visible events before the page that are not
+ *  in it. A `before` the chat does not have gives an empty page. */
+/** `from`: the oldest event of the page's own run of events (the open cards it brings along may be older), the `before`
+ *  of the next older page. */
+export function eventsPage(taskId: string, o: { limit: number; before?: string }): { events: ChatEvent[]; older: number; version: string; from?: string } {
+  const list = storedEvents(taskId);
+  const version = eventsVersion(taskId);
+  let end = list.length;
+  if (o.before) {
+    end = list.findIndex((e) => e.id === o.before);
+    if (end < 0) return { events: [], older: 0, version };
+  }
+  const at: number[] = [];
+  let i = end - 1;
+  for (; i >= 0 && at.length < o.limit; i--) if (!list[i].hidden) at.push(i);
+  const from = at.length ? list[at[at.length - 1]].id : undefined;
+  let older = 0;
+  for (let j = i; j >= 0; j--) if (!list[j].hidden) older++;
+  if (!o.before && older) {
+    for (const kind of ['ask', 'done'] as const) {
+      if (at.some((k) => list[k].kind === kind)) continue;
+      for (let j = i; j >= 0; j--) {
+        if (list[j].hidden || list[j].kind !== kind) continue;
+        at.push(j);
+        older--;
+        break;
+      }
+    }
+  }
+  at.sort((a, b) => a - b);
+  const owner = getTask(taskId)?.owner;
+  return { events: at.map((k) => normalizeEvent(list[k], owner)), older, version, ...(from ? { from } : {}) };
+}
+
+/** What changed in a task's chat after `since` (a version of eventsVersion): the new and changed visible events in
+ *  chat order, and the ids of the events hidden since (rewound, cancelled, replaced). `reset`: `since` is not of this
+ *  process (a restart) or not valid; the client loads the chat again. */
+export function eventsSince(taskId: string, since: string): { events: ChatEvent[]; removed: string[]; version: string } | { reset: true; version: string } {
+  const version = eventsVersion(taskId);
+  const [boot, revText] = since.split('.');
+  const rev = Number(revText);
+  if (boot !== BOOT || !/^\d+$/.test(revText ?? '') || rev > eventsRev(taskId)) return { reset: true, version };
+  const ids = new Set<string>();
+  for (const [id, r] of changed.get(taskId) ?? []) if (r > rev) ids.add(id);
+  if (!ids.size) return { events: [], removed: [], version };
+  const owner = getTask(taskId)?.owner;
+  const events: ChatEvent[] = [];
+  const removed: string[] = [];
+  for (const ev of storedEvents(taskId)) {
+    if (!ids.has(ev.id)) continue;
+    if (ev.hidden) removed.push(ev.id);
+    else events.push(normalizeEvent(ev, owner));
+  }
+  return { events, removed, version };
+}
+
 
 export function patchEvent(taskId: string, eventId: string, fields: Record<string, unknown>) {
   const ev = storedEvents(taskId).find((e) => e.id === eventId);
   if (!ev) return;
   patchCount.set(taskId, eventPatches(taskId) + 1);
   revs.set(taskId, eventsRev(taskId) + 1);
+  noteChange(taskId, eventId);
   if (ev.kind === 'tool' && typeof fields.file === 'string') {
     const branch = editBranch(taskId, { name: typeof fields.name === 'string' ? fields.name : ev.name, file: fields.file, branch: ev.branch });
     if (branch !== undefined) fields = { ...fields, branch };
@@ -1057,7 +1145,7 @@ export function patchEvent(taskId: string, eventId: string, fields: Record<strin
   syncPrs(taskId, JSON.stringify(fields));
   if (AGENT_KINDS.has(ev.kind)) syncLinks(taskId, JSON.stringify(fields));
   // `patch`: an update of an event already sent (a card answered or closed), not a new one (channels.ts sends only new ones).
-  emit({ type: 'event', taskId, event: ev, patch: true });
+  emit({ type: 'event', taskId, event: ev, patch: true, rev: eventsVersion(taskId) });
   if (ev.kind === 'ask' || ev.kind === 'stack') syncAsking(taskId);
   if (ev.kind === 'done' || 'hidden' in fields) syncTodos(taskId);
   if ((ev.kind === 'tool' && isPlanTool(ev.name)) || 'hidden' in fields) plans.delete(taskId);

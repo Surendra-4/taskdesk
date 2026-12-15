@@ -241,3 +241,16 @@ test("a new sign-in card does not renew the hold: 2 h from the first card for th
   // Closed or answered cards alone hold nothing.
   assert.deepEqual(cardHolds([{ url, at: 0, open: false }], S, 60_000), []);
 });
+
+test('a sensitive-sites.json that does not read is kept, not saved over with the defaults', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-sens-broken-'));
+  try {
+    const file = path.join(dir, 'browser', 'sensitive-sites.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '{"sites":["app.example.com"');
+    assert.deepEqual(loadSensitive({ TASKDESK_DATA: dir }).sites, DEFAULT_SENSITIVE);
+    assert.equal(fs.readdirSync(path.dirname(file)).filter((f) => f.startsWith('sensitive-sites.json.broken-')).length, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

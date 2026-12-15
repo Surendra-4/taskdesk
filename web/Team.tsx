@@ -286,7 +286,7 @@ export function AddAccount({ again, upgrade, openBrowser = false, dialog = false
         <>
           <div className="team-add-step">
             <span className="team-step-n">1</span>
-            <span>{tr("Open Claude’s sign-in page and allow access with the account you want to add.")}</span>
+            <span className="team-step-text">{tr("Open Claude’s sign-in page and allow access with the account you want to add.")}</span>
             {/* data-here: always this device's browser, never the server browser (claude.ai shows a captcha there, and the person signs in themselves). */}
             <UiButton asChild variant="default" size="sm" className={buttonClass("primary", "sm")}>
               <a href={flow.url} target="_blank" rel="noreferrer" data-here="">
@@ -297,7 +297,7 @@ export function AddAccount({ again, upgrade, openBrowser = false, dialog = false
           </div>
           <div className="team-add-step">
             <span className="team-step-n">2</span>
-            <span>{tr("Paste the code it shows:")}</span>
+            <span className="team-step-text">{tr("Paste the code it shows:")}</span>
           </div>
           <div className="team-keyform">
             <Input

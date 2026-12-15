@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { askSpeechAgain, cancelableVoice, clock, dbfs, encodeWav, retryableVoice, voiceBubble } from './voice.ts';
+import { askSpeechAgain, cancelableVoice, clock, dbfs, encodeWav, Recorder, retryableVoice, voiceBubble } from './voice.ts';
 
 test('the mic asks again soon while speech to text is missing, rarely once it works', () => {
   assert.equal(askSpeechAgain(0, 10_000, false), false);
@@ -128,4 +128,21 @@ test('clock shows m:ss and never rounds up', () => {
   assert.equal(clock(59.9), '0:59');
   assert.equal(clock(65), '1:05');
   assert.equal(clock(600), '10:00');
+});
+
+test('a recording cancelled or stopped while the microphone still opens does not leave it on', async () => {
+  for (const leave of ['cancel', 'stop'] as const) {
+    let on = false;
+    let open = () => {};
+    const opened = new Promise<void>((r) => (open = r));
+    const getUserMedia = () => opened.then(() => ((on = true), { getTracks: () => [{ stop: () => (on = false) }] }));
+    Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null }, configurable: true });
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true });
+    const r = new Recorder(() => {});
+    const started = r.start().catch(() => {});
+    await r[leave]();
+    open();
+    await started;
+    assert.equal(on, false, leave);
+  }
 });

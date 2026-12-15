@@ -17,6 +17,7 @@ import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { Label } from "./components/ui/label.tsx";
 import { Page } from "./Page.tsx";
+import { FolderHead, MAX_FOLDER_DEPTH } from "./BotFolders.tsx";
 import { BotFace, BotFaceEdit, FacePicker, faceText } from "./BotFace.tsx";
 import { agoText } from "./ago.ts";
 import { getMe, isMultiplayer, myId, personName } from "./team.ts";
@@ -305,7 +306,9 @@ function BotLine({ b, sub, pill, when, money: spend, gear, onOpen, onSettings }:
 }
 
 /** All Bots: one card per Bot; with none yet, the templates to start from. */
-export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSettings, onAssistant, onManager }: { bots: BotStats[]; archived?: Task[]; now: number; onOpen: (id: string) => void; onHire: (t?: BotTemplate) => void; onSettings: (id: string) => void; onAssistant: () => void; onManager?: () => void }) {
+/** The folder actions of the Bots page's headings (the sidebar's, web/BotFolders.tsx); paths "Project / Sub". */
+export type BotFolderActions = { folders: string[]; add: (parent: string, name: string) => void; rename: (path: string, name: string) => void; remove: (path: string) => void };
+export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSettings, onAssistant, onManager, folderActions }: { bots: BotStats[]; archived?: Task[]; now: number; onOpen: (id: string) => void; onHire: (t?: BotTemplate) => void; onSettings: (id: string) => void; onAssistant: () => void; onManager?: () => void; folderActions?: BotFolderActions }) {
   const tr = useT();
   const bots = all.filter((b) => !b.channel);
   const pa = all.find((b) => b.channel === "whatsapp");
@@ -335,16 +338,59 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
     />
   );
   const [groupShut, toggleGroup] = useGroupFold("bots:gfold:");
+  const [botQuery, setBotQuery] = useState("");
+  const [botGroup, setBotGroup] = useState<string>("all");
+  const [botState, setBotState] = useState<"all" | "needs" | "working">("all");
+  const allCompanies = companiesOf(bots);
+  const allPersonal = bots.filter((b) => isPersonal(b.bot.company));
+  const groupOptions: string[] = [
+    ...(fixed || allPersonal.length ? ["Personal"] : []),
+    ...allCompanies,
+    ...(bots.some((b) => !b.bot.company?.trim()) ? ["Other"] : []),
+  ];
+  const q = botQuery.trim().toLowerCase();
+  const matchBot = (b: BotStats) => {
+    if (botState === "needs" && !(b.needsYou || b.stuck)) return false;
+    if (botState === "working" && !b.working) return false;
+    if (botGroup !== "all") {
+      const g = isPersonal(b.bot.company) ? "Personal" : b.bot.company?.trim() || "Other";
+      if (g !== botGroup) return false;
+    }
+    if (q) {
+      const hay = [b.bot.name, b.bot.job, b.bot.company, b.bot.unit, b.bot.metric?.text].filter(Boolean).join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  };
+  const shownBots = bots.filter(matchBot);
+  const shownArchived = archived.filter((t) => {
+    if (botState !== "all") return false;
+    if (botGroup !== "all") {
+      const g = isPersonal(t.bot?.company) ? "Personal" : t.bot?.company?.trim() || "Other";
+      if (g !== botGroup) return false;
+    }
+    if (q) {
+      const hay = [t.bot?.name, t.bot?.job, t.bot?.company, t.bot?.unit, t.title].filter(Boolean).join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const showFixed = !!fixed && botState === "all" && (botGroup === "all" || botGroup === "Personal") && (!q || "personal assistant whatsapp inbox manager".includes(q));
+  const filtered = !!q || botGroup !== "all" || botState !== "all";
   // Grouped by company (bot.company) when any Bot has one: companies A-Z, then the rest; the assistant in "Personal".
-  const companies = companiesOf(bots);
-  const personal = bots.filter((b) => isPersonal(b.bot.company));
+  const companies = companiesOf(shownBots);
+  const personal = shownBots.filter((b) => isPersonal(b.bot.company));
   const groups: { name: string; bots: BotStats[]; pa?: boolean }[] = companies.length || personal.length
     ? [
-        ...(fixed || personal.length ? [{ name: "Personal", bots: personal, pa: !!fixed }] : []), // i18n-ignore: an id, shown with groupName()
-        ...companies.map((c) => ({ name: c, bots: bots.filter((b) => b.bot.company?.trim() === c) })),
-        ...(bots.some((b) => !b.bot.company?.trim()) ? [{ name: "Other", bots: bots.filter((b) => !b.bot.company?.trim()) }] : []), // i18n-ignore: an id, shown with groupName()
+        ...(showFixed || personal.length ? [{ name: "Personal", bots: personal, pa: showFixed }] : []), // i18n-ignore: an id, shown with groupName()
+        ...companies.map((c) => ({ name: c, bots: shownBots.filter((b) => b.bot.company?.trim() === c) })),
+        ...(shownBots.some((b) => !b.bot.company?.trim()) ? [{ name: "Other", bots: shownBots.filter((b) => !b.bot.company?.trim()) }] : []), // i18n-ignore: an id, shown with groupName()
       ]
-    : [{ name: "", bots, pa: !!fixed }];
+    : showFixed || shownBots.length
+      ? [{ name: "", bots: shownBots, pa: showFixed }]
+      : [];
+  const anyNeeds = bots.some((b) => b.needsYou || b.stuck);
+  const anyWorking = bots.some((b) => b.working);
   return (
     <section className="bots-board" data-testid="bots-board">
       <header className="bots-board-head">
@@ -357,6 +403,50 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
         <Button variant="primary" onClick={() => onHire()} tip={tr("Hire a Bot · ⇧N")} kbd="⇧N">
           <I.plus /> {tr("Hire a Bot")}</Button>
       </header>
+      {(bots.length > 0 || archived.length > 0) && (
+        <div className="bots-filter-bar">
+          <div className={`bots-filter-search${botQuery ? " on" : ""}`}>
+            <I.search />
+            <Input
+              bare
+              value={botQuery}
+              onChange={(e) => setBotQuery(e.target.value)}
+              placeholder={tr("Filter Bots…")}
+              aria-label={tr("Filter Bots")}
+              spellCheck={false}
+            />
+            {botQuery && (
+              <IconButton size="xs" className="bots-filter-clear" label={tr("Clear filter")} onClick={() => setBotQuery("")}>
+                <I.close />
+              </IconButton>
+            )}
+          </div>
+          <div className="bots-filter-chips" role="group" aria-label={tr("Filter Bots")}>
+            {groupOptions.length > 1 && (
+              <>
+                <Chip on={botGroup === "all"} onClick={() => setBotGroup("all")}>
+                  {tr("All")}
+                </Chip>
+                {groupOptions.map((g) => (
+                  <Chip key={g} on={botGroup === g} onClick={() => setBotGroup(botGroup === g ? "all" : g)}>
+                    {groupName(g)}
+                  </Chip>
+                ))}
+              </>
+            )}
+            {anyNeeds && (
+              <Chip on={botState === "needs"} onClick={() => setBotState(botState === "needs" ? "all" : "needs")}>
+                {tr("Needs you")}
+              </Chip>
+            )}
+            {anyWorking && (
+              <Chip on={botState === "working"} onClick={() => setBotState(botState === "working" ? "all" : "working")}>
+                {tr("Working")}
+              </Chip>
+            )}
+          </div>
+        </div>
+      )}
       {bots.length === 0 ? (
         <>
           {fixed && <div className="bots-list">{fixed}</div>}
@@ -382,26 +472,50 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
           </div>
           <Button size="sm" onClick={() => onHire()} tip={tr("Hire a Bot · ⇧N")}>{tr("All templates, or describe your own")}</Button>
         </>
+      ) : groups.length === 0 && shownArchived.length === 0 && filtered ? (
+        <div className="bots-filter-empty">
+          <span>{tr("No Bots match this filter.")}</span>
+          <Button size="sm" variant="ghost" onClick={() => { setBotQuery(""); setBotGroup("all"); setBotState("all"); }}>
+            {tr("Clear filter")}
+          </Button>
+        </div>
       ) : (
         <>
           {groups.map((g) => (
             <div key={g.name} className="bots-group">
-              {groups.length > 1 && (
-                <h2 className="bots-group-head">
-                  <button type="button" onClick={() => toggleGroup(g.name)} aria-expanded={!groupShut(g.name)}>
-                    <span className={`chev${groupShut(g.name) ? "" : " down"}`}>
-                      <I.chevron />
-                    </span>
-                    {groupName(g.name)} <span>{g.bots.length + (g.pa ? fixedCount : 0)}</span>
-                  </button>
-                </h2>
-              )}
-              {!(groups.length > 1 && groupShut(g.name)) && <Org group={g.name} bots={g.bots} card={card} lead={g.pa && fixed} />}
+              {groups.length > 1 &&
+                (() => {
+                  const head = (
+                    <button type="button" onClick={() => toggleGroup(g.name)} aria-expanded={!groupShut(g.name)}>
+                      <span className={`chev${groupShut(g.name) ? "" : " down"}`}>
+                        <I.chevron />
+                      </span>
+                      <span className="bots-folder-icon"><I.folder /></span>
+                      {groupName(g.name)} <span>{g.bots.length + (g.pa ? fixedCount : 0)}</span>
+                    </button>
+                  );
+                  return folderActions && g.name && g.name !== "Other" ? (
+                    <FolderHead
+                      path={g.name}
+                      className="bots-group-head"
+                      canAdd
+                      onAddStart={() => groupShut(g.name) && toggleGroup(g.name)}
+                      onAdd={(name) => folderActions.add(g.name, name)}
+                      onRename={(name) => folderActions.rename(g.name, name)}
+                      onDelete={() => folderActions.remove(g.name)}
+                    >
+                      {head}
+                    </FolderHead>
+                  ) : (
+                    <h2 className="bots-group-head">{head}</h2>
+                  );
+                })()}
+              {!(groups.length > 1 && groupShut(g.name)) && <Org group={g.name} bots={g.bots} card={card} lead={g.pa && fixed} folderActions={g.name && g.name !== "Other" ? folderActions : undefined} />}
             </div>
           ))}
         </>
       )}
-      <ArchivedBots bots={archived} now={now} onOpen={onOpen} />
+      <ArchivedBots bots={shownArchived} now={now} onOpen={onOpen} />
     </section>
   );
 }
@@ -419,7 +533,7 @@ function ArchivedBots({ bots, now, onOpen }: { bots: Task[]; now: number; onOpen
           <span className={`chev${open ? " down" : ""}`}>
             <I.chevron />
           </span>
-          {tr("Archived")} <span>{bots.length}</span>
+          {tr("Ended Bots")} <span>{bots.length}</span>
         </button>
       </h2>
       {open && (
@@ -446,9 +560,21 @@ function ArchivedBots({ bots, now, onOpen }: { bots: Task[]; now: number; onOpen
 /** The Bots of one company on All Bots: the ones without a team in one list, then a block per team (subteams inside,
  *  indented), each with its heading: name, Bots, what needs you or is stuck, spend this month. A click on the heading
  *  folds the team (remembered on this device). */
-function Org({ group, bots, card, lead }: { group: string; bots: BotStats[]; card: (b: BotStats) => ReactNode; lead?: ReactNode }) {
+function Org({ group, bots, card, lead, folderActions }: { group: string; bots: BotStats[]; card: (b: BotStats) => ReactNode; lead?: ReactNode; folderActions?: BotFolderActions }) {
   const tr = useT();
   const { loose, teams } = unitTree(bots);
+  // A new subfolder shows before a Bot is in it (kept on this device, like the sidebar's).
+  for (const f of folderActions?.folders ?? []) {
+    if (!f.startsWith(`${group} / `)) continue;
+    let kids = teams;
+    let path = "";
+    for (const part of unitParts(f.slice(group.length + 3))) {
+      path = path ? `${path} / ${part}` : part;
+      let kid = kids.find((k) => k.path.toLowerCase() === path.toLowerCase());
+      if (!kid) kids.push((kid = { name: part, path, bots: [], kids: [] }));
+      kids = kid.kids;
+    }
+  }
   const key = (path: string) => `bots:fold:${group}:${path.toLowerCase()}`;
   const [folded, setFolded] = useState<Record<string, boolean>>(() => {
     const out: Record<string, boolean> = {};
@@ -482,10 +608,13 @@ function Org({ group, bots, card, lead }: { group: string; bots: BotStats[]; car
     const shut = !!folded[key(n.path)];
     return (
       <div key={n.path} className={`bots-unit${depth ? " sub" : ""}`}>
+        {(() => {
+          const head = (
         <button type="button" className="bots-unit-head" onClick={() => fold(n.path)} aria-expanded={!shut} title={n.path.split(" / ").join(" › ")}>
           <span className={`chev${shut ? "" : " down"}`}>
             <I.chevron />
           </span>
+          <span className="bots-folder-icon"><I.folder /></span>
           <b>{n.name}</b>
           <span className="bots-unit-n">
             {tr(all.length === 1 ? "{n} Bot" : "{n} Bots", { n: all.length })}
@@ -495,6 +624,24 @@ function Org({ group, bots, card, lead }: { group: string; bots: BotStats[]; car
           {needs > 0 && <Badge tone="now" className="bot-pill">{tr(needs === 1 ? "{n} needs you" : "{n} need you", { n: needs })}</Badge>}
           <span className="bots-unit-money">{budget > 0 ? `${money(spent)} / ${money(budget)}` : spent > 0 ? tr("{money} this month", { money: money(spent) }) : ""}</span>
         </button>
+          );
+          const full = `${group} / ${n.path}`;
+          return folderActions ? (
+            <FolderHead
+              path={full}
+              className="bots-unit-headrow"
+              canAdd={depth + 1 < MAX_FOLDER_DEPTH}
+              onAddStart={() => shut && fold(n.path)}
+              onAdd={(name) => folderActions.add(full, name)}
+              onRename={(name) => folderActions.rename(full, name)}
+              onDelete={() => folderActions.remove(full)}
+            >
+              {head}
+            </FolderHead>
+          ) : (
+            head
+          );
+        })()}
         {!shut && (
           <>
             {n.bots.length > 0 && <div className="bots-list">{n.bots.map(card)}</div>}

@@ -1,0 +1,5 @@
+# Scripts and sources keep LF line ends, also in a Windows checkout
+# (core.autocrlf=true): a CRLF copy breaks bash and node in WSL and on CI.
+* text=auto eol=lf
+# Windows batch files stay as they are.
+*.bat -text

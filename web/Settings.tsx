@@ -50,6 +50,7 @@ export type SettingsId =
   | "chats"
   | "browser"
   | "browser-sites"
+  | "browser-signout"
   | "reports"
   | "care"
   | "profile"
@@ -95,8 +96,8 @@ const ICON: Record<SettingsId, keyof typeof I> = {
   slack: "message",
   discord: "message",
   email: "mailUnread",
-  logins: "unplugged",
-  connectors: "unplugged",
+  logins: "plug",
+  connectors: "plug",
   folders: "folder",
   "connector-github": "github",
   passwords: "lock",
@@ -104,6 +105,7 @@ const ICON: Record<SettingsId, keyof typeof I> = {
   webhooks: "external",
   browser: "globe",
   "browser-sites": "globe",
+  "browser-signout": "lock",
   mac: "laptop",
   import: "download",
   phone: "phone",

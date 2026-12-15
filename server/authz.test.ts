@@ -283,10 +283,12 @@ describe('phone tokens (mobile.ts)', () => {
       assert.equal(pic.headers.get('content-type'), 'image/png');
       assert.equal(await get('/avatar/bob'), 404);
       assert.equal((await fetch(`http://127.0.0.1:${port}/avatar/ann`)).status, 401, 'never without the token');
-      // The usage overview reads the accounts; changing them stays off the phone.
+      // The usage overview reads the accounts; an account's menu (check, order, …) reaches the API, which decides who may.
       assert.equal(await get('/api/accounts?refresh=1'), 200);
-      assert.equal(await get('/api/accounts/x/check', 'POST'), 404);
-      assert.equal(await get('/api/accounts/order', 'POST'), 404);
+      assert.notEqual(await get('/api/accounts/x/check', 'POST'), 404);
+      assert.notEqual(await get('/api/accounts/order', 'POST'), 404); // both as the person (`seen` below)
+      assert.equal(await get('/api/accounts/x/check'), 404, 'only as POST');
+      assert.equal(await get('/api/accounts/x/relogin-token', 'POST'), 404);
       // Push: the phone's device token is stored for its person (push.ts), not passed to the API.
       const push = (p: string, body: unknown) =>
         fetch(`http://127.0.0.1:${port}${p}`, { method: 'POST', headers: { authorization: `Bearer ${mobileTokenFor('bob')}` }, body: JSON.stringify(body) });
@@ -340,7 +342,7 @@ describe('phone tokens (mobile.ts)', () => {
       const vaultAgain = await fetch(`http://127.0.0.1:${port}/api/vault`, { headers: { authorization: `Bearer ${mobileTokenFor('bob')}`, 'if-none-match': vaultTag } });
       assert.equal(vaultAgain.status, 304);
       assert.equal(await vaultAgain.text(), '');
-      assert.deepEqual(seen, [bob, bob, bob, bob, bob]);
+      assert.deepEqual(seen, [bob, bob, bob, bob, bob, bob, bob]);
     } finally {
       s.close();
       setPeople(false);

@@ -730,6 +730,7 @@ function setup({ app, autoUpdater, net, log = () => {}, onChange = () => {}, onP
       const pick = (mac ? pickMacRelease : pickRelease)(await releases(await channel()), app.getVersion(), repo);
       if (!pick) {
         busy = false;
+        installWhenReady = false; // an Update Now pressed while this check ran ends here too
         set('latest');
         return false;
       }
@@ -742,6 +743,7 @@ function setup({ app, autoUpdater, net, log = () => {}, onChange = () => {}, onP
       return true;
     } catch (err) {
       busy = false;
+      installWhenReady = false;
       log('check failed', err?.message || err);
       set('error');
       return false;

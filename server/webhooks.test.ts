@@ -520,6 +520,41 @@ test('a delivery goes to the open task whose agent produced one of its links', a
   const side = mk('side', { sideOf: main });
   store.addEvent(side, { kind: 'done', summary: 'Opened the PR.', links: [{ label: 'PR', url: pr }] } as never);
   assert.deepEqual(webhooks.taskForLinks(null, links), { taskId: main, link: pr }, 'the newest wins; a side chat counts for its main task');
+
+  // GitHub CI payloads (`workflow_run`, `check_run`, `check_suite`) list `pull_requests[]` with only an API `url`
+  // and no `html_url`: rewriting that PR API link to its web link lets the existing link matcher wake the PR's task.
+  const ci = {
+    action: 'completed',
+    workflow_run: {
+      name: 'CI',
+      conclusion: 'failure',
+      url: 'https://api.github.com/repos/acme/app/actions/runs/99',
+      html_url: 'https://github.com/acme/app/actions/runs/99',
+      pull_requests: [{ id: 1, number: 12, url: 'https://api.github.com/repos/acme/app/pulls/12' }],
+    },
+    repository: { html_url: 'https://github.com/acme/app', url: 'https://api.github.com/repos/acme/app' },
+    sender: { login: 'bot', url: 'https://api.github.com/users/bot', html_url: 'https://github.com/bot' },
+  };
+  const parsedCi = webhooks.parseWebhookPayload(JSON.stringify(ci), 'application/json', { sender: 'GitHub', event: 'workflow_run' });
+  assert.equal(parsedCi.ok, true);
+  if (parsedCi.ok) {
+    assert.doesNotMatch(parsedCi.payload.text, /api\.github\.com/);
+    const ciLinks = webhooks.deliveryLinks(parsedCi.payload.text);
+    assert.deepEqual(ciLinks, ['https://github.com/acme/app/actions/runs/99', pr]);
+    assert.deepEqual(webhooks.taskForLinks(null, ciLinks), { taskId: main, link: pr });
+  }
+
+  // A pull_request object that already carries `html_url` keeps dropping its API `url` so the link is not repeated.
+  const prEv = {
+    action: 'opened',
+    pull_request: { title: 'Fix', url: 'https://api.github.com/repos/acme/app/pulls/12', html_url: pr },
+  };
+  const parsedPr = webhooks.parseWebhookPayload(JSON.stringify(prEv), 'application/json', { sender: 'GitHub', event: 'pull_request' });
+  assert.equal(parsedPr.ok, true);
+  if (parsedPr.ok) {
+    assert.doesNotMatch(parsedPr.payload.text, /"url":/);
+    assert.match(parsedPr.payload.text, /"html_url": "https:\/\/github\.com\/acme\/app\/pull\/12"/);
+  }
   store.flushTasks(); // before after() removes the data folder
 });
 

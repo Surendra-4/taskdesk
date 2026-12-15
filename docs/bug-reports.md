@@ -78,7 +78,7 @@ below do not change. Details: [care.md, "Report upstream"](care.md#4-report-upst
 | `GET /api/bug-reports/<id>` | an offered report of the person: `{id, status, task, report}` |
 | `POST /api/bug-reports/offer` | `{task ('self' for an agent), summary}`: puts the offer card up; with `{kind, title, text}` the agent's draft card with Send |
 | `POST /api/settings/bug-offers` | `{on: boolean}` |
-| `POST /api/tasks/<id>/reply` | a draft card: `{askId, text: 'report-send'|'report-no'}` (the owner only; Send answers `{ok, newTaskId}`). An offer card: `{askId, text: 'bug-github'|'bug-send'|'bug-look'|'bug-no'|'bug-never', note?, client?}`; `bug-github` answers `{ok, newTaskId}` |
+| `POST /api/tasks/<id>/reply` | a draft card: `{askId, text: 'report-send'\|'report-no'}` (the owner only; Send answers `{ok, newTaskId}`). An offer card: `{askId, text: 'bug-github'\|'bug-send'\|'bug-look'\|'bug-no'\|'bug-never', note?, client?}`; `bug-github` answers `{ok, newTaskId}` |
 
 Input: `{kind: 'bug'|'idea', text, task?, include?: {system, errors, steps, screenshot}, client?: {platform, version,
 device, screen, userAgent}, clientErrors?: string[], screenshot?: <data:image/png|jpeg;base64,…> or the path an

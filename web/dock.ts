@@ -1,5 +1,6 @@
 // The open cards (docs/cards.md §1): what in a task needs the person. They show at the end of the chat's stream, right
 // above the reply box. Which ones, given the task's events. Pure, tested in dock.test.ts.
+import { perList } from './evcache.ts';
 import type { ChatEvent, NextStep } from './api.ts';
 import { isPagedAnswer } from './multiask.ts';
 import { openStackOf, type StackEv } from './stack.ts';
@@ -51,7 +52,10 @@ export function openDoneOf(events: ChatEvent[]): DoneEv | null {
 const closesCard = (e: ChatEvent): boolean => e.kind === 'user' && !e.hidden && !e.explain && e.by === 'person' && e.voice?.state !== 'empty';
 
 /** The open question cards a person's message below them answers: every one before the newest such message. */
-export function answeredBelow(events: ChatEvent[]): Set<string> {
+// Once per events list (web/evcache.ts): the chat, its dock and the app shell ask for the same list. The web's lists never
+// change in place; the server, whose events are patched in place, uses neither.
+export const answeredBelow = perList(answeredWalk);
+function answeredWalk(events: ChatEvent[]): Set<string> {
   const out = new Set<string>();
   const last = events.findLastIndex(closesCard);
   for (let i = 0; i < last; i++) if (isOpenAsk(events[i]) && !(events[i] as AskEv).proposal) out.add(events[i].id);
@@ -60,7 +64,8 @@ export function answeredBelow(events: ChatEvent[]): Set<string> {
 
 /** The open cards. `live`: the task is not archived (an archived task has none). `me`: the viewer (null: single-user);
  *  a Bot takeover card shows only to the person it is offered to (takeover.ts). */
-export function dockOf(events: ChatEvent[], live: boolean, me: string | null = null): Dock {
+export const dockOf = perList(dockWalk, (live: boolean, me: string | null = null) => `${live}|${me ?? ''}`);
+function dockWalk(events: ChatEvent[], live: boolean, me: string | null = null): Dock {
   if (!live) return { asks: [], proposal: null, done: null };
   const byMsg = answeredBelow(events);
   const open = events.filter((e): e is AskEv => isOpenAsk(e) && !byMsg.has(e.id) && proposalShown(e.proposal, me));

@@ -1,4 +1,4 @@
-// Bottom left of the sidebar: the one "Set up" item. Its head opens the setup session (⇧S) with the number of open
+// Bottom left of the sidebar: the one "Set up" item. Its head opens the setup chat (⇧S) with the number of open
 // setup items; below it a row per Taskdesk app the person does not use yet (the desktop app, the phone app), from the
 // setup checklist's own checks (`desktop`: Taskdesk saw the Mac app; `iphone`: a phone is paired). Install starts a setup
 // session that installs and opens the Mac app, Connect shows the phone app's QR code (⇧I). × hides the item for good
@@ -32,7 +32,7 @@ export function AppsBox({ head, onOpen, rows, onClose, onPair, onInstall }: Prop
     <div className="apps-box">
       <div className="apps-head">
         {head ? (
-          <Button variant="ghost" className="apps-open" onClick={onOpen} data-tip={tr("Open the setup session · ⇧S")} kbd="⇧S">
+          <Button variant="ghost" className="apps-open" onClick={onOpen} data-tip={tr("Open the setup chat · ⇧S")} kbd="⇧S">
             <span className="team-state" />
             <strong>{head}</strong>
           </Button>
@@ -46,7 +46,7 @@ export function AppsBox({ head, onOpen, rows, onClose, onPair, onInstall }: Prop
           <span className="apps-icon">{r === 'desktop' ? <I.laptop /> : <I.phone />}</span>
           <span className="apps-name">{tr(LABEL[r])}</span>
           {r === 'desktop' ? (
-            <Button variant="ghost" size="sm" className="apps-act" onClick={onInstall} data-tip={tr("Starts a setup session: an agent installs the desktop app and opens it")}>
+            <Button variant="ghost" size="sm" className="apps-act" onClick={onInstall} data-tip={tr("Starts a setup chat: an agent installs the desktop app and opens it")}>
               {tr("Install")}
             </Button>
           ) : (

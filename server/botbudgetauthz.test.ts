@@ -1,6 +1,7 @@
 // A Bot's budget card (proposeBudget / answerProposal in routes/tasks.ts): approving a higher budget needs the same
 // right as Bot settings (the owner, or an admin of the server); others on the server, also its team, get 403 and the
-// card stays open. Keeping the budget stays open to anyone who may answer the card.
+// card stays open. Keeping the budget stays open to anyone who may answer the card. Approving an old card never
+// lowers a budget the owner already raised by hand.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -38,4 +39,20 @@ test('budget card: a teammate or another person cannot approve; the owner can', 
   const ok = await callApi(ctx('ann'), 'POST', `/api/tasks/${t.id}/reply`, { text: 'budget-yes', askId: card.id });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
   assert.equal(store.getTask(t.id)!.bot!.budget, 500);
+});
+
+test('approving an old budget card does not lower a budget the owner raised by hand', async () => {
+  const t = store.createTask({ prompt: 'x', cwd: dir, model: 'opus', owner: 'ann' });
+  store.updateTask(t.id, { bot: { name: 'Ops', face: 'x', job: 'j', budget: 5, level: 1, dir: '~/.claude/bots/o', since: 1, metric: null, spends: [] } as never });
+  const agent = { person: 'ann', actor: { kind: 'agent' as const, taskId: t.id, person: 'ann' }, via: t.id };
+  const up = await callApi(agent, 'POST', `/api/tasks/${t.id}/bot`, { budget: 100 });
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  const card = store.getEvents(t.id).find((e) => e.kind === 'ask' && e.proposal?.kind === 'budget')!;
+  assert.equal(store.getTask(t.id)!.bot!.budget, 5, 'the agent card does not change it yet');
+  const raised = await callApi(ctx('ann'), 'POST', `/api/tasks/${t.id}/bot`, { budget: 200 });
+  assert.equal(raised.status, 200, JSON.stringify(raised.body));
+  assert.equal(store.getTask(t.id)!.bot!.budget, 200);
+  const ok = await callApi(ctx('ann'), 'POST', `/api/tasks/${t.id}/reply`, { text: 'budget-yes', askId: card.id });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(store.getTask(t.id)!.bot!.budget, 200, 'the old $100 card keeps the higher budget');
 });

@@ -2,6 +2,7 @@
 // (the default), by group (Personal and the companies of the To-dos page) or by the person's own folders.
 // Pure, tested in web/sidesort.test.ts.
 import type { ProjectAppearance, Sidebar, SidebarProject } from './api.ts';
+import { clip } from './imagerefs.ts';
 
 export const DEFAULT_SIDEBAR: Sidebar = { sort: 'list', projects: [], taskProjects: {} };
 /** The heading of the tasks in no folder of the person's own. */
@@ -12,14 +13,15 @@ export const NO_GROUP = 'No group';
 /** Reads saved projects, or upgrades a sidebar with name-based folders and task assignments. */
 export function sidebarOf(value: unknown): Sidebar {
   const saved = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
-  const sort = saved.sort === 'groups' || saved.sort === 'folders' ? saved.sort : 'list';
+  // Groups and Projects are one thing now (projects include the To-dos groups): a saved Groups sort reads as Projects.
+  const sort = saved.sort === 'groups' || saved.sort === 'folders' ? 'folders' : 'list';
   const legacy = !Array.isArray(saved.projects);
   const entries = Array.isArray(saved.projects) ? saved.projects
     : Array.isArray(saved.folders) ? saved.folders.map((name) => ({ name })) : [];
   const projects: Sidebar['projects'] = [];
   for (const entry of entries) {
     if (!entry || typeof entry.name !== 'string') continue;
-    const name: string = entry.name.trim().slice(0, 40);
+    const name: string = clip(entry.name.trim(), 40);
     if (!name || projects.some((p) => p.name === name)) continue;
     // A stable ID until the upgraded settings are saved, even if two windows read the old file.
     const id = legacy ? `legacy-${Array.from(name, (c) => c.codePointAt(0)!.toString(16)).join('-')}` : entry.id;
@@ -89,7 +91,7 @@ export function moveToFolder(sidebar: Sidebar, taskId: string, folder: string | 
 
 /** Adds a folder (trimmed, no duplicate); the list shows folders as soon as there is one. */
 export function addFolder(sidebar: Sidebar, name: string): Sidebar {
-  const n = name.trim().slice(0, 40);
+  const n = clip(name.trim(), 40);
   if (!n || n === NO_FOLDER || sidebar.projects.length >= 50 || sidebar.projects.some((p) => p.name === n)) return sidebar;
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
   return { ...sidebar, projects: [...sidebar.projects, { id, name: n }] };
@@ -131,4 +133,30 @@ export function sidebarEntries<T>(
     if (!project || !collapsed.has(project.id)) entries.push(...group.tasks.map((task) => ({ task })));
   }
   return entries;
+}
+
+/** Projects and groups as one: the person's own projects, plus one project per group (Personal and the companies of
+ *  the To-dos page, a Bot's company) that has no project of that name yet. A task without a project of its own sits
+ *  in the project of its group. The extra projects are not saved; moving a task into one saves it as a project. */
+export function withGroupProjects<T extends { id: string }>(sidebar: Sidebar, groupNames: string[], tasks: T[], groupOf: (t: T) => string): Sidebar {
+  const projects = [...sidebar.projects];
+  const idOf = new Map(projects.map((p) => [p.name, p.id]));
+  const add = (name: string) => {
+    const n = name.trim().slice(0, 40);
+    if (!n || n === NO_FOLDER || idOf.has(n)) return;
+    const id = `group-${Array.from(n, (c) => c.codePointAt(0)!.toString(16)).join('-')}`;
+    projects.push({ id, name: n });
+    idOf.set(n, id);
+  };
+  for (const g of groupNames) add(g);
+  const taskProjects = { ...sidebar.taskProjects };
+  for (const t of tasks) {
+    if (taskProjects[t.id]) continue;
+    const g = groupOf(t).trim();
+    if (!g) continue;
+    add(g);
+    const id = idOf.get(g.slice(0, 40));
+    if (id) taskProjects[t.id] = id;
+  }
+  return { ...sidebar, sort: sidebar.sort === 'groups' ? 'folders' : sidebar.sort, projects, taskProjects };
 }

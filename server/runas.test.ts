@@ -8,7 +8,7 @@ import path from 'node:path';
 import { type ChildProcess, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
-import { attachCommand, claudeSpawnerFor, freeUnit, runAs, runAsCommand, stopRunAs, tmpKeyForTask, tmpKeyOfUnit, unitForTask, withRefusal, wrapperHasAccounts, wrapperHasAgentKeys, wrapperHasEngineRelay, wrapperHasRelay, wrapperHasTaskTmp, wrapperRefusal } from './runas.ts';
+import { attachCommand, claudeSpawnerFor, freeUnit, runAs, runAsCommand, stopRunAs, tmpKeyForTask, tmpKeyOfUnit, unitForTask, withRefusal, wrapperHasAccounts, wrapperHasAgentKeys, wrapperHasEngineRelay, wrapperHasRelay, wrapperHasTaskTmp, wrapperHasTz, wrapperRefusal } from './runas.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-runas-'));
 const log = path.join(dir, 'log');
@@ -390,4 +390,36 @@ test('accounts: another Codex or Antigravity sign-in goes to the wrapper as --ac
   assert.ok(!runAsCommand(person, 'codex', [], { cwd: '/', unit: 'td-x' }).args.includes('--account'));
   assert.equal(wrapperHasAccounts(fileURLToPath(new URL('../deploy/taskdesk-as', import.meta.url))), true);
   assert.equal(wrapperHasAccounts('/nonexistent/taskdesk-as'), false);
+});
+
+test("TZ (#2864): the wrapper's valid_tz takes zone names only, never a path or '..'", () => {
+  const src = fs.readFileSync(new URL('../deploy/taskdesk-as', import.meta.url), 'utf8');
+  const fn = /^valid_tz\(\) \{.*\}$/m.exec(src)?.[0];
+  assert.ok(fn, 'valid_tz not found');
+  const ok = (v: string) => spawnSync('/bin/bash', ['-c', `${fn}\nvalid_tz "$1"`, 'x', v]).status === 0;
+  for (const v of ['America/Los_Angeles', 'Europe/Berlin', 'UTC', 'Etc/GMT+5', 'America/Argentina/Buenos_Aires']) assert.equal(ok(v), true, v);
+  for (const v of ['', ':/etc/shadow', '/etc/shadow', '../../etc/shadow', 'Europe/../x', 'Europe/Berlin ', 'a//b', 'x'.repeat(65), '$(id)']) assert.equal(ok(v), false, v);
+  assert.match(src, /TZ\) valid_tz "\$v" \|\| die/);
+});
+
+test('TZ (#2864): runAsCommand passes a zone name to a wrapper that knows it; bad values, boxes and older wrappers drop it', () => {
+  const old = process.env.TASKDESK_RUNAS_WRAPPER;
+  const w = path.join(dir, 'taskdesk-as-tz');
+  fs.writeFileSync(w, '#!/bin/bash\nvalid_tz() { :; }\n', { mode: 0o755 });
+  const tz = (mode: Parameters<typeof runAsCommand>[1], opts: Parameters<typeof runAsCommand>[3]) => {
+    const a = runAsCommand(person, mode, ['x'], opts).args;
+    return a.filter((x, j) => j > 0 && a[j - 1] === "--env" && x.startsWith("TZ=")).map((x) => x.slice(3))[0] ?? null;
+  };
+  try {
+    // The fake wrapper of the other tests is an older one: TZ is dropped, not refused.
+    assert.equal(tz('claude', { cwd: '/', env: { TZ: 'America/Los_Angeles' } }), null);
+    process.env.TASKDESK_RUNAS_WRAPPER = w;
+    assert.equal(wrapperHasTz(), true);
+    for (const mode of ['claude', 'codex', 'agy'] as const) assert.equal(tz(mode, { cwd: '/', env: { TZ: 'America/Los_Angeles' } }), 'America/Los_Angeles', mode);
+    for (const bad of [':/etc/shadow', '/etc/localtime', '../x', 'a b', 'x'.repeat(65)]) assert.equal(tz('claude', { cwd: '/', env: { TZ: bad } }), null, bad);
+    assert.equal(tz('incognito', { cwd: '/home/user', box: 'task-a1b2c3d4', env: { TZ: 'America/Los_Angeles' } }), null);
+  } finally {
+    process.env.TASKDESK_RUNAS_WRAPPER = old;
+  }
+  assert.equal(wrapperHasTz(fileURLToPath(new URL('../deploy/taskdesk-as', import.meta.url))), true, 'the wrapper of this checkout has it');
 });

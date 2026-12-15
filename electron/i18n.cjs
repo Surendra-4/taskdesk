@@ -86,7 +86,7 @@ const DE = {
   'To-dos': 'To-dos',
   'Details Panel': 'Detailbereich',
   Preview: 'Vorschau',
-  'Private Sessions (Only This Computer)': 'Private Sitzungen (nur dieser Computer)',
+  'Private Chats (Only This Computer)': 'Private Chats (nur dieser Computer)',
   'Report a Bug…': 'Fehler melden …',
   'Taskdesk · Private': 'Taskdesk · Privat',
   // Electron's own items, named only outside English (role() in main.cjs)
@@ -132,7 +132,7 @@ const DE = {
   'Automatic (built-in, not AirPods)': 'Automatisch (eingebautes, nicht AirPods)',
   'System Default': 'Systemstandard',
   '(not connected)': '(nicht verbunden)',
-  'Voice input is off (Settings › Sessions)': 'Spracheingabe ist aus (Einstellungen › Sitzungen)',
+  'Voice input is off (Settings › Chats)': 'Spracheingabe ist aus (Einstellungen › Chats)',
   'Hold fn to dictate: allow Input Monitoring…': 'fn halten zum Diktieren: Eingabeüberwachung erlauben …',
   'Start / Stop Dictation': 'Diktieren starten / stoppen',
 
@@ -205,7 +205,7 @@ const DE = {
   Give: 'Geben',
   'Allow for this task': 'Für diese Aufgabe erlauben',
   'Don’t allow': 'Nicht erlauben',
-  'A Taskdesk agent wants to start an agent session on this computer.': 'Ein Taskdesk-Agent möchte auf diesem Computer eine Agent-Sitzung starten.',
+  'A Taskdesk agent wants to start an agent chat on this computer.': 'Ein Taskdesk-Agent möchte auf diesem Computer einen Agent-Chat starten.',
   'A Taskdesk agent wants to use the apps on this computer in the background (Cua Driver) on this computer.':
     'Ein Taskdesk-Agent möchte die Apps auf diesem Computer im Hintergrund nutzen (Cua Driver).',
   'A Taskdesk agent wants to run a step on this computer.': 'Ein Taskdesk-Agent möchte auf diesem Computer einen Schritt ausführen.',

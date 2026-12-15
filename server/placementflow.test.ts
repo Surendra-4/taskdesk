@@ -25,6 +25,8 @@ fs.writeFileSync(
   path.join(data, 'people.json'),
   JSON.stringify({ people: [{ id: 'ann', name: 'Ann', logins: ['ann@example.com'], linuxUser: 'td-ann', admin: true, git: { name: 'ann', email: 'ann@example.com' }, gateway: { port: 7400 }, accountOrder: [], allowAgentWake: 'no' }] }),
 );
+// An ACP agent whose command the computer does not have (agentready.ts): it never runs there.
+fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([{ id: 'muse', kind: 'acp', agent: 'muse-code', name: 'Muse Code', models: [''] }]));
 // The computer's `claude`: ends at once (the turn there fails; only where it ran matters here).
 fs.mkdirSync(path.join(dir, '.local', 'bin'), { recursive: true });
 fs.writeFileSync(path.join(dir, '.local', 'bin', 'claude'), '#!/bin/sh\nexit 3\n', { mode: 0o755 });
@@ -33,7 +35,8 @@ process.env.TASKDESK_MAC_CHANNEL_URL = `ws+unix://${sock}:`;
 
 const mc = await import('./macchannel.ts');
 const agent = await import('./macagent.ts');
-await import('./macplace.ts');
+const macplace = await import('./macplace.ts');
+const providers = await import('./providers.ts');
 const store = await import('./store.ts');
 const runner = await import('./runner.ts');
 const placement = await import('./placement.ts');
@@ -71,6 +74,27 @@ test('pair the computer', async () => {
   await until('pending', () => agent.macAgentStatus().state === 'waiting-for-ok');
   mc.answerPairing('ann', true);
   await until('connected with spawn', () => mc.macCanSpawn('ann'));
+});
+
+test('the computer says which agent CLIs it has; one it lacks never runs there', async () => {
+  await until('agents reported', () => !!mc.macStatus('ann').info?.agents?.['muse']);
+  const agents = mc.macStatus('ann').info!.agents!;
+  assert.equal(agents.claude?.cli, true, 'the fake claude in ~/.local/bin');
+  assert.equal(agents.muse?.cli, false);
+  const muse = providers.getProvider('muse');
+  const host = mc.macStatus('ann').host!;
+  assert.equal(macplace.macAgentProblem(muse, 'ann'), `Muse Code is not installed on ${host}: install it and sign in there.`);
+  assert.equal(macplace.macAgentProblem(providers.getProvider('claude'), 'ann'), null);
+  assert.equal(runner.fitsPlace(muse, { place: 'my-mac', owner: 'ann' }), false, 'no automatic move onto it there');
+  // A task already there: the turn stops with the reason, never a usage limit, and stays (its work may not be pushed).
+  const t = store.createTask({ prompt: 'fix it', cwd, model: '', provider: 'muse', place: 'my-mac', owner: 'ann', createdBy: { kind: 'person', person: 'ann' } } as Parameters<typeof store.createTask>[0]);
+  await say(t.id, 'hello');
+  await until('the turn ended', () => !store.getTask(t.id)?.busy && store.getEvents(t.id).some((e) => e.kind === 'error'));
+  const err = store.getEvents(t.id).find((e) => e.kind === 'error');
+  assert.match(err && 'text' in err ? String(err.text) : '', /Muse Code is not installed on .*Run this task on/);
+  assert.equal(store.getTask(t.id)?.place, 'my-mac');
+  assert.equal(runner.providerLimitedUntil('ann', 'muse'), null);
+  store.updateTask(t.id, { status: 'archived' });
 });
 
 test('Off (the default): a busy server keeps the task', async () => {

@@ -15,6 +15,7 @@ import { isPlacing, isRunning } from './runner.ts';
 import { botTitle } from './bots.ts';
 import { notifyPersonTask } from './push.ts';
 import { endTaskApprovals } from './taskapprovals.ts';
+import { moveCardTodos } from './issues.ts';
 import { TAKEOVER_NO, TAKEOVER_YES } from '../web/takeover.ts';
 
 type Fail = { error: string; status: number };
@@ -114,17 +115,34 @@ function moveBot(task: Task, from: string, to: string, ctx: Ctx | null): { owner
   if (bot.manager === to || bot.manager === from || (bot.manager && !team.includes(bot.manager))) delete bot.manager;
   updateTask(task.id, { bot });
   syncOfferCard(task.id);
-  // The open tasks the Bot started for the old owner go along; one that works now moves when its turn ends.
+  // The open tasks the Bot started for the old owner go along, and the tasks those started; one that works now moves when its turn ends.
+  const children = new Map<string, Task[]>();
+  for (const t of listTasks()) {
+    const by = t.createdBy;
+    if (!by || by.kind === 'person') continue;
+    const list = children.get(by.taskId);
+    if (list) list.push(t);
+    else children.set(by.taskId, [t]);
+  }
   let moved = 0;
   let later = 0;
-  for (const t of [...listTasks()]) {
-    if (t.id === task.id || t.owner !== from || t.status === 'archived' || t.createdBy?.kind !== 'agent' || t.createdBy.taskId !== task.id) continue;
-    if (t.busy || isRunning(t.id)) {
-      updateTask(t.id, { ownerOffer: { to, from, at: Date.now(), taken: true } });
-      later++;
-    } else {
-      moveTask(t, from, to, ctx);
-      moved++;
+  const seen = new Set([task.id]);
+  const queue = [task.id];
+  while (queue.length) {
+    const parent = queue.shift()!;
+    for (const t of children.get(parent) ?? []) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      if (t.owner !== from) continue;
+      queue.push(t.id);
+      if (t.status === 'archived') continue;
+      if (t.busy || isRunning(t.id)) {
+        updateTask(t.id, { ownerOffer: { to, from, at: Date.now(), taken: true } });
+        later++;
+      } else {
+        moveTask(t, from, to, ctx);
+        moved++;
+      }
     }
   }
   return { owner: to, cwd, tasks: moved, later };
@@ -167,9 +185,12 @@ function moveTask(task: Task, from: string, to: string, ctx: Ctx | null): string
     resumeAt: null,
     freshRun: null,
     freshCards: null,
+    runOn: null,
     accountPin: null,
     ...(jobs?.length ? { workflow: { jobs: jobs.map((j) => (j.paused ? j : { ...j, paused: at })) } } : {}),
   });
+  // The open to-dos of its done cards go with it to the new owner (a to-do someone else took stays theirs).
+  moveCardTodos(task.id, from, to);
   // Open cards of a scheduled run point at its session: an answer goes to the task's new session instead.
   for (const e of getEvents(task.id)) if (e.kind === 'ask' && e.freshSession) patchEvent(task.id, e.id, { freshSession: undefined });
   // What the old owner approved for it (logins, cards, protected connectors, SMS codes, the Mac guard) ends now, and

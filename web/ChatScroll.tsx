@@ -3,9 +3,10 @@
 // first view. Chat.tsx calls `follow()` where the person sends or picks something, so their own action brings them down.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { atBottom, cardTop, newSince, seenUpTo } from "./chatscroll.ts";
+import { atBottom, cardTop, firstBelow, newSince, seenUpTo } from "./chatscroll.ts";
 import { isTyping } from "./typing.ts";
 import { isMacLike } from "./keys.ts";
+import { useOwns } from "./chatowner.ts";
 
 /** ⌘K "Go to the newest message" sends this; the open chat goes to its bottom. */
 export const TO_NEWEST = "taskdesk:to-newest";
@@ -15,6 +16,23 @@ import { I } from "./icons.tsx";
 
 type Ev = { id: string; kind: string; hidden?: unknown; local?: unknown };
 type Anchor = { el: Element; top: number };
+
+/** The bottom of a row in the window, looking into a row without a box of its own (display: contents); null: no box. */
+function bottomOf(row: Element, depth = 0): number | null {
+  const r = row.getBoundingClientRect();
+  if (r.height || r.width) return r.bottom;
+  if (depth >= 3) return null;
+  for (let i = row.children.length - 1; i >= 0; i--) {
+    const b = bottomOf(row.children[i], depth + 1);
+    if (b != null) return b;
+  }
+  return null;
+}
+
+/** The rows from `at` on, as a list `find` can walk. */
+function sliceFrom(rows: HTMLCollection, at: number): HTMLCollection {
+  return (at === 0 ? rows : Array.prototype.slice.call(rows, at)) as unknown as HTMLCollection;
+}
 
 export function useChatScroll(scrollRef: RefObject<HTMLDivElement | null>, events: readonly Ev[] | undefined, cardId: string | null) {
   const stick = useRef(true);
@@ -49,7 +67,10 @@ export function useChatScroll(scrollRef: RefObject<HTMLDivElement | null>, event
       }
       return false;
     };
-    find(rows, 0);
+    // The rows are in page order: a binary search finds the first one that reaches into view, so a scroll costs a few
+    // boxes instead of one per row above it (~1,000 rows drawn: 4.5 ms per scroll event).
+    const at = firstBelow(rows.length, (i) => bottomOf(rows[i]), top + 1);
+    find(sliceFrom(rows, Math.max(0, at - 1)), 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollRef]);
 
@@ -133,19 +154,21 @@ export function useChatScroll(scrollRef: RefObject<HTMLDivElement | null>, event
 
   // ⌘↓ (Ctrl+↓ outside the Mac; keymap.data.ts task.newest, also ⌘K): to the newest message. In a text field only
   // when the cursor is already at its end, so ⌘↓ still moves the cursor down a longer text first.
+  const mine = useOwns();
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if (e.key !== "ArrowDown" || !(isMacLike() ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (e.key !== "ArrowDown" || !(isMacLike() ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey || !mine()) return;
       const t = e.target as HTMLTextAreaElement | HTMLInputElement | null;
       if (isTyping(e) && !(t && typeof t.value === "string" && t.selectionStart === t.value.length)) return;
       e.preventDefault();
       toBottom();
     };
     window.addEventListener("keydown", on);
-    window.addEventListener(TO_NEWEST, toBottom);
+    const newest = () => mine() && toBottom();
+    window.addEventListener(TO_NEWEST, newest);
     return () => {
       window.removeEventListener("keydown", on);
-      window.removeEventListener(TO_NEWEST, toBottom);
+      window.removeEventListener(TO_NEWEST, newest);
     };
   }, [toBottom]);
 

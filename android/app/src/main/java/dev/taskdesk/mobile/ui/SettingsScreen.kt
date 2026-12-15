@@ -110,13 +110,21 @@ class SettingsActions(
     /** Settings › Voice: languages, dictionary and snippets (GET/POST /api/speech/prefs), and a test recording's text. */
     val loadSpeech: (suspend () -> dev.taskdesk.mobile.api.SpeechState)? = null,
     val saveSpeech: (suspend (Map<String, Any?>) -> dev.taskdesk.mobile.api.SpeechPrefs)? = null,
-    val testDictation: (suspend (ByteArray) -> String)? = null,
+    /** A test recording: its text before and after the clean-up, the engine, the language and the timings. */
+    val testDictation: (suspend (ByteArray) -> dev.taskdesk.mobile.api.SpeechTestResult)? = null,
+    /** Settings › Voice's speech service as on the web (GET /api/speech, POST /api/speech/models/<id>/use and /api/speech/key);
+     *  null in the demo. The key is passed straight into its call and never kept. */
+    val loadSpeechStatus: (suspend () -> dev.taskdesk.mobile.api.SpeechStatus)? = null,
+    val useSpeechModel: (suspend (String) -> Unit)? = null,
+    val setSpeechKey: (suspend (String, String, String?) -> Boolean)? = null,
     /** A raw call to the phone listener (Api.call): the pages' rows that read and save as the web does. null: the demo. */
     val call: (suspend (String, String, Map<String, Any?>?) -> String)? = null,
     /** Every provider's models (GET /api/models): Settings › AI providers › Preferred AI model. */
     val models: (suspend () -> List<dev.taskdesk.mobile.api.Model>)? = null,
     /** Settings › Agent browser › Live view: the server browser's live view (the Browser tab). */
     val openBrowser: (() -> Unit)? = null,
+    /** The app's connection to the server: Settings › AI providers signs a Claude account in again with it (AddClaude). null: the demo. */
+    val api: (() -> dev.taskdesk.mobile.api.Api)? = null,
 )
 
 /** Which page of Settings is open (Profile, Sessions, Notifications, Voice, App, AI providers, Maintenance, its reported bugs,

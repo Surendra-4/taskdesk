@@ -3,6 +3,7 @@
 // like the reply box: to the open card), ⌘⇧J puts it away until the task needs the person again.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ChatEvent, type Task } from "./api.ts";
+import { CHAT_TAIL } from "./chattail.ts";
 import { isPriority } from "./priority.ts";
 import { viewOf } from "./view.ts";
 import { getLang, translate, useT } from "./i18n.ts";
@@ -47,7 +48,8 @@ export function Peek({ tasks, selected, now, onOpen, flash }: { tasks: Task[]; s
     setText("");
     if (!top) return;
     let live = true;
-    api.events(top.id).then((ev) => live && setCard(openCard(ev))).catch(() => {});
+    // The chat's end is enough (it brings the newest card along): a Bot's whole chat is tens of MB.
+    api.eventsTail(top.id, CHAT_TAIL).then((p) => live && setCard(openCard(p.events))).catch(() => {});
     return () => {
       live = false;
     };

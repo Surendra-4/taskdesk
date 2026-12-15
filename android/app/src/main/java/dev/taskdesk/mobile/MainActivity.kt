@@ -621,15 +621,29 @@ class MainActivity : ComponentActivity() {
                                             savePicture = { b -> Api(pairing!!).setProfilePicture(b) },
                                             loadSpeech = { Api(pairing!!).speech() },
                                             saveSpeech = { b -> Api(pairing!!).saveSpeech(b) },
-                                            // The same path as the mic in the reply box: speech to text, then Taskdesk's clean-up.
+                                            // The web's test (POST /api/speech/test); a server before it: the same path as the mic in the
+                                            // reply box, speech to text, then Taskdesk's clean-up, timed here.
                                             testDictation = { wav ->
                                                 val api = Api(pairing!!)
-                                                val raw = api.dictate(wav)
-                                                if (raw.isBlank()) raw else runCatching { api.cleanup(raw) }.getOrNull()?.ifBlank { null } ?: raw
+                                                try {
+                                                    api.speechTest(wav)
+                                                } catch (e: dev.taskdesk.mobile.api.ApiException) {
+                                                    if (e.code != 403 && e.code != 404) throw e
+                                                    val started = System.currentTimeMillis()
+                                                    val raw = api.dictate(wav)
+                                                    val ms = (System.currentTimeMillis() - started).toDouble()
+                                                    val t = System.currentTimeMillis()
+                                                    val text = if (raw.isBlank()) raw else runCatching { api.cleanup(raw) }.getOrNull()?.ifBlank { null } ?: raw
+                                                    dev.taskdesk.mobile.api.SpeechTestResult(raw = raw, text = text, ms = ms, cleanupMs = (System.currentTimeMillis() - t).toDouble())
+                                                }
                                             },
+                                            loadSpeechStatus = if (pairing?.isDemo == true) null else ({ Api(pairing!!).speechStatus() }),
+                                            useSpeechModel = if (pairing?.isDemo == true) null else ({ id -> Api(pairing!!).useSpeechModel(id) }),
+                                            setSpeechKey = if (pairing?.isDemo == true) null else ({ p, v, u -> Api(pairing!!).setSpeechKey(p, v, u) }),
                                             call = if (pairing?.isDemo == true) null else ({ path, method, body -> Api(pairing!!).call(path, method, body, long = path.startsWith("/api/macbrowser") || path == "/api/chromebridge/install").also { if (path == "/api/settings/personal") store.applyPersonalText(it) } }),
                                             models = if (pairing?.isDemo == true) null else ({ Api(pairing!!).models() }),
                                             openBrowser = { store.setTab(Store.Tab.BROWSER) },
+                                            api = if (pairing?.isDemo == true) null else ({ Api(pairing!!) }),
                                         ),
                                         bugReports = bugReports,
                                         pairing = pairing,

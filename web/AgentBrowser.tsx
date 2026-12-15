@@ -1,8 +1,8 @@
 // Settings › Agent browser on a server: the Chrome on this server that agents use for websites. Its live view, one row
-// for the network exit each site goes through, and the sites whose sign-ins are wiped after each task (GET/POST
-// /api/browser/sensitive, server/sensitive.ts; only an admin changes that list). The sites with another exit are a list
-// that grows long (agents add sites themselves), so they have a page of their own inside it: Settings › Agent browser ›
-// Network exit per site (`browser-sites`, GET/POST /api/browser/routes, server/browsernet.ts).
+// for the network exit each site goes through and one for the sites whose sign-ins are wiped after each task. Both lists
+// have a page of their own inside it, like on the phone apps: Settings › Agent browser › Network exit per site
+// (`browser-sites`, GET/POST /api/browser/routes, server/browsernet.ts) and › Sign out after each task
+// (`browser-signout`, GET/POST /api/browser/sensitive, server/sensitive.ts; only an admin changes that list).
 // A single computer shows MacBrowserDialog (web/Browser.tsx) under the same name.
 import { useEffect, useState } from "react";
 import { api, type SensitiveSites } from "./api.ts";
@@ -27,10 +27,80 @@ function useExitName() {
     exit === "careful" ? (short ? tr("Careful") : tr("Careful: home internet address, paced like a person")) : exit === "default" ? tr("Default") : exit;
 }
 
-export function AgentBrowserPage({ flash, onOpenLive, onSites }: { flash: (text: string) => void; onOpenLive: () => void; onSites: () => void }) {
+export function AgentBrowserPage({ onOpenLive, onSites, onSignOut }: { onOpenLive: () => void; onSites: () => void; onSignOut: () => void }) {
   const tr = useT();
   const exitName = useExitName();
   const [routes, setRoutes] = useState<Routes | null>(null);
+  const [sensitive, setSensitive] = useState<SensitiveSites | null>(null);
+  const [error, setError] = useState("");
+
+  const load = () => {
+    setError("");
+    api.browserRoutes().then(setRoutes, (e: Error) => setError(e.message));
+    api.sensitiveSites().then(setSensitive, () => setSensitive({ sites: [], canEditSites: false }));
+  };
+  useEffect(load, []);
+
+  // One line for the sites page's row: how many sites go out another way, by exit.
+  const counts = new Map<string, number>();
+  for (const exit of Object.values(routes?.sites ?? {})) counts.set(exit, (counts.get(exit) ?? 0) + 1);
+  const summary = !routes
+    ? <Shimmer>{tr("Loading…")}</Shimmer>
+    : counts.size === 0
+      ? tr("Every site uses the default exit")
+      : [...counts].map(([exit, n]) => tr("{n} sites through {exit}", { n, exit: exitName(exit, true) })).join(" · ");
+  // One line for the sign-out row: how many sites are signed out after each task.
+  const signOutSummary = !sensitive
+    ? <Shimmer>{tr("Loading…")}</Shimmer>
+    : sensitive.sites.length === 0
+      ? tr("No sites yet")
+      : sensitive.sites.length === 1
+        ? tr("{n} site", { n: 1 })
+        : tr("{n} sites", { n: sensitive.sites.length });
+
+  return (
+    <>
+      <SetTitle title={tr("Agent browser")} sub={tr("The Chrome on this server that agents use for websites. Sign-ins made there stay for later tasks.")} />
+      <SetGroup>
+        <SetRow label={tr("Live view")} sub={tr("Watch the agents, sign in to a site yourself, paste a key")}>
+          <Button variant="primary" size="sm" onClick={onOpenLive} tip={tr("Open the live view · ⇧B")} kbd="⇧B">
+            {tr("Open")}
+          </Button>
+        </SetRow>
+        <SetRow
+          label={tr("Network exit per site")}
+          status={summary}
+          tip={tr("A site with a hard bot check (Cloudflare and similar) works better through the careful exit. Agents may move a site there themselves when they hit a check.")}
+        >
+          <Button variant="outline" size="sm" onClick={onSites} tip={tr("Network exit per site")}>
+            {tr("Open ›")}
+          </Button>
+        </SetRow>
+        <SetRow
+          label={tr("Sign out after each task")}
+          status={signOutSummary}
+          tip={tr("Production dashboards and other sensitive sites: their sign-ins are deleted when a task's turn ends, so no agent stays signed in.")}
+        >
+          <Button variant="outline" size="sm" onClick={onSignOut} tip={tr("Sign out after each task")}>
+            {tr("Open ›")}
+          </Button>
+        </SetRow>
+      </SetGroup>
+
+      {error && (
+        <Notice tone="danger" action={<Button variant="outline" size="sm" onClick={load}>{tr("Try again")}</Button>}>
+          {error}
+        </Notice>
+      )}
+    </>
+  );
+}
+
+/** Settings › Agent browser › Sign out after each task (`browser-signout`, a page of its own like Network exit per
+ *  site): the sites whose sign-ins are deleted when a task's turn ends, each a row with a ×, and Add a site. Only who
+ *  may edit the list (an admin) changes it. */
+export function SignOutSitesPage({ flash }: { flash: (text: string) => void }) {
+  const tr = useT();
   const [sensitive, setSensitive] = useState<SensitiveSites | null>(null);
   const [error, setError] = useState("");
   const [newSensitive, setNewSensitive] = useState("");
@@ -38,8 +108,7 @@ export function AgentBrowserPage({ flash, onOpenLive, onSites }: { flash: (text:
 
   const load = () => {
     setError("");
-    api.browserRoutes().then(setRoutes, (e: Error) => setError(e.message));
-    api.sensitiveSites().then(setSensitive, () => setSensitive({ sites: [], canEditSites: false }));
+    api.sensitiveSites().then(setSensitive, (e: Error) => setError(e.message));
   };
   useEffect(load, []);
 
@@ -63,34 +132,9 @@ export function AgentBrowserPage({ flash, onOpenLive, onSites }: { flash: (text:
     if (await saveSensitive([...sensitive.sites, site])) setNewSensitive("");
   };
 
-  // One line for the sites page's row: how many sites go out another way, by exit.
-  const counts = new Map<string, number>();
-  for (const exit of Object.values(routes?.sites ?? {})) counts.set(exit, (counts.get(exit) ?? 0) + 1);
-  const summary = !routes
-    ? <Shimmer>{tr("Loading…")}</Shimmer>
-    : counts.size === 0
-      ? tr("Every site uses the default exit")
-      : [...counts].map(([exit, n]) => tr("{n} sites through {exit}", { n, exit: exitName(exit, true) })).join(" · ");
-
   return (
     <>
-      <SetTitle title={tr("Agent browser")} sub={tr("The Chrome on this server that agents use for websites. Sign-ins made there stay for later tasks.")} />
-      <SetGroup>
-        <SetRow label={tr("Live view")} sub={tr("Watch the agents, sign in to a site yourself, paste a key")}>
-          <Button variant="primary" size="sm" onClick={onOpenLive} tip={tr("Open the live view · ⇧B")} kbd="⇧B">
-            {tr("Open")}
-          </Button>
-        </SetRow>
-        <SetRow
-          label={tr("Network exit per site")}
-          status={summary}
-          tip={tr("A site with a hard bot check (Cloudflare and similar) works better through the careful exit. Agents may move a site there themselves when they hit a check.")}
-        >
-          <Button variant="outline" size="sm" onClick={onSites} tip={tr("Network exit per site")}>
-            {tr("Open ›")}
-          </Button>
-        </SetRow>
-      </SetGroup>
+      <SetTitle title={tr("Sign out after each task")} sub={tr("Production dashboards and other sensitive sites: their sign-ins are deleted when a task's turn ends, so no agent stays signed in.")} />
 
       {error && (
         <Notice tone="danger" action={<Button variant="outline" size="sm" onClick={load}>{tr("Try again")}</Button>}>
@@ -98,13 +142,9 @@ export function AgentBrowserPage({ flash, onOpenLive, onSites }: { flash: (text:
         </Notice>
       )}
 
-      <SetGroup
-        title={tr("Sign out after each task")}
-        tip={tr("Production dashboards and other sensitive sites: their sign-ins are deleted when a task's turn ends, so no agent stays signed in.")}
-        foot={sensitive && !sensitive.canEditSites ? tr("Only an admin changes this list.") : undefined}
-      >
+      <SetGroup foot={sensitive && !sensitive.canEditSites ? tr("Only an admin changes this list.") : undefined}>
         {!sensitive ? (
-          <SkeletonRows rows={3} label={tr("Loading…")} className="set-skel" />
+          !error && <SkeletonRows rows={3} label={tr("Loading…")} className="set-skel" />
         ) : sensitive.sites.length === 0 ? (
           <SetRow label={tr("No sites yet")} />
         ) : (

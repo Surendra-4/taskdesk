@@ -6,13 +6,16 @@ import type { Pane } from "./sidepane.ts";
 /** The tools of the panel. `file:<path>`: a file tab of older versions (files now open inside Files); read as Files.
  *  A tool can be open in several tabs, each with its own state: the first is the tool's own id (`preview`), the next
  *  ones `preview~2`, `preview~3`, … ("+" always opens a new one). */
-export type Tool = "preview" | "browser" | "changes" | "files" | "terminal" | "jobs" | "details";
+export type Tool = "preview" | "browser" | "changes" | "files" | "terminal" | "jobs" | "details" | "chat";
 export type TabId = Tool | `${Tool}~${number}` | `file:${string}`;
 /** One task's panel. `open` with no tab: the panel shows the launcher in its middle (the "+" key on a closed panel);
  *  not `open` with tabs: the person hid the panel (its × at the right), and its tabs come back with the next open. */
 export type PanelTabs = { tabs: TabId[]; active: TabId | null; open: boolean };
 
-export const TOOLS: Tool[] = ["preview", "browser", "changes", "files", "terminal", "jobs", "details"];
+export const TOOLS: Tool[] = ["preview", "browser", "changes", "files", "terminal", "jobs", "details", "chat"];
+/** Tools with one tab only: the server browser (one browser) and the side chats (one tab, its own strip of side chats
+ *  inside). Never `browser~2` or `chat~2`. */
+export const SINGLE: Tool[] = ["browser", "chat"];
 export const CLOSED: PanelTabs = { tabs: [], active: null, open: false };
 
 export const fileTab = (path: string): TabId => `file:${path}`;
@@ -22,7 +25,7 @@ const isTab = (v: unknown): v is TabId => {
   if (typeof v !== "string") return false;
   if ((TOOLS as string[]).includes(v) || (v.startsWith("file:") && v.length > 5)) return true;
   const m = INSTANCE.exec(v);
-  return !!m && (TOOLS as string[]).includes(m[1]) && Number(m[2]) >= 2;
+  return !!m && (TOOLS as string[]).includes(m[1]) && !(SINGLE as string[]).includes(m[1]) && Number(m[2]) >= 2;
 };
 
 /** The tool a tab shows (an old file tab: Files). */
@@ -51,9 +54,11 @@ export function splitKey(key: string): { taskId: string; n: number } {
 
 /** The id a new tab of the tool gets: the lowest free number (a closed tab's number comes free again). */
 export function nextInstance(s: PanelTabs, tool: Tool): TabId {
+  if (SINGLE.includes(tool)) return tool;
   for (let n = 1; ; n++) if (!s.tabs.includes(instId(tool, n))) return instId(tool, n);
 }
-/** "+": a new tab of the tool, at the end of the strip, on screen; one already open stays as it is. */
+/** "+": a new tab of the tool, at the end of the strip, on screen; one already open stays as it is (a tool with one tab
+ *  only gets the focus on it). */
 export const newTab = (s: PanelTabs, tool: Tool): PanelTabs => openTab(s, nextInstance(s, tool));
 
 /**

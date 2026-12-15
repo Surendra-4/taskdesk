@@ -12,8 +12,9 @@ import { applyPluginServersQuietly } from './plugins.mjs'
 import { deleteSecret, getSecret, hasSecret, keychainRead, keychainWrite, promptSecret } from './secrets.mjs'
 import { CONNECTOR_NAME, appConnector, isGithubMcp } from './github.mjs'
 import { BIN, CACHE_DIR, CONFIG_DIR, HOME, NODE, UPDATING, fail, fill, has, placeholders, readJson, slug, tryRun, writeJson } from './util.mjs'
-import { signinState } from './signin.mjs'
+import { renameSignin, signinState } from './signin.mjs'
 import { ms365Pin } from './msclient.mjs'
+import { cloudScopes, launcherArgs } from './googleclient.mjs'
 
 const SOURCE_TEXT = { recipe: 'tested recipe', directory: 'Anthropic directory', registry: 'MCP Registry', url: 'added by URL' }
 
@@ -271,6 +272,19 @@ export async function addConnector(input, { name: wanted, account, email, client
   return name
 }
 
+// The gateway's sign-in (lib/gateway.mjs) is kept by name. A leftover under the new name is not this connector's.
+function renameGatewayLogin(from, to) {
+  const file = path.join(CONFIG_DIR, 'gateway-logins.json')
+  const all = readJson(file, {})
+  if (!all[from] && !all[to]) return false
+  const login = all[from]
+  delete all[from]
+  delete all[to]
+  if (login) all[to] = login
+  writeJson(file, all)
+  return Boolean(login)
+}
+
 /**
  * Renames a connector (e.g. notion → notion-acme) without losing its login: the new name is
  * registered first, the OAuth login is carried over (it is keyed by name and URL), then the old
@@ -286,16 +300,21 @@ export function renameConnector(from, to) {
   const moved = Object.fromEntries(Object.entries(logins).map(([k, v]) => [`${to}|${k.split('|')[1]}`, v]))
   const base = c.recipe ?? from
   all[to] = { ...c }
+  // A sealed sign-in stays sealed: Taskdesk keeps it under the connector's name and moves it to the new one on its
+  // next read (server/connseal.ts sealWaiting), found by the names the connector had (`was`, newest last).
+  if (c.sealed) all[to].was = [...(c.was ?? []).filter(n => n !== to), from].slice(-5)
   if (!c.account && to.startsWith(`${base}-`)) all[to].account = to.slice(base.length + 1)
   delete all[from]
   save(all)
+  const gatewayLogin = renameGatewayLogin(from, to)
+  renameSignin(from, to)
   const registered = !blockers(c).length
   if (registered) register(to, all[to])
   if (Object.keys(moved).length) restoreLogins(moved)
   unregister(from)
   // Removing the old name must not take the carried-over login with it.
   if (Object.keys(moved).length && !Object.keys(savedLogins(to)).length) restoreLogins(moved)
-  return { registered, login: Object.keys(moved).length > 0 }
+  return { registered, login: gatewayLogin || Object.keys(moved).length > 0 }
 }
 
 /**
@@ -346,6 +365,7 @@ export function setLevel(name, level, { load = loadConnectors, store = save, reg
     delete c.level
     // At "Fills at once" nothing is sealed (lib/credseal.mjs): its sign-in is here in the clear, or it needs a new one.
     delete c.sealed
+    delete c.was
   } else c.level = level
   store(all)
   if (level !== 'free') unreg(name)
@@ -403,9 +423,18 @@ export async function annotate() {
       if (c.type !== 'stdio' && !secretsOf(c).length && !c.login) (c.login = await loginMethod(c.url)), (changed = true)
     }),
   )
-  if (changed) save(connectors)
-  return connectors
+  if (!changed) return connectors
+  // The waits above take seconds: read the file again and add only what was filled in, so a level, a removal or an
+  // add another process made meanwhile (Settings › Connectors) stays (#2737).
+  const fresh = loadConnectors()
+  for (const [name, c] of Object.entries(fresh)) {
+    const a = connectors[name]
+    if (a?.url === c.url) for (const k of ANNOTATED) if (a[k] !== undefined) c[k] = a[k]
+  }
+  save(fresh)
+  return fresh
 }
+const ANNOTATED = ['source', 'recipe', 'registryName', 'title', 'trust', 'login']
 
 /**
  * Brings connectors made from a recipe up to date with recipes.json: command, arguments (the pinned
@@ -525,7 +554,15 @@ export function runServer(name) {
     } catch {}
     for (const [k, v] of Object.entries(grant)) if (typeof v === 'string') env[k] = v
   }
-  const args = [...(c.args ?? []), ...launchArgs(name, c, env)].map(a => fill(a, lookup))
+  let args = [...(c.args ?? []), ...launchArgs(name, c, env)].map(a => fill(a, lookup))
+  // Google with Taskdesk Cloud's own client: ask Google for exactly the scopes that app is verified for, and offer
+  // only the tools they run (lib/google-scopes.py, docs/cloud-clients.md).
+  const gscopes = cloudScopes(c, env)
+  const scoped = gscopes && c.command === 'uvx' ? launcherArgs(args, gscopes) : null
+  if (scoped) {
+    args = scoped
+    env.TASKDESK_GOOGLE_SCOPES = gscopes.join(' ')
+  }
   // `npx -y pkg@1.2.3` keeps an npm process (~40-150 MB) alive next to the server; start the installed bin instead.
   const direct = c.command === 'npx' ? npxBin(args) : null
   // With the exec helper (Linux, a server: scripts/install-server.sh) this process becomes the server: no Node process

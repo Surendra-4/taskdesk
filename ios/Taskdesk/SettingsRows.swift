@@ -161,80 +161,175 @@ struct FolderSearchView: View {
 }
 
 /// Settings › Voice › Test dictation: record a few words and see the text Taskdesk makes of them, with the same
-/// engine and clean-up a dictation in a message uses.
+/// engine and clean-up a dictation in a message uses, and the details the web shows: the text before the clean-up,
+/// the engine, the language and how long each part took (POST /api/speech/test; on this phone's Apple speech to text
+/// the phone measures it itself).
 struct DictationTestRow: View {
     @EnvironmentObject var store: Store
     @StateObject private var dictation = Dictation()
-    @State private var result: String?
+    /// The clean-up is on (Settings › Voice › Advanced): the text before it is worth showing.
+    var cleanup = true
+    @State private var result: SpeechTestResult?
+    @State private var working = false
+    @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             LabeledContent(tr(SettingsTree.Voice.test)) {
                 if dictation.state == .recording {
-                    Button(tr("Stop")) { Task { result = await dictation.finish(api: store.api) ?? tr("(no text)") } }
+                    Button(tr("Stop")) { Task { await stop() } }
                         .buttonStyle(.borderless)
                 } else {
-                    Button { result = nil; Task { await dictation.start() } } label: { Label(tr("Record"), systemImage: "mic") }
+                    Button { result = nil; error = nil; Task { await dictation.start() } } label: { Label(tr("Record"), systemImage: "mic") }
                         .buttonStyle(.borderless)
-                        .disabled(dictation.busy || store.api == nil)
+                        .disabled(dictation.busy || working || store.api == nil)
                 }
             }
             if dictation.state == .recording {
                 Text(dictation.live.isEmpty ? tr("Speak now, then press Stop.") : dictation.live).font(.footnote).foregroundStyle(.secondary)
-            } else if dictation.busy {
+            } else if dictation.busy || working {
                 Text(tr("Transcribing…")).font(.footnote).foregroundStyle(.secondary)
             } else if case .failed(let message) = dictation.state {
                 Text(message).font(.footnote).foregroundStyle(Palette.danger)
-            } else if let result {
-                Text(result).font(.callout).textSelection(.enabled)
+            } else if let error {
+                Text(error).font(.footnote).foregroundStyle(Palette.danger)
+            } else if let r = result {
+                Text(r.text.isEmpty ? (r.raw.isEmpty ? tr("(no text)") : r.raw) : r.text).font(.callout).textSelection(.enabled)
+                if cleanup && !r.raw.isEmpty && r.text.trimmingCharacters(in: .whitespacesAndNewlines) != r.raw.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    Text(tr("Before the clean-up:") + " " + r.raw).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                Text(Self.meta(r, cleanup: cleanup)).font(.caption).foregroundStyle(.secondary)
             }
         }
         .onDisappear { dictation.cancel() }
     }
+
+    /// "Gemini · de · 1.2 s to text · 0.4 s clean-up", as the web's.
+    static func meta(_ r: SpeechTestResult, cleanup: Bool) -> String {
+        let secs = { (ms: Double) in String(format: "%.1f s", ms / 1000) }
+        return [r.engine, r.language ?? "", tr("{s} to text", ["s": secs(r.ms)]), cleanup && !r.raw.isEmpty ? tr("{s} clean-up", ["s": secs(r.cleanupMs)]) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func stop() async {
+        guard let api = store.api else { return }
+        // This phone's Apple speech to text: the same path as a dictation, timed here.
+        if SpeechToText.onDevice {
+            guard let text = await dictation.finish(api: api) else {
+                if case .failed = dictation.state {} else { error = tr("Nothing heard. Speak a little louder or check the microphone.") }
+                return
+            }
+            result = SpeechTestResult(raw: dictation.lastRaw, text: text, ms: dictation.lastToTextMs, cleanupMs: dictation.lastCleanupMs, engine: VoiceSpeech.apple, language: nil)
+            return
+        }
+        guard let file = dictation.finishRecording() else {
+            error = tr("Nothing heard. Speak a little louder or check the microphone.")
+            return
+        }
+        working = true
+        defer {
+            working = false
+            try? FileManager.default.removeItem(at: file)
+        }
+        guard let wav = try? Data(contentsOf: file) else { return }
+        do {
+            result = try await api.speechTest(wav: wav)
+        } catch APIError.http(let code, _) where code == 403 || code == 404 {
+            // A server before the phone's test: the text alone, as a dictation makes it.
+            do {
+                let started = Date()
+                let raw = try await api.dictate(wav: wav)
+                let ms = Date().timeIntervalSince(started) * 1000
+                let t = Date()
+                let text = raw.isEmpty ? "" : ((try? await api.cleanup(raw)) ?? raw)
+                result = SpeechTestResult(raw: raw, text: text, ms: ms, cleanupMs: Date().timeIntervalSince(t) * 1000, engine: "", language: nil)
+            } catch {
+                self.error = error.localizedDescription
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
 }
 
 /// Settings › Voice › Languages: the languages you speak. None picked: only the app's language. One: always
-/// transcribed as that language. Several: the engine detects which of them you speak.
+/// transcribed as that language. Several: the engine detects which of them you speak. Adding one searches every
+/// language the speech engines know (LanguageAdd, the web's search).
 struct DictationLanguagesView: View {
     @EnvironmentObject var store: Store
     let appLanguage: String
+    /// The languages to offer (VoiceSpeech.offered: the common ones and every local model's).
+    var offered: [String] = LanguageAdd.common
     @Binding var languages: [String]
     @State private var error: String?
-
-    /// Languages most speech engines know (the web's list, web/speech.ts COMMON_LANGUAGES).
-    private static let common = ["en", "de", "fr", "es", "it", "pt", "nl", "pl", "tr", "sv", "da", "no", "fi", "cs", "ru", "uk", "ja", "zh", "ko", "ar", "hi"]
+    @State private var query = ""
     private var mine: [String] { languages.isEmpty ? [appLanguage] : languages }
 
     static func name(_ code: String) -> String { Locale(identifier: L10n.shared.lang.rawValue).localizedString(forLanguageCode: code) ?? code }
     static func summary(_ languages: [String], app: String) -> String { (languages.isEmpty ? [app] : languages).map(name).joined(separator: ", ") }
 
+    private var rows: [LanguageAdd.Row] {
+        (offered + mine.filter { !offered.contains($0) }).map { LanguageAdd.Row(code: $0, name: Self.name($0), native: LanguageAdd.native($0)) }
+    }
+
     var body: some View {
+        let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        let found = LanguageAdd.list(searching ? rows : rows.filter { !mine.contains($0.code) }, query, suggested: LanguageAdd.suggest(offered, device: Locale.preferredLanguages))
         Form {
-            Section {
-                ForEach(mine, id: \.self) { code in
-                    HStack {
-                        Text(Self.name(code))
-                        Spacer()
-                        if mine.count > 1 {
-                            Button { Task { await set(mine.filter { $0 != code }) } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel(tr("Remove {name}", ["name": Self.name(code)]))
+            if !searching {
+                Section {
+                    ForEach(mine, id: \.self) { code in
+                        HStack {
+                            Text(Self.name(code))
+                            Spacer()
+                            if mine.count > 1 {
+                                Button { Task { await set(mine.filter { $0 != code }) } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel(tr("Remove {name}", ["name": Self.name(code)]))
+                            }
                         }
                     }
+                } footer: {
+                    Text(error ?? (mine.count == 1
+                        ? tr("Always transcribed as {lang}. Add a language if you also speak another one.", ["lang": Self.name(mine[0])])
+                        : tr("Taskdesk detects which of these languages you speak.")))
                 }
-            } footer: {
-                Text(error ?? (mine.count == 1
-                    ? tr("Always transcribed as {lang}. Add a language if you also speak another one.", ["lang": Self.name(mine[0])])
-                    : tr("Taskdesk detects which of these languages you speak.")))
+            }
+            if !found.suggested.isEmpty {
+                Section { ForEach(found.suggested) { languageRow($0) } } header: { Text(tr("Suggested")) }
             }
             Section {
-                ForEach(Self.common.filter { !mine.contains($0) }, id: \.self) { code in
-                    Button(Self.name(code)) { Task { await set(mine + [code]) } }
+                ForEach(found.rest) { languageRow($0) }
+                if found.rest.isEmpty && found.suggested.isEmpty {
+                    Text(tr("No language matches “{q}”.", ["q": query.trimmingCharacters(in: .whitespaces)])).foregroundStyle(.secondary)
                 }
-            } header: { Text(tr("Add a language")) }
+            } header: { Text(searching ? tr("Add a language") : tr("All languages")) }
         }
+        .searchable(text: $query, prompt: tr("Search languages"))
         .navigationTitle(tr(SettingsTree.Voice.languages))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// A language to add, or one that is already yours (found by the search too, shown as Added).
+    @ViewBuilder private func languageRow(_ r: LanguageAdd.Row) -> some View {
+        let added = mine.contains(r.code)
+        Button {
+            guard !added else { return }
+            query = ""
+            Task { await set(mine + [r.code]) }
+        } label: {
+            HStack {
+                Text(r.name).foregroundStyle(Palette.ink)
+                Spacer()
+                if added {
+                    Label(tr("Added"), systemImage: "checkmark").font(.footnote).foregroundStyle(.secondary)
+                } else if !r.native.isEmpty && r.native.lowercased() != r.name.lowercased() {
+                    Text(r.native).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(added)
     }
 
     /// `record`: offer Undo in the toast, as the web's voice settings (VoiceSettings.tsx), not for the Undo itself.

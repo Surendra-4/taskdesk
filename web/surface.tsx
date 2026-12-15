@@ -5,6 +5,7 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { Button } from "./ui/parts.tsx";
+import { trapTab } from "./focustrap.ts";
 import { useT } from "./i18n.ts";
 
 // Settings beside the chat (⇧⌘,): a key belongs to Settings only while the person works in it (the focus, or the last
@@ -27,12 +28,12 @@ export function keyAway(): boolean {
   return true;
 }
 
-const { Root: DialogRoot, Overlay: DialogOverlay, Content: DialogContent } = DialogPrimitive;
+const { Root: DialogRoot, Content: DialogContent } = DialogPrimitive;
 
 export const Embedded = createContext(false);
 export const useEmbedded = () => useContext(Embedded);
 
-export function Surface({ className = "", onClose, children, ref, ...rest }: { className?: string; onClose: () => void; children: ReactNode; ref?: Ref<HTMLDivElement> } & Omit<HTMLAttributes<HTMLDivElement>, "className" | "children">) {
+export function Surface({ className = "", onClose, children, ref, onKeyDown, ...rest }: { className?: string; onClose: () => void; children: ReactNode; ref?: Ref<HTMLDivElement> } & Omit<HTMLAttributes<HTMLDivElement>, "className" | "children">) {
   const embedded = useEmbedded();
   const box = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
@@ -56,19 +57,22 @@ export function Surface({ className = "", onClose, children, ref, ...rest }: { c
         {children}
       </div>
     );
-  // shadcn's Dialog (Radix): focus stays inside, the rest of the app is inert and hidden from screen readers, focus
-  // goes back to where it was. Not in a portal: a dialog of Settings stays inside `.settings` (keyAway). Esc and a
+  // shadcn's Dialog (Radix), not modal for the browser: a modal Radix dialog puts `pointer-events: none`, a scroll lock
+  // (an inherited CSS variable on <body>) and `aria-hidden` on the app, and the browser then works out the style of
+  // every node again, on open and on close: ~250 ms each with a long chat open (45,000 elements). The scrim takes every
+  // click outside, Tab stays inside (focustrap.ts), `aria-modal` tells screen readers the rest is out of reach, and the
+  // focus goes back to where it was. Not in a portal: a dialog of Settings stays inside `.settings` (keyAway). Esc and a
   // click outside stay with the app, as before: the app's key chain (App.tsx) and each dialog's own Esc decide what
   // closes first, the scrim's own click closes this one. Radix would close it a second time. A field with autoFocus
   // keeps the focus; else the dialog itself takes it (no ring on its first button).
   const keep = (e: Event) => e.preventDefault();
   return (
-    <DialogRoot open modal>
-      <DialogOverlay className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-        <DialogContent ref={setRef} className={`dialog outline-none ${className}`} aria-describedby={undefined} aria-labelledby={rest["aria-labelledby"]} onEscapeKeyDown={keep} onPointerDownOutside={keep} onInteractOutside={keep} onFocusOutside={keep} onOpenAutoFocus={(e) => (e.preventDefault(), box.current?.focus({ preventScroll: true }))} {...rest}>
+    <DialogRoot open modal={false}>
+      <div className="scrim" data-state="open" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+        <DialogContent ref={setRef} aria-modal="true" className={`dialog outline-none ${className}`} aria-describedby={undefined} aria-labelledby={rest["aria-labelledby"]} onEscapeKeyDown={keep} onPointerDownOutside={keep} onInteractOutside={keep} onFocusOutside={keep} onOpenAutoFocus={(e) => (e.preventDefault(), box.current?.focus({ preventScroll: true }))} onKeyDown={(e) => (onKeyDown?.(e), trapTab(e, box.current))} {...rest}>
           {children}
         </DialogContent>
-      </DialogOverlay>
+      </div>
     </DialogRoot>
   );
 }

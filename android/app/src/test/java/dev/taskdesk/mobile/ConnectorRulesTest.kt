@@ -1,6 +1,10 @@
 package dev.taskdesk.mobile
 
 import dev.taskdesk.mobile.api.AccountUsage
+import dev.taskdesk.mobile.api.FolderRule
+import dev.taskdesk.mobile.api.FolderServer
+import dev.taskdesk.mobile.api.KitConnector
+import dev.taskdesk.mobile.api.LoginCatalogItem
 import dev.taskdesk.mobile.api.LoginBroken
 import dev.taskdesk.mobile.api.LoginConnector
 import dev.taskdesk.mobile.api.LoginSecret
@@ -39,6 +43,98 @@ class ConnectorRulesTest {
         assertEquals("Renews itself · renewed 1 hour ago", ConnectorRules.sub(github, page, ago))
         assertEquals("Sign-in broken: token revoked", ConnectorRules.sub(github.copy(state = "error", error = "github: token revoked"), page, ago))
         assertEquals(ConnectorRules.RowActions(null, emptyList()), ConnectorRules.rowActions(LoginConnector(name = "x", state = "ok", group = "server"), page))
+    }
+
+    @Test fun microsoftAccountSignsInAgainWithACode() {
+        // A phone-held Microsoft account (server/logins.ts `codeLogin`): the server gets a code, no sign-in page.
+        val ms = LoginConnector(name = "microsoft-work", state = "needs-login", group = "protected", email = "a@work.example", codeLogin = true)
+        val p = page.copy(connectors = listOf(ms), broken = listOf(LoginBroken("connector", "connector:microsoft-work", "microsoft-work", "Sign in again on the server")))
+        val fix = ConnectorRules.fix(p.broken[0], p)
+        assertTrue(fix is ConnectorRules.Action.CodeSignIn)
+        assertEquals("Sign in again on the server", fix!!.label)
+        assertTrue(ConnectorRules.rowActions(ms, p).primary is ConnectorRules.Action.CodeSignIn)
+        assertTrue(ConnectorRules.rowActions(ms, p).menu.isEmpty())
+        // The server's answer for the poll (GET /api/logins/device/<id>).
+        val s = json.decodeFromString(dev.taskdesk.mobile.api.CodeSignIn.serializer(), """{"code":"FQK8L2XMP","url":"https://microsoft.com/devicelogin","done":false,"ok":false}""")
+        assertEquals("FQK8L2XMP", s.code)
+        assertFalse(s.done)
+    }
+
+    @Test fun checkAndLevelInEveryMenu() {
+        val c = github.copy(level = "approval", levels = listOf("free", "approval", "never"))
+        val more = ConnectorRules.moreActions(c)
+        assertTrue(more[0] is ConnectorRules.Action.Check)
+        assertEquals("Level: Asks you", more[1].label)
+        // A phone-held account has no check; one level only: no level choice.
+        val phone = LoginConnector(name = "google-home", state = "needs-login", group = "protected", level = "approval", levels = listOf("approval"))
+        assertTrue(ConnectorRules.moreActions(phone).isEmpty())
+        assertEquals("free", LoginConnector(name = "x", group = "key").levelNow)
+        assertEquals("approval", LoginConnector(name = "x", group = "protected").levelNow)
+    }
+
+    @Test fun looseningAsksForTheFingerprintFirst() {
+        assertTrue(ConnectorRules.loosens("never", "approval"))
+        assertTrue(ConnectorRules.loosens("never", "free"))
+        assertTrue(ConnectorRules.loosens("approval", "free"))
+        assertFalse(ConnectorRules.loosens("free", "approval"))
+        assertFalse(ConnectorRules.loosens("approval", "never"))
+        assertFalse(ConnectorRules.loosens("free", "free"))
+        assertEquals("github: Asks you. Tasks get it from their next turn.", ConnectorRules.levelNote("github", "approval", false))
+        assertEquals("github is turned off for agents. Tasks get it again once you set another level.", ConnectorRules.levelNote("github", "never", false))
+        assertEquals("github: the service accepted the sign-in.", ConnectorRules.checkNote(github, emptyList()))
+        assertEquals("stripe: STRIPE_API_KEY works.", ConnectorRules.checkNote(stripe, listOf("STRIPE_API_KEY works")))
+    }
+
+    @Test fun removeIsInTheMenuOfEveryServerConnector() {
+        val more = ConnectorRules.moreActions(stripe)
+        assertTrue(more.last() is ConnectorRules.Action.Remove)
+        assertEquals("Remove", more.last().label)
+        // A phone-held account is removed in its own section (it lives on the phone).
+        assertTrue(ConnectorRules.moreActions(LoginConnector(name = "google-home", group = "protected")).none { it is ConnectorRules.Action.Remove })
+    }
+
+    @Test fun connectAddsALoginAtOnceAndLeavesAKeyToATask() {
+        // The web's Connect (web/Logins.tsx): login and none are added at once, key, app and account go to a task.
+        assertTrue(ConnectorRules.connectsAtOnce(LoginCatalogItem(id = "notion", how = "login", add = "com.notion/mcp")))
+        assertTrue(ConnectorRules.connectsAtOnce(LoginCatalogItem(id = "context7", how = "none", add = "https://mcp.context7.com/mcp")))
+        assertFalse(ConnectorRules.connectsAtOnce(LoginCatalogItem(id = "slack", how = "key", add = "slack")))
+        assertFalse(ConnectorRules.connectsAtOnce(LoginCatalogItem(id = "google", how = "account", add = "google")))
+        // An older server sends no `how`: a task, as before.
+        assertFalse(ConnectorRules.connectsAtOnce(LoginCatalogItem(id = "notion")))
+        assertEquals("notion", ConnectorRules.addedName("notion", listOf("a"), listOf("a", "notion")))
+        assertEquals("notion-work", ConnectorRules.addedName("notion", listOf("a"), listOf("a", "notion-work")))
+        assertNull(ConnectorRules.addedName("x", listOf("a"), listOf("a")))
+    }
+
+    @Test fun afterAddTheKeyOrTheSignInFollows() {
+        assertEquals(ConnectorRules.Next.Key("SLACK_TOKEN"), ConnectorRules.afterAdd(KitConnector(name = "slack", kind = "key", waitsFor = listOf("SLACK_TOKEN"))))
+        assertEquals(ConnectorRules.Next.Waits(listOf("uvx (Python)")), ConnectorRules.afterAdd(KitConnector(name = "x", kind = "local", waitsFor = listOf("uvx (Python)"))))
+        assertEquals(ConnectorRules.Next.SignIn, ConnectorRules.afterAdd(KitConnector(name = "notion", kind = "login")))
+        assertEquals(ConnectorRules.Next.Connected, ConnectorRules.afterAdd(KitConnector(name = "notion", kind = "login", signedIn = true)))
+        assertEquals(ConnectorRules.Next.Connected, ConnectorRules.afterAdd(KitConnector(name = "context7", kind = "open")))
+        assertTrue(ConnectorRules.isUrl(" https://mcp.example.com/mcp"))
+        assertFalse(ConnectorRules.isUrl("linear"))
+    }
+
+    @Test fun githubSignsInWithItsOwnCode() {
+        // GitHub's row (web/Logins.tsx `isGithub`): GitHub's own sign-in, never the connector's browser login.
+        val gh = LoginConnector(name = "github", kind = "login", state = "expired", canLogin = true, group = "login")
+        assertTrue(ConnectorRules.rowActions(gh, page.copy(connectors = listOf(gh))).primary is ConnectorRules.Action.GithubSignIn)
+        assertEquals("Sign in to GitHub", ConnectorRules.Action.GithubSignIn.label)
+        val p = page.copy(connectors = listOf(gh), broken = listOf(LoginBroken("connector", "connector:github", "github", "expired")))
+        assertTrue(ConnectorRules.fix(p.broken[0], p) is ConnectorRules.Action.GithubSignIn)
+        // Another login connector keeps its browser sign-in.
+        assertTrue(ConnectorRules.rowActions(gh.copy(name = "notion"), page).primary is ConnectorRules.Action.SignIn)
+    }
+
+    @Test fun connectorsPerFolder() {
+        val servers = listOf(FolderServer("github", local = false), FolderServer("files", local = true), FolderServer("db", local = true))
+        assertEquals("all 3 · 2 local", FolderRules.summary(null, servers))
+        assertEquals("2 on · 1 local", FolderRules.summary(listOf("github", "files"), servers))
+        assertEquals(listOf("github"), FolderRules.toggle(listOf("github", "files"), "files"))
+        assertEquals(listOf("github", "db"), FolderRules.toggle(listOf("github"), "db"))
+        assertEquals(listOf("old"), FolderRules.gone(listOf("github", "old"), servers))
+        assertEquals(listOf(FolderRule("~/Code/app", listOf("github"))), FolderRules.cleaned(listOf(FolderRule(" ~/Code/app ", listOf("github")), FolderRule("  ", listOf("db")))))
     }
 
     @Test fun missingKeyIsAdded() {

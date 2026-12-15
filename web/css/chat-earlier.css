@@ -1,0 +1,6 @@
+/* The chat draws a window of its newest rows (web/chatwindow.ts): this row on top shows the next older ones. */
+.chat-earlier {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 12px;
+}

@@ -3,6 +3,7 @@ package dev.taskdesk.mobile.api
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.jsonObject
+import dev.taskdesk.mobile.tr
 
 /** Someone on a shared server (GET /api/people): names, colors and profile pictures (`avatar`, server/avatars.ts: its
  *  address, when the person has one; else the initial shows) for owners and authors. Single-user: nobody. */
@@ -24,7 +25,16 @@ import kotlinx.serialization.json.jsonObject
     val catalog: List<LoginCatalogItem> = emptyList(),
 )
 
-@Serializable data class LoginCatalogItem(val id: String = "", val title: String = "", val about: String = "", val connected: String? = null)
+/** A service of Connect a service: `how` it connects (login, none: added at once; key, app, account: a task does it) and
+ *  what `add` gives the kit (web/connectorCatalog.ts). Older servers send neither: then a task does it. */
+@Serializable data class LoginCatalogItem(val id: String = "", val title: String = "", val about: String = "", val connected: String? = null, val how: String = "", val add: String = "")
+
+/** One of the person's connectors as the kit lists it (GET /api/connectors/list): what it still waits for (a key's
+ *  name, a program) and whether a browser-login connector is signed in. */
+@Serializable data class KitConnector(val name: String = "", val kind: String = "", val state: String = "", val waitsFor: List<String> = emptyList(), val signedIn: Boolean? = null)
+
+/** A hit of the search over every catalog (GET /api/connectors/search): `id` is what Add gives the kit. */
+@Serializable data class KitSearchHit(val id: String = "", val trust: String = "", val how: String = "", val title: String = "", val description: String = "")
 
 @Serializable data class LoginConnector(
     val name: String = "",
@@ -40,11 +50,21 @@ import kotlinx.serialization.json.jsonObject
     /** The stored keys it uses, as secret ids (`service/name`). */
     val keys: List<String>? = null,
     val email: String? = null,
+    /** "Sign in again on the server" goes with a code the server gets (a Microsoft account; POST /api/logins/device). */
+    val codeLogin: Boolean = false,
+    /** Its level (free, approval, never) and the levels it can have today (server/logins.ts `levelOf`). */
+    val level: String? = null,
+    val levels: List<String>? = null,
 ) {
     val ok: Boolean get() = state == "ok"
+    val levelNow: String get() = level ?: if (group == "protected") "approval" else "free"
+    val levelChoices: List<String> get() = levels ?: listOf("free", "never")
 }
 
-@Serializable data class LoginSecret(val service: String = "", val name: String = "", val updatedAt: String? = null, val check: Check? = null) {
+/** `GET /api/logins/device/<id>` (server/msdevice.ts): a Microsoft sign-in's code and Microsoft's page, then done. */
+@Serializable data class CodeSignIn(val code: String? = null, val url: String = "", val done: Boolean = false, val ok: Boolean = false, val error: String? = null)
+
+@Serializable data class LoginSecret(val service: String = "", val name: String = "", val updatedAt: String? = null, val check: Check? = null, val checkable: Boolean? = null) {
     @Serializable data class Check(val ok: Boolean? = null, val at: String = "", val detail: String? = null)
     val id: String get() = "$service/$name"
     val label: String get() = if (service == "taskdesk") name else "$service / $name"
@@ -64,6 +84,53 @@ suspend fun Api.connectPrompt(id: String): String =
     (json.parseToJsonElement(call("/api/connectors/prompt?id=" + java.net.URLEncoder.encode(id, "UTF-8"))).jsonObject["prompt"]
         as? kotlinx.serialization.json.JsonPrimitive)?.content ?: error("No brief for $id")
 
+/** Connectors per folder (GET /api/connectors): the rules (the longest matching folder wins), the connectors of every
+ *  other folder (null: all) and the connectors there are (`local`: one process per session). */
+@Serializable data class FolderRule(val folder: String = "", val servers: List<String> = emptyList())
+@Serializable data class FolderServer(val name: String = "", val local: Boolean = false)
+@Serializable data class FolderConnectors(val rules: List<FolderRule> = emptyList(), val default: List<String>? = null, val servers: List<FolderServer> = emptyList())
+
+suspend fun Api.folderConnectors(): FolderConnectors = json.decodeFromString(FolderConnectors.serializer(), call("/api/connectors", long = true))
+
+/** Saves the rules and every other folder's connectors (the person only; the route refuses agents). */
+suspend fun Api.saveFolderConnectors(rules: List<FolderRule>, default: List<String>?): FolderConnectors =
+    json.decodeFromString(FolderConnectors.serializer(), call("/api/connectors", "POST", mapOf("rules" to rules.map { mapOf("folder" to it.folder, "servers" to it.servers) }, "default" to default), long = true))
+
+/** GitHub's own sign-in (one for git, gh and the github connector), by device code: POST /api/github/login starts it,
+ *  GET /api/github/login/<id> gives the code and GitHub's page until it is done (server/ghdevice.ts). */
+@Serializable data class GithubDevice(val code: String? = null, val url: String = "", val done: Boolean = false, val ok: Boolean = false)
+
+suspend fun Api.githubLogin(): String =
+    (json.parseToJsonElement(call("/api/github/login", "POST", mapOf("star" to false), long = true)).jsonObject["terminalId"]
+        as? kotlinx.serialization.json.JsonPrimitive)?.content?.takeIf { it.isNotBlank() } ?: error(tr("The sign-in did not finish. Try again."))
+
+suspend fun Api.githubLoginState(id: String): GithubDevice =
+    json.decodeFromString(GithubDevice.serializer(), call("/api/github/login/" + java.net.URLEncoder.encode(id, "UTF-8")))
+
+/** Whether GitHub is signed in on the server (GET /api/github/app). */
+suspend fun Api.githubSignedIn(): Boolean =
+    (json.parseToJsonElement(call("/api/github/app")).jsonObject["signedIn"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+
+/** The person's connectors as the kit lists them. */
+suspend fun Api.kitConnectors(): List<KitConnector> =
+    json.parseToJsonElement(call("/api/connectors/list", long = true)).jsonObject["connectors"]
+        ?.let { json.decodeFromJsonElement(ListSerializer(KitConnector.serializer()), it) } ?: emptyList()
+
+/** Search every catalog (ours, Anthropic's directory, the MCP Registry). */
+suspend fun Api.kitSearch(q: String): List<KitSearchHit> =
+    json.parseToJsonElement(call("/api/connectors/search?q=" + java.net.URLEncoder.encode(q, "UTF-8"), long = true)).jsonObject["results"]
+        ?.let { json.decodeFromJsonElement(ListSerializer(KitSearchHit.serializer()), it) } ?: emptyList()
+
+/** Add a connector (a catalog name, a registry name or a URL; `name`: the name it gets). The person's connectors after it. */
+suspend fun Api.kitAdd(input: String, name: String? = null): List<KitConnector> =
+    json.parseToJsonElement(call("/api/connectors/add", "POST", buildMap { put("input", input); name?.let { put("name", it) } }, long = true)).jsonObject["connectors"]
+        ?.let { json.decodeFromJsonElement(ListSerializer(KitConnector.serializer()), it) } ?: emptyList()
+
+/** Remove a connector from the server (its level and sealed sign-in go with it). */
+suspend fun Api.kitRemove(name: String) {
+    call("/api/connectors/remove", "POST", mapOf("name" to name), long = true)
+}
+
 suspend fun Api.logins(): LoginsPage = json.decodeFromString(LoginsPage.serializer(), call("/api/logins", long = true))
 
 /** How many logins or keys are broken (the Settings tab's "!"). */
@@ -73,6 +140,29 @@ suspend fun Api.loginsBroken(): Int =
 /** Sign a connector in again: the provider's page, which ends on taskdesk://logins (`app`: back into the app). */
 suspend fun Api.loginAgain(name: String): LoginStart =
     json.decodeFromString(LoginStart.serializer(), call("/api/logins/login", "POST", mapOf("name" to name, "app" to true), long = true))
+
+/** A Microsoft account's sign-in with a code: the server starts it (and moves a phone-held one first); its id. */
+suspend fun Api.loginDevice(name: String): String =
+    (json.parseToJsonElement(call("/api/logins/device", "POST", mapOf("name" to name), long = true)).jsonObject["terminalId"]
+        as? kotlinx.serialization.json.JsonPrimitive)?.content?.takeIf { it.isNotBlank() } ?: error(tr("the sign-in did not finish"))
+
+/** That sign-in's code and Microsoft's page while it waits, then done. */
+suspend fun Api.loginDeviceState(id: String): CodeSignIn =
+    json.decodeFromString(CodeSignIn.serializer(), call("/api/logins/device/" + java.net.URLEncoder.encode(id, "UTF-8")))
+
+/** Check a connector (`connector`) or a key (`service`, `name`): the result and the page again. */
+suspend fun Api.checkLogin(target: Map<String, String>): Pair<LoginCheck?, LoginsPage> {
+    val text = call("/api/logins/check", "POST", target, long = true)
+    val result = json.parseToJsonElement(text).jsonObject["result"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }
+    return result?.let { json.decodeFromJsonElement(LoginCheck.serializer(), it) } to json.decodeFromString(LoginsPage.serializer(), text)
+}
+
+/** A connector's level (the person only; the route refuses agents). first: it waits for an approval on a device. */
+suspend fun Api.setConnectorLevel(name: String, level: String): Pair<Boolean, LoginsPage> {
+    val text = call("/api/logins/level", "POST", mapOf("name" to name, "level" to level), long = true)
+    val pending = (json.parseToJsonElement(text).jsonObject["pending"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+    return pending to json.decodeFromString(LoginsPage.serializer(), text)
+}
 
 /** A new value for a key: stored on the server and checked; the answer is the page again with the check's result. */
 suspend fun Api.replaceSecret(service: String, name: String, value: String): Pair<LoginCheck?, LoginsPage> {

@@ -69,6 +69,18 @@ test("matchSnippets: name start, word start, fuzzy letters, then the text", () =
   assert.deepEqual(matchSnippets(all, "zzz"), []);
 });
 
+test("matchSnippets: accents do not count, in the name, the subject and the text", () => {
+  const all = [
+    { name: "Cotización", body: "Adjunto el precio" },
+    { name: "Intro", subject: "Reunión", body: "Hola" },
+    { name: "Thanks", body: "À bientôt" },
+  ];
+  assert.deepEqual(matchSnippets(all, "cotizacion").map((s) => s.name), ["Cotización"]);
+  assert.deepEqual(matchSnippets(all, "cotización").map((s) => s.name), ["Cotización"]);
+  assert.deepEqual(matchSnippets(all, "reunion").map((s) => s.name), ["Intro"]);
+  assert.deepEqual(matchSnippets(all, "bientot").map((s) => s.name), ["Thanks"]);
+});
+
 test("addRecipients: each address once, the field's own first", () => {
   assert.equal(addRecipients("", "Ana <ana@example.com>"), "Ana <ana@example.com>");
   assert.equal(addRecipients("ana@example.com, ", "Ana <ana@example.com>, bo@example.com"), "ana@example.com, bo@example.com");

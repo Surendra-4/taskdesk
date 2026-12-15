@@ -134,6 +134,10 @@ export type Task = {
   limitNoModel?: boolean | null;
   /** The wait is for another provider's sign-in: signed out, not out of quota. */
   limitSignedOut?: boolean | null;
+  /** The wait follows a failed turn (settleTurn): the name of the provider that could not finish it, for the banner. */
+  limitFailed?: string | null;
+  /** The task's provider was removed in Settings (#1369): its id, the only name left, for the banner. */
+  limitRemoved?: string | null;
   /** Hidden until this time, then back in Needs you. */
   remindAt?: number | null;
   /** When the reminder is due the agent goes on with this reply (a "remind" step or option of a card). */
@@ -293,6 +297,9 @@ export type ProviderStatus = {
   agent?: string;
   /** What its engine can do (server/engines.ts). Missing on an older server. */
   caps?: EngineCaps;
+  /** Places where its agent cannot run now (place id → why, in words): the person's computer when it is not installed
+   *  or signed in there (server/agentready.ts). */
+  places?: Record<string, string>;
   /** Signs in with an account of its own ("ChatGPT", "Google") instead of a key. */
   signIn?: string;
   /** The address can be set (local servers, custom endpoints). */
@@ -452,9 +459,19 @@ async function call<T>(method: string, url: string, body?: unknown, timeoutMs?: 
   })();
   if (method === 'GET' && !body && !timeoutMs) {
     inFlightGets.set(url, run);
-    run.finally(() => {
+    const forget = () => {
       if (inFlightGets.get(url) === run) inFlightGets.delete(url);
-    });
+    };
+    // Both ways: a failed GET is its callers' to handle, never an unhandled rejection of this cleanup (web/errors.ts
+    // would report every 404 or offline read as a bug, and fill its few reports per page load with them).
+    run.then(forget, forget);
+  } else if (method !== 'GET') {
+    // A write makes the reads started before it stale: a GET after it (a reload once it is saved) asks again.
+    inFlightGets.clear();
+    run.then(
+      () => inFlightGets.clear(),
+      () => inFlightGets.clear(),
+    );
   }
   return run;
 }
@@ -462,6 +479,23 @@ async function call<T>(method: string, url: string, body?: unknown, timeoutMs?: 
 /** A GET that answers with a list: anything else throws (lists.ts). */
 /** How long a chat's load may take before it counts as failed (#1322). */
 export const EVENTS_TIMEOUT_MS = 20_000;
+
+/** A chat or a page of it as the events route answers it; `version` only from a service that has versions. */
+/** `from`: the oldest event of the page's own run (the `before` of the next older page; cards it brought along are older). */
+export type EventsPage = { events: ChatEvent[]; older: number; version?: string; from?: string };
+/** An answer to `eventsSince`. */
+export type EventsDelta = { events: ChatEvent[]; removed: string[]; version?: string } | { reset: true; version?: string } | { whole: ChatEvent[] };
+function pageOf(v: unknown): EventsPage {
+  // A service from before pages sends the whole chat as a list.
+  if (Array.isArray(v)) return { events: asList<ChatEvent>(v, 'chat events'), older: 0 };
+  const o = (v ?? {}) as { events?: unknown; older?: unknown; version?: unknown; from?: unknown };
+  return {
+    events: asList<ChatEvent>(o.events, 'chat events'),
+    older: typeof o.older === 'number' ? o.older : 0,
+    ...(typeof o.version === 'string' ? { version: o.version } : {}),
+    ...(typeof o.from === 'string' ? { from: o.from } : {}),
+  };
+}
 
 function list<T>(url: string, what: string): Promise<T[]> {
   return call<unknown>('GET', url).then((v) => asList<T>(v, what));
@@ -667,7 +701,7 @@ const rawApi = {
     const p = new URLSearchParams();
     if (before) p.set('before', before);
     if (q?.trim()) p.set('q', q.trim());
-    return call<{ tasks: Task[]; next: string | null }>('GET', `/api/tasks/archive${p.size ? `?${p}` : ''}`);
+    return call<{ tasks: Task[]; next: string | null; total?: number }>('GET', `/api/tasks/archive${p.size ? `?${p}` : ''}`);
   },
   /** The whole task, with its session details (the list leaves them out). */
   task: (id: string) => call<Task>('GET', `/api/tasks/${id}`),
@@ -704,13 +738,24 @@ const rawApi = {
   setComputerChannel: (channel: UpdateChannel, mac: string) => call<{ ok: true; channel: UpdateChannel }>('POST', '/api/mac/update-channel', { channel, mac }),
   // A chat that hangs (a dead connection after sleep or a network change) must end, so the next load can run (#1322).
   events: (id: string) => call<unknown>('GET', `/api/tasks/${id}/events`, undefined, EVENTS_TIMEOUT_MS).then((v) => asList<ChatEvent>(v, 'chat events')),
+  /** The whole chat with its version (store.ts eventsVersion), the base of a later `eventsSince`. A service from before
+   *  versions sends a plain list: no version then. */
+  eventsFull: (id: string) => call<unknown>('GET', `/api/tasks/${id}/events?v=1`, undefined, EVENTS_TIMEOUT_MS).then((v) => pageOf(v)),
   /** Only the chat's end, for loading a chat ahead (web/chattail.ts); `older` > 0: the whole chat is longer. */
-  eventsTail: (id: string, n: number) =>
-    call<unknown>('GET', `/api/tasks/${id}/events?tail=${n}`, undefined, EVENTS_TIMEOUT_MS).then((v) => {
-      // A service from before `tail` sends the whole chat as a list.
-      if (Array.isArray(v)) return { events: asList<ChatEvent>(v, 'chat events'), older: 0 };
-      const o = (v ?? {}) as { events?: unknown; older?: unknown };
-      return { events: asList<ChatEvent>(o.events, 'chat events'), older: typeof o.older === 'number' ? o.older : 0 };
+  eventsTail: (id: string, n: number) => call<unknown>('GET', `/api/tasks/${id}/events?tail=${n}`, undefined, EVENTS_TIMEOUT_MS).then((v) => pageOf(v)),
+  /** The `n` events before `before` (an event id), the next older page of a chat loaded in part (scrolling up). */
+  eventsBefore: (id: string, before: string, n: number) =>
+    call<unknown>('GET', `/api/tasks/${id}/events?limit=${n}&before=${encodeURIComponent(before)}`, undefined, EVENTS_TIMEOUT_MS).then((v) => pageOf(v)),
+  /** What changed in a chat after `version` (a reconnect): the new and changed events, the ids of the ones hidden since.
+   *  `reset`: the version is not the service's (it restarted): load the chat again. A service from before deltas sends
+   *  the whole chat: `whole`. */
+  eventsSince: (id: string, version: string) =>
+    call<unknown>('GET', `/api/tasks/${id}/events?since=${encodeURIComponent(version)}`, undefined, EVENTS_TIMEOUT_MS).then((v): EventsDelta => {
+      if (Array.isArray(v)) return { whole: asList<ChatEvent>(v, 'chat events') };
+      const o = (v ?? {}) as { events?: unknown; removed?: unknown; version?: unknown; reset?: unknown };
+      const version = typeof o.version === 'string' ? o.version : undefined;
+      if (o.reset) return { reset: true, version };
+      return { events: asList<ChatEvent>(o.events, 'chat events'), removed: Array.isArray(o.removed) ? o.removed.filter((x): x is string => typeof x === 'string') : [], version };
     }),
   /** Export as Markdown: the server renders the chat (web/exportmd.ts) and this saves it as a .md file. */
   exportMarkdown: async (id: string) => {
@@ -889,9 +934,8 @@ const rawApi = {
   editCardTodo: (id: string, index: number, fields: Omit<TodoFields, 'notes' | 'taskId' | 'done'>) => call<{ ok: boolean }>('POST', `/api/tasks/${id}/todo`, { index, ...fields }),
   /** The to-do list: own to-dos (with due date, reminders, group) and the groups. */
   // The Inbox (server/inbox.ts, docs/inbox.md): the person's page and the conversations' sessions use the same calls.
-  inbox: () => call<{ sources: InboxSource[]; threads: (InboxThread & { count: number })[]; auto?: InboxAuto; rules?: string; splits?: import('./inboxsplits.ts').InboxSplit[] | null }>('GET', '/api/inbox'),
+  inbox: () => call<{ sources: InboxSource[]; threads: (InboxThread & { count: number })[]; auto?: InboxAuto; rules?: string }>('GET', '/api/inbox'),
   inboxSetRules: (rules: string) => call<{ rules: string }>('POST', '/api/inbox/rules', { rules }),
-  inboxSetSplits: (splits: import('./inboxsplits.ts').InboxSplit[] | null) => call<{ splits: import('./inboxsplits.ts').InboxSplit[] | null }>('POST', '/api/inbox/splits', { splits }),
   inboxSetAuto: (fields: { on?: boolean; provider?: string; model?: string }) => call<InboxAuto>('POST', '/api/inbox/auto', fields),
   inboxResearch: (threadId: string) => call<{ task: string | null }>('POST', `/api/inbox/threads/${threadId}/research`),
   inboxSession: (threadId: string, text?: string) => call<{ task: string }>('POST', `/api/inbox/threads/${threadId}/session`, text ? { text } : undefined),
@@ -1222,8 +1266,10 @@ const rawApi = {
   loginAgain: (name: string, redirect?: string) => call<{ url: string; expiresAt?: string; loopback?: boolean }>('POST', '/api/logins/login', { name, ...(redirect ? { redirect } : {}) }),
   checkLogin: (target: { connector: string } | { service: string; name: string }) => call<LoginsPage & { result: { ok: boolean | null; error?: string; detail?: string } }>('POST', '/api/logins/check', target),
   replaceSecret: (service: string, name: string, value: string) => call<LoginsPage & { ok: boolean; result?: { ok: boolean | null; detail: string } }>('POST', '/api/logins/secret', { service, name, value }),
-  /** A Microsoft account's sign-in on the server: a device code in an app terminal (a phone-held one moves first). */
+  /** A Microsoft account's sign-in on the server: a device code the server gets (a phone-held one moves first). */
   loginDevice: (name: string) => call<{ terminalId: string }>('POST', '/api/logins/device', { name }),
+  /** That Microsoft sign-in's code and Microsoft's page while it waits, then done (server/msdevice.ts). */
+  loginDeviceState: (id: string) => call<{ code: string | null; url: string; done: boolean; ok: boolean; error?: string }>('GET', `/api/logins/device/${encodeURIComponent(id)}`),
   setConnectorLevel: (name: string, level: ConnectorLevel) => call<LoginsPage & { ok: boolean; pending?: boolean }>('POST', '/api/logins/level', { name, level }),
   // Multiplayer: Claude accounts with owners and sharing.
   teamAccounts: (refresh = false) => list<TeamAccount>(refresh ? '/api/accounts?refresh=1' : '/api/accounts', 'account list'),
@@ -1271,7 +1317,7 @@ export type KitConnector = {
 export type KitSearchHit = { id: string; trust: string; how: string; title: string; description: string };
 export type KitKeys = { backend: string; names: string[] };
 export type LoginState = 'ok' | 'error' | 'expired' | 'needs-login';
-export type LoginConnector = { name: string; kind: string; state: LoginState; error?: string; errorAt?: string; expiresAt?: string; refreshedAt?: string; canLogin: boolean; group?: LoginGroup; keys?: string[]; email?: string; maxAgeDays?: number; provider?: string; level?: ConnectorLevel; levels?: ConnectorLevel[]; /** why a level is not offered (no device for “Asks you”) */ levelWhy?: string; /** its sign-in is sealed to your devices (server/connseal.ts) */ sealed?: boolean; /** back to “Fills at once” waits for your approval on a device */ unsealing?: boolean };
+export type LoginConnector = { name: string; kind: string; state: LoginState; error?: string; errorAt?: string; expiresAt?: string; refreshedAt?: string; canLogin: boolean; group?: LoginGroup; keys?: string[]; email?: string; maxAgeDays?: number; provider?: string; /** "Sign in again on the server" goes with a code (a Microsoft account) */ codeLogin?: boolean; level?: ConnectorLevel; levels?: ConnectorLevel[]; /** why a level is not offered (no device for “Asks you”) */ levelWhy?: string; /** its sign-in is sealed to your devices (server/connseal.ts) */ sealed?: boolean; /** back to “Fills at once” waits for your approval on a device */ unsealing?: boolean };
 /** A connector's level, the same three as passwords and secrets (server/logins.ts `levelOf`). */
 export type ConnectorLevel = 'free' | 'approval' | 'never';
 /** How a connector signs in (server/logins.ts `groupOf`). */

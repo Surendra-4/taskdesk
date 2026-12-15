@@ -155,7 +155,7 @@ export const DE_CHAT: Record<string, string> = {
   'Forked into a new task': 'In eine neue Aufgabe abgezweigt',
   'The agent is working: send the command when it is done': 'Der Agent arbeitet: sende den Befehl, wenn er fertig ist',
   'The agent is working: compact it when it is done': 'Der Agent arbeitet: komprimiere, wenn er fertig ist',
-  'Compacting the session…': 'Sitzung wird komprimiert…',
+  'Compacting the chat…': 'Chat wird komprimiert…',
   'Explaining': 'Erklärt',
   'Still running in the background': 'Läuft noch im Hintergrund',
   'Answering': 'Antwortet',
@@ -174,6 +174,10 @@ export const DE_CHAT: Record<string, string> = {
   'from Coordinator': 'vom Koordinator',
   'question only': 'nur Frage',
   "Show the agent's answer": 'Antwort des Agenten zeigen',
+  "Show 1 earlier item": '1 früheren Eintrag zeigen',
+  "Show {n} earlier items": '{n} frühere Einträge zeigen',
+  "Show earlier items": 'Frühere Einträge zeigen',
+  "Scrolling up shows them too": 'Hochscrollen zeigt sie auch',
   '1 reply': '1 Antwort',
   '{n} replies': '{n} Antworten',
   'Shown now; it reaches the server in the background': 'Wird schon angezeigt; erreicht den Server im Hintergrund',
@@ -220,8 +224,6 @@ export const DE_CHAT: Record<string, string> = {
   'Hide details': 'Details ausblenden',
   'Details: folder, model, files': 'Details: Ordner, Modell, Dateien',
   'Terminal in the task folder': 'Terminal im Ordner der Aufgabe',
-  'Open in {cli}': 'In {cli} öffnen',
-  'stops the background run': 'stoppt den Lauf im Hintergrund',
   'More actions': 'Weitere Aktionen',
 
   // Usage limit banner
@@ -237,6 +239,9 @@ export const DE_CHAT: Record<string, string> = {
     '{provider} hat sein Nutzungslimit erreicht. Wechsle Konto oder Anbieter, dann geht die Aufgabe weiter.',
   'The Claude account hit its usage limit. Switch the account and the task goes on.':
     'Das Claude-Konto hat sein Nutzungslimit erreicht. Wechsle das Konto, dann geht die Aufgabe weiter.',
+  '{provider} could not finish the turn. Taskdesk goes on when another subscription has room.':
+    '{provider} konnte den Durchgang nicht beenden. Taskdesk macht weiter, sobald ein anderes Abo Luft hat.',
+  '{provider} was removed. Pick another model to go on.': '{provider} wurde entfernt. Wähle ein anderes Modell, um weiterzumachen.',
   'Switched to {name}': 'Gewechselt zu {name}',
   'Switching to {name}…': 'Wechsle zu {name}…',
   'Continue on {name}': 'Mit {name} weitermachen',
@@ -255,7 +260,7 @@ export const DE_CHAT: Record<string, string> = {
   'Reply': 'Antworten',
   'Attach files · or drop or paste them': 'Dateien anhängen · oder hineinziehen oder einfügen',
   'Attach files': 'Dateien anhängen',
-  'Compact the session': 'Sitzung komprimieren',
+  'Compact the chat': 'Chat komprimieren',
   'Stop · X': 'Stoppen · X',
   'Send the voice message now; Taskdesk writes it down · ↵': 'Sprachnachricht jetzt senden; Taskdesk schreibt sie auf · ↵',
   'Ask · ↵ (⇧↵ new line, esc closes)': 'Fragen · ↵ (⇧↵ neue Zeile, esc schließt)',

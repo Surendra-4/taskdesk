@@ -5,8 +5,8 @@ import { useAntigravitySignIn } from './AntigravitySignIn.tsx';
 // left, with the subscriptions as logo chips in that order, dragged to change it, SubChips.tsx). Below, every vendor in
 // one list (Claude accounts, Google, OpenAI, open source; vendors.ts): the ranked vendors first, in the order Automatic
 // tries them, then the rest (`vendorOrder`), each a big title and one box of low rows. Each provider and account is a
-// ProviderCard, the same card as on a computer (AccountSwitch): its status badge, plan, status line, one usage bar (the
-// window that limits now, all windows in its tooltip) and ⋯ menu (order, cap, sharing, key, edit, remove). Add
+// ProviderCard, the same card as on a computer (AccountSwitch): its status badge, plan, status line, two usage bars (the
+// 5-hour and the weekly limit, each with its reset time under it, all windows in their tooltip; LimitBars) and ⋯ menu (order, cap, sharing, key, edit, remove). Add
 // provider opens the wizard (ProviderWizard.tsx), Claude among the others.
 import { I } from './icons.tsx';
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -16,7 +16,7 @@ import { Skeleton } from './components/ui/skeleton.tsx';
 import { OrderChoice, TopLabel, useSubscriptionOrder } from './SubscriptionOrder.tsx';
 import { SubChips } from './SubChips.tsx';
 import { roomOf } from './suborder.ts';
-import { OneBar, claudeWins, resetText } from './dialogs.tsx';
+import { LimitBars, claudeWins, resetText } from './dialogs.tsx';
 import { openSecret } from './secretlink.tsx';
 import { ProviderCard } from './ProviderCard.tsx';
 import { ProviderWizard } from './ProviderWizard.tsx';
@@ -75,8 +75,13 @@ function CapForm({ a, onSave, onCancel }: { a: TeamAccount; onSave: (cap: { five
   const tr = useT();
   const [five, setFive] = useState(a.cap?.fiveHour ? String(a.cap.fiveHour) : '');
   const [week, setWeek] = useState(a.cap?.sevenDay ? String(a.cap.sevenDay) : '');
-  const num = (v: string) => (v.trim() ? Number(v) : null);
-  const bad = (v: string) => !!v.trim() && !(/^\d{1,2}$/.test(v.trim()) && Number(v) >= 1);
+  // Whole percents from 0 to 100; empty, 0 and 100 all mean no cap (the server's normalizeCap reads them the same way),
+  // so a cap can always be set back to the full window.
+  const num = (v: string) => {
+    const n = v.trim() ? Number(v) : 0;
+    return n > 0 && n < 100 ? n : null;
+  };
+  const bad = (v: string) => !!v.trim() && !(/^\d{1,3}$/.test(v.trim()) && Number(v) <= 100);
   const invalid = bad(five) || bad(week);
   const save = () => !invalid && onSave({ fiveHour: num(five), sevenDay: num(week) });
   const keys = (e: KeyboardEvent) => {
@@ -98,7 +103,7 @@ function CapForm({ a, onSave, onCancel }: { a: TeamAccount; onSave: (cap: { five
       <Button variant="ghost" size="sm" onClick={onCancel}>
         {tr("Cancel")}
       </Button>
-      <Button variant="primary" size="sm" disabled={invalid} onClick={save} tip={tr("Empty: no cap, up to the limit")}>
+      <Button variant="primary" size="sm" disabled={invalid} onClick={save} tip={tr("Empty, 0 or 100: no cap, up to the limit")}>
         {tr("Save")}
       </Button>
     </div>
@@ -517,7 +522,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       // A full login brings its owner's claude.ai connectors: it is never shared (server/claudelogin.ts).
       ...(admin && !a.connectors ? [{ label: tr('Sharing'), run: () => setSharing((s) => (s === a.id ? null : a.id)) }] : []),
       ...(canManage && a.hasToken ? [{ label: extra ? tr('Get more usage… ({extra})', { extra }) : tr('Get more usage…'), run: openClaudeUsage }] : []),
-      ...(canManage ? [{ label: tr('Remove'), danger: true, confirm: tr('Click again to remove'), run: () => removeAccount(a) }] : []),
+      ...(canManage ? [{ label: tr('Remove'), danger: true, confirm: true, run: () => removeAccount(a) }] : []),
     ];
     return (
       <ProviderCard
@@ -530,7 +535,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         sub={[a.email !== a.name ? a.email : null, a.org, a.plan, a.connectors ? tr('claude.ai connectors') : '', a.cap ? tr('Usage cap ({cap})', { cap: capText(a.cap) }) : ''].filter(Boolean).join(' · ')}
         note={a.problem ?? (a.mayUse && !a.usage && a.hasToken ? tr('not checked yet') : undefined)}
         noteBad={!!a.problem}
-        bars={a.mayUse && !a.problem && a.usage ? <OneBar wins={claudeWins(a.usage)} /> : undefined}
+        bars={a.mayUse && !a.problem && a.usage ? <LimitBars wins={claudeWins(a.usage)} /> : undefined}
         items={items}
       >
         {capFor === a.id && <CapForm a={a} onCancel={() => setCapFor(null)} onSave={(cap) => saveCap(a, cap)} />}
@@ -577,7 +582,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
       ...(canSignIn ? [{ label: p.ready ? tr('Sign in again') : p.signIn ? tr('Sign in with {with}', { with: p.signIn }) : tr('Sign in'), run: () => signIn(p) }] : []),
       ...(admin ? [{ label: tr('Edit'), run: () => setEdit({ id: p.id, name: p.name, baseUrl: p.baseUrl ?? '', key: p.key ?? '', keyless: !!p.keyless, models: p.models.join(' ') }) }] : []),
       ...(p.key ? [{ label: p.ready ? tr('Replace key') : tr('Enter key'), run: () => (setKeyFor(p.id), setKeyValue('')) }] : []),
-      ...(admin ? [{ label: tr('Remove'), danger: true, confirm: tr('Click again to remove'), run: () => removeProvider(p) }] : []),
+      ...(admin ? [{ label: tr('Remove'), danger: true, confirm: true, run: () => removeProvider(p) }] : []),
     ];
     const checking = !p.ready && checkingIds.includes(p.id);
     return (
@@ -598,7 +603,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         }
         note={checking ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !p.ready ? <NotReady status={p.status} onSignIn={canSignIn ? () => signIn(p) : undefined} /> : undefined}
         noteBad={!p.ready && !checking}
-        bars={p.ready ? <OneBar wins={providerWins(p.usage)} /> : undefined}
+        bars={p.ready ? <LimitBars wins={providerWins(p.usage)} /> : undefined}
         items={items}
       >
         {admin && sharing === p.id && p.accountGrants?.map((g) => (

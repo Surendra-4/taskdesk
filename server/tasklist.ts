@@ -52,7 +52,7 @@ export const archivedTime = (t: Pick<Task, 'archivedAt' | 'updatedAt'>) => t.arc
 export const PAGE = 50;
 export const MAX_PAGE = 200;
 
-export type ArchivePage<T> = { tasks: T[]; /** The cursor of the next page, null at the end. */ next: string | null };
+export type ArchivePage<T> = { tasks: T[]; /** The cursor of the next page, null at the end. */ next: string | null; /** How many tasks the archive holds (matching `q`). */ total?: number };
 
 /** The words of a search, lower case. */
 const words = (q: string) => q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -82,7 +82,7 @@ export function archivePage<T extends Pick<Task, 'id' | 'title' | 'prompt' | 'cw
   const after = cur ? sorted.filter((t) => archivedTime(t) < cur.time || (archivedTime(t) === cur.time && t.id < cur.id)) : sorted;
   const tasks = after.slice(0, limit);
   const last = tasks[tasks.length - 1];
-  return { tasks, next: after.length > limit && last ? `${archivedTime(last)}_${last.id}` : null };
+  return { tasks, next: after.length > limit && last ? `${archivedTime(last)}_${last.id}` : null, total: sorted.length };
 }
 
 export function parseCursor(s: string | null | undefined): { time: number; id: string } | null {

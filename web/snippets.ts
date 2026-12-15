@@ -3,6 +3,7 @@
 // fields of the person's own ({company}, {time}, …) filled in at insert time: the cursor lands on the first, Tab moves
 // to the next. The rules here are pure and shared with the server (server/snippets.ts checks with `cleanSnippet`);
 // tested in snippets.test.ts. The picker and the page are web/Snippets.tsx.
+import { norm } from "./inboxsearch.ts";
 import { parseAddrs, formatAddr } from "./mailview.ts";
 
 export type Snippet = {
@@ -145,11 +146,11 @@ export function triggerAt(text: string, caret: number): { start: number; query: 
 }
 
 /** How well a snippet fits what is typed (0: not at all): the name's start, a word's start, the name's letters in
- *  order (fuzzy, like "fu" for "follow-up"), then the text. */
+ *  order (fuzzy, like "fu" for "follow-up"), then the text. Case and accents do not count. */
 export function scoreSnippet(s: Pick<Snippet, "name" | "body" | "subject">, q: string): number {
-  const query = q.trim().toLowerCase();
+  const query = norm(q).trim();
   if (!query) return 1;
-  const name = s.name.toLowerCase();
+  const name = norm(s.name);
   if (name === query) return 100;
   if (name.startsWith(query)) return 80;
   if (name.split(/[\s_.,:;/-]+/).some((w) => w.startsWith(query))) return 60;
@@ -167,7 +168,7 @@ export function scoreSnippet(s: Pick<Snippet, "name" | "body" | "subject">, q: s
     at = i;
   }
   if (at >= 0) return Math.max(21, 40 - gaps);
-  if (`${s.subject ?? ""}\n${s.body}`.toLowerCase().includes(query)) return 10;
+  if (norm(`${s.subject ?? ""}\n${s.body}`).includes(query)) return 10;
   return 0;
 }
 

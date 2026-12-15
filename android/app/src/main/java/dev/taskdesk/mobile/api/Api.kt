@@ -326,7 +326,10 @@ class Api(private val pairing: Pairing) {
         json.decodeFromString(ListSerializer(AccountUsage.serializer()), sendRaw(if (refresh) "/api/accounts?refresh=1" else "/api/accounts", "GET", null, slow = refresh))
     /** Adding a Claude account on a shared server (accounts.ts `startAddAccount`, the web's AddAccount in Team.tsx):
      *  start with its email, ask for the state until Claude's sign-in link is there, then send the code that page shows. */
-    suspend fun addAccount(email: String): AddAccountFlow = json.decodeFromString(AddAccountFlow.serializer(), send("/api/accounts/add", "POST", mapOf("email" to email)))
+    suspend fun addAccount(email: String): AddAccountFlow = addAccount(mapOf("email" to email))
+    /** The same with the web's whole body: `email`, or `account` (sign an account here in again), and `connectors` (a full
+     *  login that brings the person's claude.ai connectors). */
+    suspend fun addAccount(body: Map<String, Any?>): AddAccountFlow = json.decodeFromString(AddAccountFlow.serializer(), send("/api/accounts/add", "POST", body))
     suspend fun addAccountStatus(id: String): AddAccountFlow = json.decodeFromString(AddAccountFlow.serializer(), send("/api/accounts/add/${enc(id)}", "POST", emptyMap()))
     suspend fun addAccountCode(id: String, code: String): AddAccountFlow =
         json.decodeFromString(AddAccountFlow.serializer(), sendRaw("/api/accounts/add/${enc(id)}/code", "POST", encode(mapOf("code" to code)).toString().toRequestBody(JSON_TYPE), slow = true))
@@ -390,6 +393,20 @@ class Api(private val pairing: Pairing) {
     /** Settings › Voice: the person's languages, words and snippets (GET /api/speech/prefs), saved with POST /api/speech/prefs. */
     suspend fun speech(): SpeechState = json.decodeFromString(SpeechState.serializer(), send("/api/speech/prefs"))
     suspend fun saveSpeech(patch: Map<String, Any?>): SpeechPrefs = json.decodeFromString(SpeechSaved.serializer(), send("/api/speech/prefs", "POST", patch)).prefs
+    /** Settings › Voice as the web shows it (GET /api/speech): engines, models, cloud services, clean-up models. */
+    suspend fun speechStatus(): SpeechStatus = json.decodeFromString(SpeechStatus.serializer(), send("/api/speech"))
+    /** Speech goes to this local model; the server downloads it when it is not there yet (an admin's pick on a shared server). */
+    suspend fun useSpeechModel(id: String) { send("/api/speech/models/" + java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20") + "/use", "POST", emptyMap()) }
+    /** The person's own key for a cloud speech service: the server tries it with one second of quiet audio and keeps it only
+     *  when the service takes it (422 with the reason); an empty value removes it. The key goes only into this call: the
+     *  app never keeps, shows or logs it. Whether a key is saved now. */
+    suspend fun setSpeechKey(provider: String, value: String, url: String?): Boolean {
+        val body = buildMap<String, Any?> { put("provider", provider); put("value", value); if (!url.isNullOrBlank()) put("url", url) }
+        return json.parseToJsonElement(sendRaw("/api/speech/key", "POST", encode(body).toString().toRequestBody(JSON_TYPE), slow = true)).jsonObject["hasKey"]?.jsonPrimitive?.booleanOrNull == true
+    }
+    /** A test recording (16 kHz mono WAV) through the person's speech engine and clean-up, with the timings. */
+    suspend fun speechTest(wav: ByteArray): SpeechTestResult =
+        json.decodeFromString(SpeechTestResult.serializer(), sendRaw("/api/speech/test", "POST", wav.toRequestBody(WAV), slow = true))
     suspend fun setLanguage(code: String) { send("/api/settings/language", "POST", mapOf("language" to code)) }
 
     suspend fun setTimeZone(timeZone: String) { send("/api/settings/time-zone", "POST", mapOf("timeZone" to timeZone)) }

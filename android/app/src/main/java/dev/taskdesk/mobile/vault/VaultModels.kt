@@ -132,17 +132,20 @@ data class MacPage(
         val ms: Double = 0.0,
         val error: String? = null,
     )
+    /** `primary`: the default computer (agents use it when they name none); `host`: its name while it is connected. */
     @Serializable data class Paired(
         val id: String = "",
         val platform: String? = null,
         val name: String? = null,
         val hostName: String? = null,
+        val host: String? = null,
         val online: Boolean? = null,
+        val primary: Boolean? = null,
         /** Its caps and its own install's update channel (a Mac's service, the desktop app on Windows and Linux). */
         val info: Info? = null,
     ) {
         @Serializable data class Info(val caps: List<String>? = null, val channel: String? = null)
-        val label: String get() = hostName ?: name ?: dev.taskdesk.mobile.tr("A computer")
+        val label: String get() = host?.takeIf { it.isNotBlank() } ?: hostName?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() } ?: dev.taskdesk.mobile.tr("A computer")
         /** Update settings › Your computers: only a connected computer whose Taskdesk knows the call. */
         val canSwitchChannel: Boolean get() = online == true && info?.caps?.contains("update-channel") == true
     }
@@ -252,6 +255,13 @@ data class LoginGrant(
  *  Computer guard (its signed Touch ID helper). */
 object ComputerCheck {
     fun hasGuard(platform: String?): Boolean = (platform ?: "mac") == "mac"
+    /** The computer's word by its platform (web/device.ts computerName): "Mac", "PC", "Linux computer", else "computer". */
+    fun word(platform: String?): String = when (platform) {
+        "mac" -> tr("Mac")
+        "windows" -> tr("PC")
+        "linux" -> tr("Linux computer")
+        else -> tr("computer")
+    }
     fun name(platform: String?, presence: String?): String = when (platform ?: "mac") {
         "windows" -> if (presence == "hello") "Windows Hello" else if (presence == "dialog") tr("a confirmation in the desktop app") else tr("Windows Hello or a confirmation in the desktop app") // i18n-ignore: a product name
         "linux" -> tr("a confirmation in the desktop app")

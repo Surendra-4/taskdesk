@@ -2,11 +2,12 @@
 // The local change stays on top of the service's list until the service shows it (or after 15 s, or when the call fails).
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isViewOnly, VIEW_ONLY, type ChatEvent, type Task, type VoiceMeta } from "./api.ts";
+import { chatOf, useChats } from "./eventstore.ts";
 import { afterPrevious } from "./sendorder.ts";
 import { isMultiplayer, myId } from "./team.ts";
 import { isEcho, isLost, settle, type PendingMsg, type SendState } from "./unsent.ts";
 
-export type TaskPatch = Partial<Pick<Task, "status" | "pending" | "remindAt" | "busy" | "title" | "workflow" | "archivedAt">> & { deleted?: true };
+export type TaskPatch = Partial<Pick<Task, "status" | "pending" | "remindAt" | "busy" | "title" | "workflow" | "archivedAt" | "bot">> & { deleted?: true };
 type Local = { patch: TaskPatch; at: number; seq: number };
 
 const KEEP_MS = 15_000;
@@ -159,21 +160,36 @@ export class KeptUnsent extends Error {
 
 const empty = (l: LocalChat) => !l.msgs.length && !Object.keys(l.patches).length;
 
+/** A chat with my changes on top: changed cards and my messages not in the service's copy yet. */
+function withLocal(evs: ChatEvent[], l: LocalChat): ChatEvent[] {
+  const patched = Object.keys(l.patches).length
+    ? evs.map((e) => {
+        const p = l.patches[e.id];
+        return p && Date.now() - p.at <= KEEP_MS ? ({ ...e, ...p.patch } as ChatEvent) : e;
+      })
+    : evs;
+  return l.msgs.length ? [...patched, ...l.msgs.map((m) => (m.state === "sending" ? m.ev : { ...m.ev, sendState: m.state }))] : patched;
+}
+
 /**
  * A message I send shows in the chat at once (marked `local` until the service has it); a change I make to a card
  * (answered, a to-do ticked) shows at once too. The service's events replace them as they come. A message whose call
  * did not get through (network, timeout, the service restarting) stays as "Not sent" with Retry; a refusal of the
  * service takes it back. A send whose answer got lost but whose event came counts as sent (unsent.ts `settle`).
  * `keep`: text of messages still not sent when the page goes (a reload): back into the reply box, never lost.
+ *
+ * The chats live in web/eventstore.ts. `events` holds only the chats of `watch` (the ones the app shows) and of the
+ * tasks with local changes, so a live event of another task draws nothing; `eventsOf` reads any chat with my changes.
  */
-export function useOptimisticEvents(server: Record<string, ChatEvent[]>, keep?: (taskId: string, text: string) => void) {
+export function useOptimisticEvents(watch: readonly string[], keep?: (taskId: string, text: string) => void) {
   const [local, setLocal] = useState<Record<string, LocalChat>>({});
+  const watchKey = [...new Set([...watch, ...Object.keys(local)])].sort().join(" ");
+  const ids = useMemo(() => (watchKey ? watchKey.split(" ") : []), [watchKey]);
+  const server = useChats(ids);
   const seq = useRef(0);
   // One task's sends go one after the other (like WhatsApp): a text typed while a voice message or files still
   // upload reaches the service after them, so the chat's order is the order things were sent.
   const chains = useRef(new Map<string, Promise<unknown>>());
-  const serverRef = useRef(server);
-  serverRef.current = server;
   const localRef = useRef(local);
   localRef.current = local;
   // When the last full load of each chat finished (App.tsx loadEvents, after every reconnect).
@@ -187,7 +203,7 @@ export function useOptimisticEvents(server: Record<string, ChatEvent[]>, keep?: 
       const next: Record<string, LocalChat> = {};
       const now = Date.now();
       for (const [id, l] of Object.entries(all)) {
-        const evs = serverRef.current[id] ?? [];
+        const evs = chatOf(id) ?? [];
         const msgs = settle(l.msgs, evs, now, synced[id] ?? null, !isViewOnly()) as LocalMsg[];
         const patches = Object.fromEntries(
           Object.entries(l.patches).filter(([evId, p]) => {
@@ -224,22 +240,21 @@ export function useOptimisticEvents(server: Record<string, ChatEvent[]>, keep?: 
     const out = { ...server };
     for (const [id, l] of Object.entries(local)) {
       const evs = server[id];
-      if (!evs) continue;
-      const patched = Object.keys(l.patches).length
-        ? evs.map((e) => {
-            const p = l.patches[e.id];
-            return p && Date.now() - p.at <= KEEP_MS ? ({ ...e, ...p.patch } as ChatEvent) : e;
-          })
-        : evs;
-      out[id] = l.msgs.length ? [...patched, ...l.msgs.map((m) => (m.state === "sending" ? m.ev : { ...m.ev, sendState: m.state }))] : patched;
+      if (evs) out[id] = withLocal(evs, l);
     }
     return out;
   }, [server, local]);
+  /** Any loaded chat with my changes on top (not only the watched ones), read at the moment of the call. */
+  const eventsOf = useCallback((taskId: string): ChatEvent[] | undefined => {
+    const evs = chatOf(taskId);
+    const l = localRef.current[taskId];
+    return evs && l ? withLocal(evs, l) : evs;
+  }, []);
 
   /** Show a change to one event now, run the call in the background; a failed call takes it back and throws. */
   const patch = useCallback(async <T,>(taskId: string, evId: string, change: Record<string, unknown>, call: () => Promise<T>): Promise<T> => {
     if (isViewOnly()) throw new Error(VIEW_ONLY);
-    const ev = serverRef.current[taskId]?.find((e) => e.id === evId);
+    const ev = chatOf(taskId)?.find((e) => e.id === evId);
     const mine = ++seq.current;
     if (ev)
       setLocal((all) => {
@@ -312,7 +327,7 @@ export function useOptimisticEvents(server: Record<string, ChatEvent[]>, keep?: 
       const withAnswer = askId ? () => patch(taskId, askId, { answered: true }, call) : call;
       const msg: LocalMsg = {
         ev: localMessage(id, text, mode, voice, isMultiplayer() ? myId() : null),
-        seen: new Set((serverRef.current[taskId] ?? []).map((e) => e.id)),
+        seen: new Set((chatOf(taskId) ?? []).map((e) => e.id)),
         state: "sending",
         at: Date.now(),
         call: withAnswer,
@@ -353,5 +368,5 @@ export function useOptimisticEvents(server: Record<string, ChatEvent[]>, keep?: 
   /** A full load of the task's chat finished (App.tsx): sent messages it does not show are settled. */
   const loaded = useCallback((taskId: string) => setSynced((s) => ({ ...s, [taskId]: Date.now() })), []);
 
-  return { events, send, patch, retry, discard, loaded, forget };
+  return { events, eventsOf, send, patch, retry, discard, loaded, forget };
 }

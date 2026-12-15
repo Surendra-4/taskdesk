@@ -41,21 +41,22 @@ export type AcpProcess = AcpChild & { exitCode: number | null; signalCode: NodeJ
  * Starts the agent's ACP server: as `person` through the wrapper (shared server; the wrapper sets its env and starts
  * its pinned file), else as this user with the service's keys left out. `args` default to the spec's.
  */
-export function acpSpawn(spec: AcpAgentSpec, person: string | null | undefined, o: { cwd?: string; unit?: string; args?: string[]; env?: Record<string, string>; relay?: boolean } = {}): AcpProcess {
+export function acpSpawn(spec: AcpAgentSpec, person: string | null | undefined, o: { cwd?: string; unit?: string; args?: string[]; env?: Record<string, string>; zone?: Record<string, string>; relay?: boolean } = {}): AcpProcess {
   const args = o.args ?? spec.args;
   if (perPerson()) {
     const who = person ? getPerson(person) : undefined;
     if (!who) throw new Error('No person to run as.');
     // A turn under the relay (runner.ts acpFlavor): the agent outlives a restart of the service.
-    if (o.relay && o.unit) return engineRelay(who, wrapperMode(spec.id), args, { cwd: o.cwd ?? homeOf(who.linuxUser), unit: o.unit, ...(o.env ? { secrets: o.env } : {}) }) as unknown as AcpProcess;
+    if (o.relay && o.unit) return engineRelay(who, wrapperMode(spec.id), args, { cwd: o.cwd ?? homeOf(who.linuxUser), unit: o.unit, env: o.zone, ...(o.env ? { secrets: o.env } : {}) }) as unknown as AcpProcess;
     // `o.env`: the person's own key for this agent (providers.ts agentKeyEnv), a secret on stdin, never argv.
-    return runAs(who, wrapperMode(spec.id), args, { cwd: o.cwd ?? homeOf(who.linuxUser), ...(o.unit ? { unit: o.unit } : {}), ...(o.env ? { secrets: o.env } : {}) }) as RunAsChild;
+    return runAs(who, wrapperMode(spec.id), args, { cwd: o.cwd ?? homeOf(who.linuxUser), env: o.zone, ...(o.unit ? { unit: o.unit } : {}), ...(o.env ? { secrets: o.env } : {}) }) as RunAsChild;
   }
   const bin = acpBin(spec);
   if (!bin) throw new Error(notInstalled(spec));
   const base = Object.fromEntries(Object.entries(cleanEnv()).filter(([k]) => !/^ANTHROPIC_|^OPENROUTER_|^CLAUDE_CODE_OAUTH|^OPENAI_/.test(k))) as Record<string, string>;
   // `o.env`: the provider's own API key (KIRO_API_KEY, …; providers.ts agentKeyEnv).
-  const env = { ...base, ...agentEnv(spec, base.PATH ?? ''), ...(o.env ?? {}) };
+  // `o.zone`: the person's TZ for an agent turn (runner.ts sessionZoneEnv, #2864).
+  const env = { ...base, ...agentEnv(spec, base.PATH ?? ''), ...(o.zone ?? {}), ...(o.env ?? {}) };
   return spawn(bin, args, { cwd: o.cwd ?? os.homedir(), env, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 

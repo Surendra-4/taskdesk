@@ -2,6 +2,8 @@
 // task's tool events. One copy for the server (Task.now, server/now.ts) and the web (the steps above the reply box
 // and in the details panel). Pure, tested in plan.test.ts.
 
+import { perList } from './evcache.ts';
+
 export type PlanStatus = 'pending' | 'in_progress' | 'completed';
 /** `at`: when the step last moved on (1, 2, 3, …): taken up, then again when done. Orders the shown list. */
 export type PlanItem = { id: string; content: string; activeForm?: string; status: PlanStatus; at?: number };
@@ -105,6 +107,10 @@ export function planOf(events: readonly PlanEvent[], opts: { stale?: boolean } =
   if (open && !opts.stale && work >= (message ? STALE_AFTER_MESSAGE : STALE_AFTER)) return null;
   return workOrder(plan);
 }
+
+/** `planOf` once per events list, for the web: the chat and the details panel show the same list, which never changes
+ *  in place there (web/evcache.ts). Not for the server, whose stored events are patched in place. */
+export const planOfList = perList((events: readonly PlanEvent[]) => planOf(events));
 
 /** Steps show only when they help: two or more. */
 export const showPlan = (plan: PlanItem[] | null): plan is PlanItem[] => !!plan && plan.length >= 2;

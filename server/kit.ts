@@ -161,6 +161,8 @@ export type GatewayStatus = {
     sealed?: boolean;
     /** A sign-in in the clear at "Asks you": Taskdesk seals it next (connseal.ts sealWaiting). */
     clear?: boolean;
+    /** Its names before a rename while sealed, newest last: Taskdesk moves the seal to this name (connseal.ts). */
+    was?: string[];
     /** Set by Taskdesk (logins.ts withSeal): sealed to devices of which none is linked now. */
     locked?: boolean;
     /** Set by Taskdesk (logins.ts withSeal): its unseal to "Fills at once" waits for an approval on a device. */
@@ -212,6 +214,7 @@ export async function gatewayStatus(person: KitPerson): Promise<GatewayStatus> {
       ...(typeof c.maxAgeDays === 'number' && c.maxAgeDays > 0 ? { maxAgeDays: c.maxAgeDays } : {}),
       ...(c.sealed === true ? { sealed: true } : {}),
       ...(c.clear === true ? { clear: true } : {}),
+      ...(Array.isArray(c.was) ? { was: c.was.filter((n): n is string => typeof n === 'string' && CONNECTOR_NAME.test(n)).slice(-5) } : {}),
     })),
   };
 }

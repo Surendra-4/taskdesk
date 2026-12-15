@@ -92,7 +92,7 @@
 .df-link small svg { width: 11px; height: 11px; }
 .df-track { position: relative; display: block; width: 100%; height: 2px; background: repeating-linear-gradient(90deg, var(--line) 0 4px, transparent 4px 8px); overflow: visible; }
 .df-track i { position: absolute; top: -2px; left: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--live); animation: df-go 2.2s linear infinite; }
-.df-link.both .df-track i:nth-child(2) { animation-name: df-back; animation-delay: 1.1s; background: var(--ink-muted); }
+.df-link.both .df-track i.back { animation-name: df-back; animation-delay: 1.1s; background: var(--ink-muted); }
 .df figcaption { display: flex; align-items: center; justify-content: center; gap: 5px; margin-top: 8px; color: var(--ink-muted); font-size: var(--fs-xs); }
 .df figcaption svg { width: 12px; height: 12px; }
 @keyframes df-go { from { left: 0; opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } to { left: calc(100% - 6px); opacity: 0; } }
@@ -104,7 +104,7 @@
   .df-link { flex-direction: row; justify-content: center; height: 30px; }
   .df-track { width: 2px; height: 22px; background: repeating-linear-gradient(180deg, var(--line) 0 4px, transparent 4px 8px); }
   .df-track i { left: -2px; animation-name: df-down; }
-  .df-link.both .df-track i:nth-child(2) { animation-name: df-up; }
+  .df-link.both .df-track i.back { animation-name: df-up; }
   .df-node { flex-direction: row; justify-content: center; padding: 8px; }
   .df-icons { margin-right: 8px; }
 }

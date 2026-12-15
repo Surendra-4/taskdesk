@@ -82,6 +82,9 @@ test('a quote of the agent\'s own mail is left out, wrapped or not', () => {
     assert.deepEqual(splitMail(`Sí\n\n${head}\n> Frage`, ['Frage']), { text: 'Sí', own: 'Sí', rest: '' }, head);
   // The shape alone is not a quote header: it needs the date and the quote below it.
   assert.equal(splitMail('Ask Ada <ada@example.com>:\n> Which day?').own, 'Ask Ada <ada@example.com>:');
+  // Outlook's original message in another language: its separator by shape (a phrase between dashes), its fields by
+  // shape (a short label and ":"), so the agent's own mail below them is left out as in English.
+  assert.deepEqual(splitMail('Sí, resérvala.\n\n-----Mensaje original-----\nDe: Taskdesk <agent@example.com>\nEnviado: lunes, 7 de diciembre de 2026 22:01\nPara: Ada\nAsunto: Sala\n\nFrage', ['Frage']), { text: 'Sí, resérvala.', own: 'Sí, resérvala.', rest: '' });
   assert.equal(commandOf('stop\nPlease look at the invoice from Bob'), null);
   assert.equal(commandOf('Please stop'), null);
   assert.equal(commandOf(''), null);

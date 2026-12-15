@@ -44,7 +44,9 @@ trap 'rm -rf "$t"; exit 143' TERM INT HUP
 export CLAUDE_CONFIG_DIR="$t" TD_CLAUDE="$c"
 unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
 if [ "$(uname -s)" = Darwin ]; then
-  script -q /dev/null /bin/sh -c 'stty cols 2000 rows 50 2>/dev/null; exec "$TD_CLAUDE" setup-token'
+  # BSD script rejects Node's stdin socket. Give it a pipe without waiting for cat when the command exits.
+  /bin/bash -c 'exec "$@" < <(cat)' sh script -q /dev/null /bin/sh -c 'stty cols 2000 rows 50 2>/dev/null; exec "$TD_CLAUDE" setup-token'
+  exit $?
 else
   SHELL=/bin/sh script -qfec 'stty cols 2000 rows 50 2>/dev/null; exec "$TD_CLAUDE" setup-token' /dev/null
 fi

@@ -113,7 +113,7 @@ export const AUTO_DEFAULT: AutoDraft = { on: false };
 
 /** `agent`: from before the sync in code (an agent task filled the Inbox); read nowhere any more. `manager`: the Inbox
  *  manager's task; `managerBatch`: the conversations its current round works on. */
-export type InboxData = { /** 2: conversations from before the Inbox manager are marked looked at (server/inbox.ts). */ v?: number; agent?: string; manager?: string; managerBatch?: string[]; sources: InboxSource[]; threads: InboxThread[]; auto?: AutoDraft; /** The person's sorting rules (Channels and style). */ rules?: string; /** The person's split inbox tabs (inboxsplits.ts); none: the defaults. */ splits?: import("./inboxsplits.ts").InboxSplit[] };
+export type InboxData = { /** 2: conversations from before the Inbox manager are marked looked at (server/inbox.ts). */ v?: number; agent?: string; manager?: string; managerBatch?: string[]; sources: InboxSource[]; threads: InboxThread[]; auto?: AutoDraft; /** The person's sorting rules (Channels and style). */ rules?: string };
 
 /** The cheaper model of a provider for drafts: Sonnet on Claude, a mini/flash/haiku-class model elsewhere, else the
  *  provider's first model. `cheapOpen` is OpenRouter's current cheap open model (openmodels.ts). */

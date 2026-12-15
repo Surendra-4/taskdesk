@@ -56,8 +56,16 @@ export function vendorOrder<S extends Section>(sections: S[]): S[] {
 /** The text a list shows while no AI provider is set up: every provider named, none first. */
 export const NO_PROVIDER = 'No AI provider yet. Add one: Claude, Google Antigravity, OpenAI Codex, OpenRouter, Ollama, LM Studio or any endpoint.';
 
-/** A plan window as the usage bar shows it: `name` "5 h", "day", "week" or "month", with the model group when flattened. */
-export type Win = { name: string; pct: number; resetsAt: number | null };
+/** Minutes until a reset as a bar shows it: "2h 10m", "2h", "45m". */
+export const minutesText = (mins: number) => {
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${h ? `${h}h` : ''}${h && m ? ' ' : ''}${m || !h ? `${m}m` : ''}`;
+};
+
+/** A plan window as the usage bar shows it: `name` "5 h", "day", "week" or "month", with the model group when flattened;
+ *  `long` for a week or month window (the second bar of LimitBars), short ones (5 h, day) are the first. */
+export type Win = { name: string; pct: number; resetsAt: number | null; long?: boolean };
 
 /** One model group's usage windows (e.g. Antigravity's Gemini vs Claude and GPT), with whether it is at its limit. */
 export type UsageGroup = { group: string; wins: Win[]; limited: boolean; limitedUntil: number | null };
@@ -70,7 +78,7 @@ export const windowLabel = (w: ProviderUsageWindow['window']) => WINDOW_LABELS[w
 export function providerWins(usage: ProviderStatus['usage']): Win[] {
   if (!usage?.length) return [];
   const groups = new Set(usage.map((u) => u.group)).size;
-  return usage.map((u) => ({ name: `${groups > 1 ? `${u.group} ` : ''}${windowLabel(u.window)}`, pct: u.pct, resetsAt: u.resetsAt }));
+  return usage.map((u) => ({ name: `${groups > 1 ? `${u.group} ` : ''}${windowLabel(u.window)}`, pct: u.pct, resetsAt: u.resetsAt, long: u.window === 'week' || u.window === 'month' }));
 }
 
 /** The provider's usage grouped by model group (preserving order), each with its limit state and reset time. */

@@ -1,5 +1,6 @@
 // The phone's allowlist (mobile.ts `allowed`): the limit row may switch the account and start a re-login, and the
-// usage page may add a Claude account; nothing else of the accounts API (sharing, order, deleting, tokens).
+// AI providers page may add a Claude account and use its menu as on the web (check, cap, sharing, remove, order);
+// nothing else of the accounts API (tokens, the terminal login, env imports).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -19,23 +20,33 @@ test('the phone may add a Claude account: start, state, code, cancel', () => {
   assert.equal(ok('POST', '/api/accounts/add/flow-1/cancel'), true);
 });
 
+test("the phone may use a Claude account's menu: check again, usage cap, sharing, remove, the order", () => {
+  assert.equal(ok('POST', '/api/accounts/order'), true);
+  for (const what of ['check', 'cap', 'sharing', 'delete']) {
+    assert.equal(ok('POST', `/api/accounts/acct-1/${what}`), true, what);
+    assert.equal(ok('GET', `/api/accounts/acct-1/${what}`), false, `GET ${what}`);
+  }
+  // A single computer's accounts are named by their email (routes/accounts.ts removeAccountLocal).
+  assert.equal(ok('POST', '/api/accounts/me%40example.com/delete'), true);
+  assert.equal(ok('POST', '/api/providers/codex/sharing'), true);
+  assert.equal(ok('GET', '/api/providers/codex/sharing'), false);
+});
+
 test('the rest of the accounts API stays off the phone', () => {
   for (const [m, p] of [
     ['GET', '/api/accounts/switch'],
     ['GET', '/api/accounts/acct-1/relogin'],
     ['POST', '/api/accounts'],
     ['POST', '/api/accounts/login'],
-    ['POST', '/api/accounts/order'],
     ['GET', '/api/accounts/add'],
     ['GET', '/api/accounts/add/x'],
     ['POST', '/api/accounts/add/x/other'],
     ['POST', '/api/accounts/add/x/code/y'],
-    ['POST', '/api/accounts/acct-1/check'],
-    ['POST', '/api/accounts/acct-1/sharing'],
-    ['POST', '/api/accounts/acct-1/delete'],
     ['POST', '/api/accounts/acct-1/env-removed'],
     ['POST', '/api/accounts/switch/x'],
     ['POST', '/api/accounts/acct-1/relogin/x'],
+    ['POST', '/api/accounts/acct-1/cap/x'],
+    ['GET', '/api/accounts/order'],
     ['POST', '/api/account'],
   ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
 });
@@ -59,13 +70,24 @@ test('the phone reads and changes the personal switches, dictation choices and p
   assert.equal(ok('POST', '/api/settings/personal/x'), false);
   assert.equal(ok('GET', '/api/speech/prefs'), true);
   assert.equal(ok('POST', '/api/speech/prefs'), true);
-  for (const p of ['/api/speech', '/api/speech/machine', '/api/speech/key', '/api/speech/test', '/api/speech/prefs/x', '/api/speech/models/x/download']) {
+  for (const p of ['/api/speech/machine', '/api/speech/learn', '/api/speech/openrouter-models', '/api/speech/prefs/x', '/api/speech/models/x/download', '/api/speech/models/x/cancel', '/api/speech/models/x/delete', '/api/speech/models/x', '/api/speech/models/x/use/y', '/api/speech/key/x', '/api/speech/test/x']) {
     assert.equal(ok('GET', p), false, `GET ${p}`);
     assert.equal(ok('POST', p), false, `POST ${p}`);
   }
   assert.equal(ok('GET', '/api/profile-picture'), true);
   assert.equal(ok('POST', '/api/profile-picture'), true);
   assert.equal(ok('DELETE', '/api/profile-picture'), false);
+});
+
+test('Settings › Voice on the phone: the status, using a local model, the cloud key and a test recording, as on the web', () => {
+  assert.equal(ok('GET', '/api/speech'), true);
+  assert.equal(ok('POST', '/api/speech'), false);
+  assert.equal(ok('POST', '/api/speech/models/parakeet-v3/use'), true);
+  assert.equal(ok('GET', '/api/speech/models/parakeet-v3/use'), false);
+  assert.equal(ok('POST', '/api/speech/key'), true);
+  assert.equal(ok('GET', '/api/speech/key'), false);
+  assert.equal(ok('POST', '/api/speech/test'), true);
+  assert.equal(ok('GET', '/api/speech/test'), false);
 });
 
 test('the phone may read and save the favourite models, not the other settings', () => {
@@ -96,6 +118,25 @@ test('the phone starts a task that waits for room and says the computer closes',
   assert.equal(ok('POST', '/api/tasks/t1/start-now'), true);
   assert.equal(ok('GET', '/api/tasks/t1/start-now'), false);
   assert.equal(ok('POST', '/api/mac/closing'), true);
+});
+
+test('Your computer on the phone: every computer, Make default, Forget, and asking the computer about its guard', () => {
+  assert.equal(ok('GET', '/api/mac'), true);
+  assert.equal(ok('POST', '/api/mac/primary'), true);
+  assert.equal(ok('POST', '/api/mac/unpair'), true);
+  // These only ask the computer: it switches its guard or forgets the phone after its own Touch ID (macguard.ts).
+  assert.equal(ok('POST', '/api/mac/guard'), true);
+  assert.equal(ok('POST', '/api/mac/guard/forget'), true);
+  for (const [m, p] of [
+    ['GET', '/api/mac/primary'],
+    ['GET', '/api/mac/unpair'],
+    ['GET', '/api/mac/guard'],
+    ['GET', '/api/mac/guard/forget'],
+    ['POST', '/api/mac/guard/off'],
+    ['POST', '/api/mac/guard/forget/x'],
+    ['POST', '/api/mac/rename'],
+    ['POST', '/api/mac/unpair/x'],
+  ]) assert.equal(ok(m, p), false, `${m} ${p}`);
 });
 
 test('the phone reads providers, adds one (the route lets only an admin add more than a default) and sets a key', () => {
@@ -194,14 +235,28 @@ test('phone builds in the stores can still reach their core routes', () => {
   ]) assert.equal(ok(method, path), true, `${method} ${path}`);
 });
 
-test('the phone may read the brief of a Connect, nothing else of the connectors API', () => {
-  assert.equal(ok('GET', '/api/connectors/prompt'), true);
+test('the phone may read the brief of a Connect, list, search, add and remove connectors and set them per folder, nothing else of the connectors API', () => {
+  for (const [m, p] of [
+    ['GET', '/api/connectors'],
+    ['POST', '/api/connectors'],
+    ['GET', '/api/connectors/prompt'],
+    ['GET', '/api/connectors/list'],
+    ['GET', '/api/connectors/search'],
+    ['POST', '/api/connectors/add'],
+    ['POST', '/api/connectors/remove'],
+  ]) assert.equal(ok(m, p), true, `${m} ${p}`);
   for (const [m, p] of [
     ['POST', '/api/connectors/prompt'],
-    ['GET', '/api/connectors'],
-    ['POST', '/api/connectors/add'],
+    ['DELETE', '/api/connectors'],
+    ['GET', '/api/connectors/add'],
+    ['POST', '/api/connectors/list'],
+    ['GET', '/api/connectors/remove'],
     ['GET', '/api/connectors/keys'],
+    ['POST', '/api/connectors/keys'],
+    ['POST', '/api/connectors/login'],
+    ['GET', '/api/connectors/status'],
     ['GET', '/api/connectors/prompt/x'],
+    ['POST', '/api/connectors/add/x'],
   ]) assert.equal(ok(m, p), false, `${m} ${p}`);
 });
 
@@ -407,4 +462,28 @@ test('an export file for Import may be as large as the import route reads; other
 test('Settings parity: the phone sets a connected computer up for the vaults', () => {
   assert.equal(ok('POST', '/api/site-logins/computer'), true);
   assert.equal(ok('GET', '/api/site-logins/computer'), false);
+});
+
+test('the phone may sign a Microsoft account in again with a code: start it, read its code; nothing else of it', () => {
+  assert.equal(ok('POST', '/api/logins/device'), true);
+  assert.equal(ok('GET', '/api/logins/device/ab12cd34'), true);
+  for (const [m, p] of [
+    ['GET', '/api/logins/device'],
+    ['POST', '/api/logins/device/ab12cd34'],
+    ['DELETE', '/api/logins/device/ab12cd34'],
+    ['GET', '/api/logins/login/ab12cd34'],
+    ['GET', '/api/logins/device/ab12cd34/x'],
+  ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
+});
+
+test('the phone may check a connector and set its level (the route refuses agents); nothing else of logins', () => {
+  assert.equal(ok('POST', '/api/logins/check'), true);
+  assert.equal(ok('POST', '/api/logins/level'), true);
+  for (const [m, p] of [
+    ['GET', '/api/logins/level'],
+    ['GET', '/api/logins/check'],
+    ['POST', '/api/logins/level/x'],
+    ['POST', '/api/logins/finish'],
+    ['GET', '/api/logins/redirect'],
+  ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
 });

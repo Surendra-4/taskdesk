@@ -158,6 +158,13 @@ const calls = {
     ipcRenderer.on('oauth-callback:done', on);
     return () => ipcRenderer.removeListener('oauth-callback:done', on);
   },
+  // A download of this window was saved into the Downloads folder (main.cjs hookDownloads, downloads.cjs; never the
+  // system's Save dialog): { state: 'completed' | 'cancelled' | 'interrupted', name, folder }.
+  onDownloadDone: (cb) => {
+    const on = (_e, r) => cb(r);
+    ipcRenderer.on('download:done', on);
+    return () => ipcRenderer.removeListener('download:done', on);
+  },
   // The page's language (web/i18n.ts, at start and on every change): the app's menus and dialogs follow it (i18n.cjs).
   setLanguage: (lang) => ipcRenderer.send('app:lang', String(lang)),
   // The person's own keys (web/keymap.ts, Settings › Keybindings): the menu's accelerators follow them.

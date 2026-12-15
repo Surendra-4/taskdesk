@@ -2,9 +2,10 @@
 // the loop's own tool calls. Claude Code runs the command hooks of the person's and the project's settings (the kit's
 // no-ai-attribution, pinned-installs, merge-needs-green, private-scan, … from `taskdesk setup`); the loop runs the
 // same commands the same way: the call as JSON on stdin, exit 2 (or a JSON "deny"/"block" answer) refuses it with the
-// hook's text. On top, a Bot's level is always checked in process (`levelBlock`, the rule merge-needs-green runs as a
-// hook), so a Bot below level 2 or 3 never merges or deploys, also without the team profile. And on a server the
-// heavy-job slots wrap a heavy Bash command (heavy.ts), as for Claude Code. Tests: agentloop.test.ts.
+// hook's text; "ask"/"defer" refuse it too, since nobody can answer during a loop turn. On top, a Bot's level is
+// always checked in process (`levelBlock`, the rule merge-needs-green runs as a hook), so a Bot below level 2 or 3
+// never merges or deploys, also without the team profile. And on a server the heavy-job slots wrap a heavy Bash
+// command (heavy.ts), as for Claude Code. Tests: agentloop.test.ts.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,8 +17,8 @@ export type GuardAnswer = { block?: string; input?: Record<string, unknown> } | 
 
 type SettingsHooks = { hooks?: Record<string, { matcher?: string; hooks?: { type?: string; command?: string; timeout?: number }[] }[]> };
 
-/** The PreToolUse command hooks to run in `cwd`: the person's settings, then the project's (from the
- *  repository root up to `cwd`: .taskdesk/settings.json and .claude/settings.json + settings.local.json). */
+/** The PreToolUse command hooks to run in `cwd`: the person's settings, then the project's (from `cwd` up to the
+ *  repository root: .taskdesk/ and .claude/ settings.json + settings.local.json); a hook found twice runs once. */
 export function preToolHooks(cwd: string, home = os.homedir()): HookEntry[] {
   const files = [path.join(home, '.taskdesk', 'settings.json'), path.join(home, '.claude', 'settings.json')];
   for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
@@ -83,7 +84,11 @@ export function runHook(h: HookEntry, payload: Record<string, unknown>, o: { cwd
       if (code === 0) {
         try {
           const j = JSON.parse(out) as { decision?: string; reason?: string; hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string; updatedInput?: unknown } };
-          if (j.hookSpecificOutput?.permissionDecision === 'deny') return done({ block: j.hookSpecificOutput.permissionDecisionReason || 'Blocked by a hook.' });
+          const d = j.hookSpecificOutput?.permissionDecision;
+          const why = j.hookSpecificOutput?.permissionDecisionReason;
+          if (d === 'deny') return done({ block: why || 'Blocked by a hook.' });
+          // "ask"/"defer": nobody can answer in the middle of a loop turn, so the call is refused like "deny".
+          if (d === 'ask' || d === 'defer') return done({ block: `Refused: a hook wants the person's OK first${why ? ` (${why})` : ''}, and nobody can answer during this turn. Ask the person in your reply instead.` });
           if (j.decision === 'block') return done({ block: j.reason || 'Blocked by a hook.' });
           // The hook rewrote the call (a wrapper around a command, a path made safe): it runs as the hook says.
           const u = j.hookSpecificOutput?.updatedInput;
@@ -129,6 +134,8 @@ export function loopGuard(o: { cwd: string; env: Record<string, string>; session
     let changed = false;
     for (const h of hooks) {
       if (!matches(h.matcher, tool)) continue;
+      // Stop during an earlier hook: the abort listener of a hook started now would never fire.
+      if (o.signal?.aborted) return { block: 'Stopped.' };
       const answer = await runHook(h, { session_id: o.sessionId, cwd: o.cwd, hook_event_name: 'PreToolUse', tool_name: tool, tool_input: current }, o);
       if (answer?.block) return { block: answer.block };
       if (answer?.input) (current = answer.input), (changed = true);

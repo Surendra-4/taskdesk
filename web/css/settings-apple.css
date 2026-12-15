@@ -109,7 +109,9 @@
 .settings .pcard .pcard-pick > .pcard-keys, .settings .pcard .acct-checked { display: none; }
 .settings .pcard .acct-note { font-size: var(--fs-xs); color: var(--ink-faint); text-align: right; }
 .settings .pcard .ubar { gap: 3px; font-size: var(--fs-xs); }
-.settings .pcard .ubar-top > span + span { display: none; }
+.settings .pcard .ubar-top > span:not(:first-child) { display: none; }
+.settings .pcard .ubar-top { flex-wrap: nowrap; }
+.settings .pcard .ubar-top > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .settings .pcard .pcard-menu { top: 50%; transform: translateY(-50%); }
 /* A narrow card (a small window, the phone, Settings beside a sidebar) stacks the usage under the name: by the card's
    own width, not the window's, so the name never shrinks to "c…". */

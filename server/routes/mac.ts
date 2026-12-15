@@ -42,6 +42,9 @@ export function register(router: Router) {
       // (an agent could otherwise pair a machine it controls as "your computer").
       const agent = ctx.actor.kind === 'agent' || !!ctx.via;
       if (agent && ((parts[2] === 'pairing' && body.allow === true) || (parts[2] === 'auto' && body.on === true))) return json(res, 403, { error: 'Only the person can do this, in Settings › Your computer.' });
+      // Turning the guard off and forgetting the phone weaken it: an agent never even asks the computer for them (the
+      // computer's Touch ID would still decide, but a dialog an agent raised must not be what the person confirms).
+      if (agent && parts[2] === 'guard' && (body.on === false || parts[3] === 'forget')) return json(res, 403, { error: 'Only the person can do this, in Settings › Your computer.' });
       if (parts[2] === 'pairing') {
         answerPairing(ctx.person, body.allow === true, typeof body.mac === 'string' ? body.mac : undefined);
         return json(res, 200, macStatus(ctx.person));

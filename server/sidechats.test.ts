@@ -37,6 +37,20 @@ test('the person opens an empty side chat: same folder, it waits for the first m
   assert.match(s.notes?.[0] ?? '', new RegExp(`side chat of the task .*${main.id}`));
 });
 
+test("a side chat's agent gets the main chat's conversation as context; the side chat starts empty", async () => {
+  const main = newTask();
+  store.addEvent(main.id, { kind: 'user', text: 'Build the login page with passkeys' } as never);
+  store.addEvent(main.id, { kind: 'assistant', text: 'The login page is in web/Login.tsx now.' } as never);
+  const r = await callApi(LOCAL_CTX, 'POST', `/api/tasks/${main.id}/side`, {});
+  const id = (r.body as { newTaskId: string }).newTaskId;
+  const note = store.getTask(id)!.notes?.[0] ?? '';
+  assert.match(note, /The main chat so far/);
+  assert.match(note, /Build the login page with passkeys/);
+  assert.match(note, /web\/Login\.tsx/);
+  assert.match(note, /Do only this side chat's part/);
+  assert.equal(store.getEvents(id).filter((e) => e.kind === 'user' || e.kind === 'assistant').length, 0);
+});
+
 test('a side chat of a side chat belongs to the main task', async () => {
   const main = newTask();
   const a = await callApi(LOCAL_CTX, 'POST', `/api/tasks/${main.id}/side`, { title: 'A' });

@@ -19,6 +19,7 @@ import { canCapture, FrameHost, framePlace, frameShot, frameSrc, frameViewShot, 
 import { attachShot, flashNote, shotName } from "./shot.ts";
 import { AreaSelect, type Rect } from "./AreaSelect.tsx";
 import { pickScript, type Picked } from "./picker.ts";
+import { quietInPage } from "./quiet.ts";
 import { isTyping } from "./typing.ts";
 import { t, useT, useTN } from "./i18n.ts";
 import { previewAddress, previewFailure, restartAsk } from "./previews.ts";
@@ -223,7 +224,18 @@ type WebviewEl = HTMLElement & {
   executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>;
   capturePage: (rect?: { x: number; y: number; width: number; height: number }) => Promise<{ toDataURL: () => string; isEmpty: () => boolean }>;
   focus: () => void;
+  setAudioMuted: (muted: boolean) => void;
 };
+
+/** A hidden pane's webview makes no sound: muted (also Web Audio), its playing media paused, and back on when shown. */
+function quietWebview(wv: WebviewEl, on: boolean) {
+  try {
+    wv.setAudioMuted(on);
+  } catch {
+    // not attached yet: dom-ready runs this again
+  }
+  wv.executeJavaScript(`(${quietInPage.toString()})(${on})`).catch(() => {});
+}
 
 /** The screenshot of a picked element: what is in view of it, with a little room around, as a PNG file. */
 async function shotOf(wv: WebviewEl, p: Picked, n: number): Promise<File | null> {
@@ -301,6 +313,9 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, 
   // not ready; a Reload before then waits (only one) and runs at dom-ready, and the Reload button is off until then.
   const [ready, setReady] = useState(false);
   const pending = useRef(false);
+  // Hidden (another task is open): its page makes no sound (web/quiet.ts). A ref, so a page that loads later hears it.
+  const hiddenRef = useRef(!!hidden);
+  hiddenRef.current = !!hidden;
   const reload = () => {
     if (framed) {
       setLoading(true);
@@ -411,6 +426,7 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, 
         const u = framePlace(preview.url, said);
         if (!u) return;
         setTalks(true);
+        if (hiddenRef.current) h.quiet(true);
         rememberPreview(u, t);
         if (t) setTitle(t.slice(0, 200));
         const hs = hist.current;
@@ -525,6 +541,15 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, 
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [picking]);
+  // Hidden: the page's sound pauses; shown again, it plays on. A page not ready yet hears it when it is (above).
+  const quietWas = useRef(false);
+  useEffect(() => {
+    const on = !!hidden;
+    if (on === quietWas.current) return;
+    quietWas.current = on;
+    if (framed) host.current?.quiet(on);
+    else if (ref.current && ready) quietWebview(ref.current, on);
+  }, [hidden, framed, ready]);
   // Hidden (another task) or another page: the pick ends.
   useEffect(() => {
     if (hidden) pickRef.current.stopPick();
@@ -555,6 +580,7 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, 
     if (!wv) return;
     const onReady = () => {
       setReady(true);
+      if (hiddenRef.current) quietWebview(wv, true);
       if (!pending.current) return;
       pending.current = false;
       try {

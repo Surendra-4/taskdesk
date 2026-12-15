@@ -116,6 +116,16 @@ export async function jsonCached(req: http.IncomingMessage, res: http.ServerResp
   return sendCached(req, res, cachedText(toWire(body)));
 }
 
+/**
+ * Like jsonCached, but the ETag comes from a version the caller knows (a chat's eventsVersion and the query), not from
+ * a hash of the body: an unchanged chat answers 304 before anything is built. A 42 MB chat cost ~150 ms per 304 when
+ * the body was built, serialized and hashed for its ETag.
+ */
+export function jsonVersioned(req: http.IncomingMessage, res: http.ServerResponse, tag: string, make: () => unknown): Promise<true> {
+  const etag = `W/"${tag.replace(/[^\w.:=-]/g, '_')}"`;
+  return sendCached(req, res, { text: '', etag }, () => toWire(make()));
+}
+
 /** A body ready to send: its text, ETag and (made once, when a client first takes gzip) its gzipped bytes. */
 type CachedBody = { text: string; etag: string; gz?: Promise<Buffer> };
 const cachedText = (text: string): CachedBody => ({ text, etag: `W/"${crypto.createHash('sha1').update(text).digest('base64url')}"` });
@@ -124,8 +134,8 @@ const cachedText = (text: string): CachedBody => ({ text, etag: `W/"${crypto.cre
  *  work (the list changes every few seconds then); level 3 takes ~10 ms for a body ~15% bigger. */
 const LIST_GZIP_LEVEL = 3;
 
-async function sendCached(req: http.IncomingMessage, res: http.ServerResponse, body: CachedBody): Promise<true> {
-  const { text, etag } = body;
+async function sendCached(req: http.IncomingMessage, res: http.ServerResponse, body: CachedBody, make?: () => string): Promise<true> {
+  const { etag } = body;
   const head = { 'content-type': 'application/json', etag, 'cache-control': 'private, no-cache', vary: 'accept-encoding' };
   const seen = String(req.headers['if-none-match'] ?? '');
   if (seen && seen.split(/\s*,\s*/).some((t) => t === etag || t === etag.slice(2))) {
@@ -133,6 +143,8 @@ async function sendCached(req: http.IncomingMessage, res: http.ServerResponse, b
     res.end();
     return true;
   }
+  if (make) body.text = make();
+  const { text } = body;
   if (text.length < 1024 || !/\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))) {
     res.writeHead(200, head);
     res.end(text);

@@ -18,6 +18,7 @@ const person = (id: string, name: string, admin: boolean) => ({ id, name, logins
 fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify({ people: [person('ann', 'Ann', false), person('bob', 'Bob', false), person('cid', 'Cid', true)] }));
 
 const store = await import('./store.ts');
+const issues = await import('./issues.ts');
 const { callApi } = await import('./tools.ts');
 const { needsPerson } = await import('../web/view.ts');
 const ctx = (p: string) => ({ person: p, actor: { kind: 'person' as const, person: p } });
@@ -52,6 +53,19 @@ test('the owner offers, the new owner takes it: new owner, folder in their home,
   assert.equal(now.bot!.manager, undefined, 'the manager is the owner');
   assert.equal(needsPerson(now, 'bob'), true);
   assert.equal(needsPerson(now, 'ann'), false);
+});
+
+test('a handed-over Bot brings its done-card to-dos to the new owner', async () => {
+  const t = bot();
+  store.addEvent(t.id, { kind: 'done', summary: 'Done.', links: [], todos: [{ text: 'Sign the form' }] });
+  assert.equal(issues.syncCardTodos(t.id), true);
+  const todo = issues.myTodos('ann', { cards: true }).find((i) => i.card?.task === t.id);
+  assert.ok(todo, 'the to-do starts with the old owner');
+  assert.equal((await offer(ctx('ann'), t.id, 'bob')).status, 200);
+  assert.equal((await take(ctx('bob'), t.id)).status, 200);
+  assert.equal(issues.findIssue('bob', todo.id)?.assignee, 'bob');
+  assert.ok(issues.myTodos('bob', { cards: true }).some((i) => i.id === todo.id), 'the new owner has it');
+  assert.ok(!issues.myTodos('ann', { cards: true }).some((i) => i.id === todo.id), 'the old owner does not');
 });
 
 test('a folder the new owner does not have: their home', async () => {
@@ -116,6 +130,27 @@ test('the open tasks the Bot started go along; archived ones and other people’
   afterTurnHandover(busy.id);
   assert.equal(store.getTask(busy.id)!.owner, 'bob');
   assert.equal(store.getTask(busy.id)!.ownerOffer, null);
+});
+
+test('the tasks the Bot’s workers started go along too', async () => {
+  const t = bot();
+  const cwd = path.join(dir, 'home', 'td-ann', 'Source');
+  const child = store.createTask({ prompt: 'child', cwd, model: 'opus', owner: 'ann', createdBy: { kind: 'agent', taskId: t.id } });
+  const grandchild = store.createTask({ prompt: 'grandchild', cwd, model: 'opus', owner: 'ann', createdBy: { kind: 'agent', taskId: child.id } });
+  const deeper = store.createTask({ prompt: 'deeper', cwd, model: 'opus', owner: 'ann', createdBy: { kind: 'workflow', taskId: grandchild.id } });
+  const other = store.createTask({ prompt: 'bob child', cwd, model: 'opus', owner: 'bob', createdBy: { kind: 'agent', taskId: grandchild.id } });
+  const otherKid = store.createTask({ prompt: 'ann under bob', cwd, model: 'opus', owner: 'ann', createdBy: { kind: 'agent', taskId: other.id } });
+  for (const x of [child, grandchild, deeper]) store.updateTask(x.id, { sessionId: 's' });
+  assert.equal((await offer(ctx('ann'), t.id, 'bob')).status, 200);
+  const r = await take(ctx('bob'), t.id);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal((r.body as { tasks: number }).tasks, 3);
+  for (const x of [child, grandchild, deeper]) {
+    assert.equal(store.getTask(x.id)!.owner, 'bob', x.prompt);
+    assert.equal(store.getTask(x.id)!.sessionId, null, `${x.prompt}: new session`);
+  }
+  assert.equal(store.getTask(other.id)!.owner, 'bob', 'another person’s task stays theirs');
+  assert.equal(store.getTask(otherKid.id)!.owner, 'ann', 'the old owner’s task under it does not move');
 });
 
 test('a Bot taken over while it works moves, with its tasks, when its turn ends', async () => {

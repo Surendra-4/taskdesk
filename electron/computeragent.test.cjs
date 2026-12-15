@@ -96,7 +96,7 @@ test('the local question names the task and the exact command', () => {
   assert.match(t.message, /run a command on this computer/);
   assert.match(t.detail, /Task: Fix the printer/);
   assert.match(t.detail, /Get-Printer/);
-  assert.match(a.confirmText({ task: { id: 't1' }, command: 'claude -p', kind: 'spawn' }).message, /agent session/);
+  assert.match(a.confirmText({ task: { id: 't1' }, command: 'claude -p', kind: 'spawn' }).message, /agent chat/);
   assert.match(a.confirmText({ task: { id: 'mcp' }, command: 'cua-driver mcp', kind: 'spawn' }).message, /use the apps on this computer in the background \(Cua Driver\)/);});
 
 test('the local question stays short: the start of a long command, the rest behind Show the command', () => {

@@ -77,6 +77,46 @@ owners_here() {
   fi
 }
 
+# Headscale's SQLite database: an online dump (sqlite3 .backup, consistent while Headscale writes), checked, into
+# $HS_DUMP. sqlite3 runs as the database's owner, so no -wal/-shm file of root's ends up next to it.
+HS_LIB="${TASKDESK_STATE_ROOT:-}/var/lib/headscale"
+HS_DUMP="${TASKDESK_STATE_ROOT:-}/var/backups/taskdesk/headscale"
+dump_headscale() {
+  local db="$HS_LIB/db.sqlite" tmpd uid gid as=()
+  if ! command -v sqlite3 >/dev/null 2>&1; then
+    echo "taskdesk-backup: sqlite3 is missing, so Headscale's database is not in this backup: sudo apt-get install sqlite3 (or run scripts/server/backup.sh again)" >&2
+    return 1
+  fi
+  uid="$(stat -c %u "$db")"
+  gid="$(stat -c %g "$db")"
+  [ "$uid" = "$EUID" ] || as=(setpriv --reuid="$uid" --regid="$gid" --clear-groups)
+  tmpd="$(mktemp -d)"
+  chown "$uid:$gid" "$tmpd"
+  if "${as[@]+"${as[@]}"}" sqlite3 "$db" ".timeout 20000" ".backup '$tmpd/db.sqlite'" &&
+    [ "$(sqlite3 "$tmpd/db.sqlite" 'PRAGMA quick_check;')" = ok ]; then
+    install -d -m 0700 "$HS_DUMP"
+    mv -f "$tmpd/db.sqlite" "$HS_DUMP/db.sqlite"
+    rm -rf "$tmpd"
+    return 0
+  fi
+  rm -rf "$tmpd"
+  echo "taskdesk-backup: the dump of Headscale's database ($db) failed, so it is not in this backup" >&2
+  return 1
+}
+# After a restore to /: the dump goes back in place of the live database, unless Headscale already runs again.
+put_back_headscale() {
+  [ -f "$HS_DUMP/db.sqlite" ] && [ -d "$HS_LIB" ] || return 0
+  if [ -z "${TASKDESK_STATE_ROOT:-}" ] && systemctl is-active --quiet taskdesk-headscale 2>/dev/null; then
+    echo "taskdesk-backup: taskdesk-headscale runs, so its database stays as it is. To use the backup's: sudo systemctl stop taskdesk-headscale, then sudo taskdesk-backup restore latest / --include $HS_LIB --include $HS_DUMP" >&2
+    return 0
+  fi
+  local u g
+  if id -u headscale >/dev/null 2>&1; then u="$(id -u headscale)" g="$(id -g headscale)"; else u="$(stat -c %u "$HS_LIB")" g="$(stat -c %g "$HS_LIB")"; fi
+  rm -f "$HS_LIB/db.sqlite-wal" "$HS_LIB/db.sqlite-shm"
+  install -m 0600 -o "$u" -g "$g" "$HS_DUMP/db.sqlite" "$HS_LIB/db.sqlite"
+  echo "taskdesk-backup: Headscale's database is back from the backup's dump"
+}
+
 cmd="${1:-run}"
 [ $# -gt 0 ] && shift
 case "$cmd" in
@@ -89,11 +129,25 @@ case "$cmd" in
     else
       set -- /srv/taskdesk/data /etc/taskdesk /home
       [ -d "$SECRETS_DIR" ] && set -- "$@" "$SECRETS_DIR"
+      # State outside those folders, where the server has it: the Taskdesk network (Headscale's database, keys and
+      # certificates, the server's own node) and the other Antigravity sign-ins. TASKDESK_STATE_ROOT: for tests.
+      for dir in /var/lib/headscale /var/lib/taskdesk-mesh /var/lib/taskdesk-accounts; do
+        [ -d "${TASKDESK_STATE_ROOT:-}$dir" ] && set -- "$@" "${TASKDESK_STATE_ROOT:-}$dir"
+      done
     fi
+    # Headscale's database is written while it runs: a copy of the file could be torn. Its consistent dump goes into
+    # $HS_DUMP and is backed up instead of the live file (excluded below); restore puts it back.
+    net_failed=0
+    hs_excl=()
+    for p in "$@"; do
+      [ "$p" = "$HS_LIB" ] && [ -f "$HS_LIB/db.sqlite" ] || continue
+      hs_excl=(--exclude "$HS_LIB/db.sqlite" --exclude "$HS_LIB/db.sqlite-wal" --exclude "$HS_LIB/db.sqlite-shm")
+      if dump_headscale; then set -- "$@" "$HS_DUMP"; else net_failed=1; fi
+    done
     errs="$(mktemp)"
     trap 'rm -f "$errs"' EXIT
     rc=0
-    restic backup --one-file-system --exclude-caches --exclude-file "$EXCLUDES" --tag "$TAG" "$@" 2>"$errs" || rc=$?
+    restic backup --one-file-system --exclude-caches --exclude-file "$EXCLUDES" "${hs_excl[@]+"${hs_excl[@]}"}" --tag "$TAG" "$@" 2>"$errs" || rc=$?
     cat "$errs" >&2
     # restic before 0.18 (Ubuntu 24.04 has 0.16) ends with 3 when a file was deleted while it ran ("error: lstat …: no
     # such file or directory"), though the snapshot is saved: an agent's or the server browser's short-lived files, the
@@ -120,6 +174,10 @@ case "$cmd" in
       # shellcheck disable=SC2086
       restic prune $prune_args || echo "taskdesk-backup: prune failed (the backup itself is fine)" >&2
     fi
+    if [ "$net_failed" = 1 ]; then
+      echo "taskdesk-backup: everything else is backed up, but not the Taskdesk network's database (see above)" >&2
+      exit 1
+    fi
     ;;
   snapshots) restic snapshots "$@" ;;
   check) restic check --read-data-subset=5% "$@" ;;
@@ -130,7 +188,7 @@ case "$cmd" in
     # Anywhere else the files keep the old server's ids: a new target folder is root's only.
     [ "$target" = / ] || [ -e "$target" ] || install -d -m 0700 "$target"
     restic restore "$snap" --target "$target" "$@"
-    if [ "$target" = / ]; then owners_here; fi
+    if [ "$target" = / ]; then owners_here; put_back_headscale; fi
     ;;
   restic) restic "$@" ;;
   *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;

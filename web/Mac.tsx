@@ -12,7 +12,7 @@ import { I } from "./icons.tsx";
 import { CloseButton, Surface, keyAway } from './surface.tsx';
 import { RowMenu, rowMenuOpen } from './RowMenu.tsx';
 import { clientOs, computerName } from "./device.ts";
-import { isTyping } from './typing.ts';
+import { inOverlay, isTyping } from './typing.ts';
 import { Badge, Dot, Notice, Segmented, Skeleton, Switch, Kbd, Shimmer } from "./ui.tsx";
 import { getLang, t, useT, useTN } from './i18n.ts';
 import { buttonClass } from './ui/classes.ts';
@@ -246,7 +246,7 @@ function ChromeBridgeRow({ online }: { online: boolean }) {
     ...(connected && online ? [{ label: tr("Update & reload extension"), run: () => void install() }] : []),
     ...(connected ? [{ label: tr("Reload extension"), run: () => void reloadExt() }] : []),
     { label: tr("Download extension (.zip, developer install)"), run: () => void download() },
-    ...(connected ? [{ label: tr("Disconnect Chrome"), danger: true, confirm: tr("Click again: rotates token and disconnects"), run: () => void disconnect() }] : []),
+    ...(connected ? [{ label: tr("Disconnect Chrome"), danger: true, confirmTitle: tr("Disconnect Chrome?"), confirm: tr("Agents lose the Chrome connection until you connect it again. Its token is replaced."), run: () => void disconnect() }] : []),
   ];
 
   return (
@@ -350,7 +350,7 @@ export function MacLogins() {
         <Badge tone={p.mac ? (missing.length ? "bad" : "ok") : "neutral"}>{tr(p.mac ? (missing.length ? "Not all vaults" : "On this computer") : p.macToAdd ? "Waits for your phone" : "Phone only")}</Badge>
         <RowMenu
           label={tr("Website logins")}
-          items={p.mac ? [{ label: tr("Remove this computer"), danger: true, confirm: tr("Click again: your other devices keep approving"), run: () => void run(async () => (await api.siteLoginsRemoveMac(p.mac?.publicKey), tr("Removed: its copies are gone, your other devices keep approving. Pair again on the phone to add it back."))) }] : []}
+          items={p.mac ? [{ label: tr("Remove this computer"), danger: true, confirmTitle: tr("Remove this computer from website logins?"), confirm: tr("Its copies of your passwords are deleted. Your other devices keep approving."), run: () => void run(async () => (await api.siteLoginsRemoveMac(p.mac?.publicKey), tr("Removed: its copies are gone, your other devices keep approving. Pair again on the phone to add it back."))) }] : []}
         />
         {busy && <Shimmer className="small">{tr("Working…")}</Shimmer>}
       </div>
@@ -580,7 +580,7 @@ function MacGuard({ guard, online }: { guard: MacGuardState | null; online: bool
   };
   const tip = !guard
     ? tr("Its state shows when the computer is connected")
-    : `${guard.on ? tr(guard.paired ? "Nothing runs on the computer for the server without your approval: unlock on the computer or on your paired phone" : "Nothing runs on the computer for the server without your approval: unlock on the computer") : tr("The server runs commands, sessions and tools on the computer without asking you")} · ${tr(guard.paired ? "Phone approvals on" : "Phone approvals off: phone app › Settings › Your computer › Link with your computer")}${guard.unpairQueued ? ` ${tr("(stopping, waits for the computer)")}` : ""}`;
+    : `${guard.on ? tr(guard.paired ? "Nothing runs on the computer for the server without your approval: unlock on the computer or on your paired phone" : "Nothing runs on the computer for the server without your approval: unlock on the computer") : tr("The server runs commands, chats and tools on the computer without asking you")} · ${tr(guard.paired ? "Phone approvals on" : "Phone approvals off: phone app › Settings › Your computer › Link with your computer")}${guard.unpairQueued ? ` ${tr("(stopping, waits for the computer)")}` : ""}`;
   const can = !!guard && online && guard.setOnMac;
   return (
     <div className="mrow" data-tip={tip}>
@@ -642,7 +642,7 @@ export function MacDialog({ onClose, onImport, top, thisComputer }: { onClose: (
   }, []);
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if (keyAway()) return;
+      if (keyAway() || inOverlay(e)) return;
       // An open ⓘ card takes Esc first (it closes only the card).
       if (e.key !== "Escape" || rowMenuOpen() || document.querySelector(".infotip.open")) return;
       e.preventDefault();
@@ -757,7 +757,7 @@ export function MacDialog({ onClose, onImport, top, thisComputer }: { onClose: (
                       label={tr("Computer")}
                       items={[
                         ...(rows.length > 1 && !m.primary ? [{ label: tr("Make default"), run: () => void act(() => api.macPrimary(m.id), {}) }] : []),
-                        { label: tr("Forget this computer"), danger: true, confirm: tr("Click again to forget"), run: () => void act(() => api.macUnpair(m.id), { unpaired: m.id }) },
+                        { label: tr("Forget this computer"), danger: true, confirm: true, run: () => void act(() => api.macUnpair(m.id), { unpaired: m.id }) },
                       ]}
                     />
                   </div>

@@ -42,7 +42,7 @@ test("cronText: what it cannot say plainly stays the cron line", () => {
 });
 
 test("cronText: an uneven schedule is never described as a fixed interval", () => {
-  for (const cron of ["0,5 * * * *", "0,20,50 * * 1-5", "*/45 * * * *", "*/7 8-18 * * 1-5", "0 */5 * * *", "0 9 1 */5 *"]) {
+  for (const cron of ["0,5 * * * *", "0-5 * * * *", "0,20,50 * * 1-5", "*/45 * * * *", "*/7 8-18 * * 1-5", "0 */5 * * *", "0 9 1 */5 *"]) {
     assert.equal(cronText(cron), cron);
     assert.equal(cronText(cron, true), cron);
   }

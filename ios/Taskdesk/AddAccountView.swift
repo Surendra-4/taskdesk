@@ -87,8 +87,10 @@ struct AddAccountsView: View {
                         ForEach(rows) { row in
                             switch row {
                             case .claude:
-                                AddClaudeCard { email in
-                                    note = shared ? tr("{email} added. Everyone's tasks can use it.", ["email": email]) : tr("{email} added. New tasks use it now.", ["email": email])
+                                AddClaudeCard { done in
+                                    let email = done.email
+                                    note = done.connectors ? tr("{email} added. Your tasks now get your claude.ai connectors.", ["email": email])
+                                        : shared ? tr("{email} added. Everyone's tasks can use it.", ["email": email]) : tr("{email} added. New tasks use it now.", ["email": email])
                                     onChange()
                                 }
                             case .key(let p):
@@ -163,12 +165,34 @@ private struct Heading: View {
     }
 }
 
-/// The three steps of the web's AddAccount: email, Claude's sign-in page, the code.
+/// The three steps of the web's AddAccount: email, Claude's sign-in page, the code. `mode`: a new account (its email
+/// first), or one already here signed in again or given a full sign-in for the person's claude.ai connectors (both
+/// start at once, like the web's `again` and `upgrade`).
 struct AddClaudeCard: View {
+    /// What the card does.
+    enum Mode {
+        case add
+        /// Sign this account in again.
+        case again(id: String, name: String)
+        /// A full sign-in that brings the person's claude.ai connectors: their own unshared account becomes the full
+        /// login (`alone`), else they get an account of their own with the same email next to it.
+        case upgrade(id: String, email: String, name: String, alone: Bool)
+    }
+
+    /// The sign-in went through: the account's email and whether it brings the person's claude.ai connectors.
+    struct Done {
+        var email: String
+        var connectors: Bool
+    }
+
     @EnvironmentObject var store: Store
     @Environment(\.openURL) private var openURL
-    let onDone: (String) -> Void
+    var mode: Mode = .add
+    let onDone: (Done) -> Void
     @State private var email = ""
+    /// "Bring my claude.ai connectors" of the add form (a shared server); nil: not touched, then on for everyone but an
+    /// admin (the web's AddAccount: an admin's own form starts off).
+    @State private var connectorsPick: Bool?
     @State private var code = ""
     @State private var flow: AddAccountFlow?
     @State private var busy = false
@@ -177,15 +201,44 @@ struct AddClaudeCard: View {
 
     private var isEmail: Bool { email.trimmingCharacters(in: .whitespaces).range(of: #"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$"#, options: .regularExpression) != nil }
 
+    private var adding: Bool { if case .add = mode { return true }; return false }
+    private var connectors: Bool {
+        switch mode {
+        case .add: return store.multiplayer && (connectorsPick ?? (store.me?.admin != true))
+        case .again: return false
+        case .upgrade: return true
+        }
+    }
+    private var heading: String {
+        switch mode {
+        case .add: return tr("Add a Claude account")
+        case .again(_, let name): return tr("Sign {name} in again", ["name": name])
+        case .upgrade(_, _, let name, _): return tr("Bring claude.ai connectors to {name}", ["name": name])
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(tr("Add a Claude account")).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
-            if flow == nil || flow?.state == "cancelled" {
+            Text(heading).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+            if !adding && (flow == nil || flow?.state == "cancelled") {
+                if busy { Busy(tr("Getting the sign-in link from Claude…")) }
+                else {
+                    Button(action: begin) { Pill(text: tr("Try again"), primary: false) }.buttonStyle(PressableStyle())
+                }
+            } else if flow == nil || flow?.state == "cancelled" {
                 TextField(tr("Email of the Claude account"), text: $email)
                     .textContentType(.emailAddress).keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .submitLabel(.next).onSubmit(start)
                     .padding(10).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
+                if store.multiplayer {
+                    Toggle(isOn: Binding(get: { connectors }, set: { connectorsPick = $0 })) {
+                        Text(tr("Bring my claude.ai connectors")).font(.subheadline).foregroundStyle(Palette.ink)
+                    }
+                    .tint(Palette.ink)
+                    Text(tr("A full sign-in of your own account. Your tasks then use the connectors you connected on claude.ai (Microsoft 365, Google Drive, …), with no new sign-in and no new admin approval. The account stays yours alone."))
+                        .font(.caption).foregroundStyle(Palette.inkFaint).fixedSize(horizontal: false, vertical: true)
+                }
                 Button(action: start) { Pill(text: busy ? tr("Starting…") : tr("Next##step"), primary: true) }
                     .buttonStyle(PressableStyle()).disabled(busy || !isEmail)
             } else if let f = flow {
@@ -210,7 +263,7 @@ struct AddClaudeCard: View {
                     Busy(tr("Checking the code…"))
                 case "failed":
                     Text(f.message?.isEmpty == false ? f.message! : tr("The sign-in did not finish.")).font(.footnote).foregroundStyle(Palette.danger)
-                    Button { flow = nil; code = "" } label: { Pill(text: tr("Try again"), primary: false) }.buttonStyle(PressableStyle())
+                    Button { flow = nil; code = ""; if !adding { begin() } } label: { Pill(text: tr("Try again"), primary: false) }.buttonStyle(PressableStyle())
                 default:
                     EmptyView()
                 }
@@ -220,6 +273,7 @@ struct AddClaudeCard: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .raisedCard()
+        .task { if !adding, flow == nil { begin() } }
         .onDisappear {
             poll?.cancel()
             // Closed halfway: the server's sign-in ends too (as the web's Cancel).
@@ -232,8 +286,29 @@ struct AddClaudeCard: View {
         busy = true
         error = nil
         let value = email.trimmingCharacters(in: .whitespaces)
+        let full = connectors
         Task {
-            do { apply(try await api.addAccount(email: value)) } catch { self.error = error.localizedDescription }
+            do { apply(try await api.addAccount(email: value, connectors: full)) } catch { self.error = error.localizedDescription }
+            busy = false
+        }
+    }
+
+    /// Again and upgrade start at once with the account (the web's `start({account})` / `start({email, connectors})`).
+    private func begin() {
+        guard let api = store.api, !busy else { return }
+        busy = true
+        error = nil
+        let m = mode
+        Task {
+            do {
+                switch m {
+                case .add: break
+                case .again(let id, _): apply(try await api.addAccount(account: id))
+                case .upgrade(let id, let mail, _, let alone):
+                    if alone { apply(try await api.addAccount(account: id, connectors: true)) }
+                    else { apply(try await api.addAccount(email: mail, connectors: true)) }
+                }
+            } catch { self.error = error.localizedDescription }
             busy = false
         }
     }
@@ -260,10 +335,12 @@ struct AddClaudeCard: View {
     private func apply(_ f: AddAccountFlow) {
         withAnimation(.snappy) { flow = f }
         if f.state == "done" {
-            let added = email.trimmingCharacters(in: .whitespaces).lowercased()
+            var added = email.trimmingCharacters(in: .whitespaces).lowercased()
+            if case .upgrade(_, let mail, _, _) = mode { added = mail.lowercased() }
+            let full = connectors
             flow = nil
             email = ""
-            onDone(added)
+            onDone(Done(email: added, connectors: full))
             return
         }
         poll?.cancel()

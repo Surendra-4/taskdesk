@@ -165,7 +165,7 @@ export function SlackPlace({ view, thread }: { view: SlackView; thread: boolean 
   return (
     <div className="sl-place">
       {c.kind === "private" ? <I.lock /> : null}
-      <span>{label}</span>
+      <span className="sl-place-name">{label}</span>
       {thread && <span className="muted">· {tr("Thread")}</span>}
       {view.team?.name && <span className="muted">· {view.team.name}</span>}
     </div>

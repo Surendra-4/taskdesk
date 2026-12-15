@@ -186,14 +186,23 @@ const nothing = new Map<string, number>();
 /**
  * On every read of the person's connectors (logins.ts): what is in the clear at "Asks you" is sealed (a new sign-in,
  * or one from before sealing: one path for every install). Without a device it stays, and a seal that no longer opens
- * is forgotten so the clear one is used. A seal the kit no longer has (the connector removed or renamed, its level set
- * in a terminal) is forgotten too. Returns whether anything changed.
+ * is forgotten so the clear one is used. A connector renamed while sealed takes its seal along (`moveSeal`); a seal
+ * the kit no longer has (the connector removed, its level set in a terminal) is forgotten. Returns whether anything
+ * changed.
  */
-export async function sealWaiting(p: KitPerson, rows: { name: string; level?: string; clear?: boolean; sealed?: boolean; protected?: unknown }[]): Promise<boolean> {
+export async function sealWaiting(p: KitPerson, rows: { name: string; level?: string; clear?: boolean; sealed?: boolean; protected?: unknown; was?: string[] }[]): Promise<boolean> {
   let changed = false;
+  // Renamed while sealed (kit renameConnector): its seal moves to the new name before anything is forgotten.
+  for (const c of rows) {
+    if (!c.sealed || !c.was?.length || busy(p.id, c.name)) continue;
+    const from = [...c.was].reverse().find((n) => n !== c.name && recOf(p.id, n) && !rows.some((r) => r.name === n) && !busy(p.id, n));
+    if (from && moveSeal(p.id, from, c.name)) changed = true;
+  }
   for (const name of Object.keys(load()[p.id] ?? {})) {
     const row = rows.find((c) => c.name === name);
     if (busy(p.id, name) || (row && (row.sealed || row.clear))) continue;
+    // A move that waits (busy) never loses the sign-in: a name a sealed connector had is kept.
+    if (rows.some((c) => c.sealed && c.was?.includes(name))) continue;
     forget(p.id, name);
     changed = true;
   }
@@ -214,6 +223,21 @@ export async function sealWaiting(p: KitPerson, rows: { name: string; level?: st
     }
   }
   return changed;
+}
+
+/**
+ * Moves a seal to the connector's new name: the record first (both names have it), then the sign-in item's name,
+ * then the old record goes. Each step can run again, so one cut short is finished on the next read; the item is
+ * never deleted, only renamed (its sealed value is tied to its id, not its name).
+ */
+export function moveSeal(person: string, from: string, to: string): boolean {
+  const rec = recOf(person, from);
+  if (!rec) return false;
+  if (!recOf(person, to)) setRec(person, to, rec);
+  const it = credItem(person, from);
+  if (it && !credItem(person, to)) putItem(person, it.vault.slug, { id: it.item.id, title: `${to} sign-in`, secret: { name: to, service: CRED_SERVICE } }, undefined, Date.now(), true);
+  setRec(person, from, null);
+  return true;
 }
 
 /** Forgets a seal (its item goes for good): a new sign-in in the clear replaced it. */

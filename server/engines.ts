@@ -45,6 +45,18 @@ export const ENGINES: Record<Engine, EngineCaps> = {
   loop: { label: 'Taskdesk agent', rewind: true, forkSession: true, compact: true, liveMessages: false, incognito: false, elsewhere: false, ssh: false, sharedServer: false, contextSize: true },
 };
 
+/** What an engine that runs on the person's own computer (`elsewhere`) starts there through the computer channel, and
+ *  whether it needs that computer's own sign-in. `bin` null: the agent's own command (acpagents.ts `bin`). Claude Code
+ *  gets the task's account from the server, so only its install counts. Engines that never run there: null.
+ *  agentready.ts asks this table whether a computer has the engine ready (its hello and stats). */
+export const ENGINE_CLI: Record<Engine, { bin: string | null; ownSignIn: boolean } | null> = {
+  claude: { bin: 'claude', ownSignIn: false },
+  codex: null,
+  antigravity: { bin: 'agy', ownSignIn: true },
+  acp: { bin: null, ownSignIn: true },
+  loop: null,
+};
+
 export const ENGINE_IDS = Object.keys(ENGINES) as Engine[];
 export const capsOf = (e: Engine): EngineCaps => ENGINES[e];
 export const can = (e: Engine, cap: Exclude<keyof EngineCaps, 'label'>): boolean => ENGINES[e][cap];

@@ -101,12 +101,57 @@ export function homeRelative(p: string, home: string): string {
   return abs.startsWith(`${h}${path.sep}`) ? `~/${abs.slice(h.length + 1)}` : abs;
 }
 
+function isExistingDir(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Existing directories inside `home` explicitly named in `prompt` (absolute or `~/…`), in mention order without duplicates.
+ *  Paths outside `home`, non-existent paths, files, and `home` itself are ignored. */
+export function promptFolders(prompt: string, home: string, isDir: (p: string) => boolean = isExistingDir): string[] {
+  const h = path.resolve(home);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const re = /(?:^|[\s"'`(=:])(~\/[^\s"'`<>|;,)(\][]+|\/[^\s"'`<>|;,)(\][]+)/g;
+  for (const match of prompt.matchAll(re)) {
+    const raw = match[1].replace(/[.,;:!?]+$/, '').replace(/\/+$/, '');
+    if (!raw) continue;
+    const abs = path.resolve(raw.startsWith('~/') ? path.join(h, raw.slice(2)) : raw);
+    if (abs === h || !abs.startsWith(`${h}${path.sep}`)) continue;
+    if (seen.has(abs) || !isDir(abs)) continue;
+    seen.add(abs);
+    out.push(abs);
+  }
+  return out;
+}
+
+/** Combine explicitly mentioned folders (prioritized first) with discovered folders, deduplicated and capped at `limit`. */
+export function mergeFolderCandidates(discovered: { path: string; recent: boolean }[], explicitPaths: string[], limit = 40): { path: string; recent: boolean }[] {
+  const recentByPath = new Map(discovered.map((f) => [f.path, f.recent]));
+  const seen = new Set<string>();
+  const merged: { path: string; recent: boolean }[] = [];
+  for (const p of explicitPaths) {
+    if (seen.has(p)) continue;
+    seen.add(p);
+    merged.push({ path: p, recent: recentByPath.get(p) ?? false });
+  }
+  for (const f of discovered) {
+    if (seen.has(f.path)) continue;
+    seen.add(f.path);
+    merged.push({ path: f.path, recent: f.recent });
+  }
+  return merged.slice(0, limit);
+}
+
 /** `fallback`: where a task that names no project goes (the person's default folder, else the projects root). */
 export function rules(name: string, root: string, fallback: string = root): string {
   const none = fallback === root ? `pick the root folder ${root}` : `pick ${name}'s default folder ${fallback}`;
   return `You pick the working folder for a new task of a coding agent. ${name} wrote the task.
 Rules:
-- Pick one of the listed folders only when the task names its project, repo, product or company, or a file in it, in so many words. A topic alone (a platform, a store, a release, a bug) is no name: several projects may have it, and similar earlier tasks in a folder do not count.
+- Pick one of the listed folders only when the task names its project, repo, product or company, a file in it, or explicitly specifies its folder path, in so many words. A topic alone (a platform, a store, a release, a bug) is no name: several projects may have it, and similar earlier tasks in a folder do not count.
 - When the task names no project, ${none}.
 - When the task names several projects, or is about no project at all (an email, research, a document, the machine itself), pick the root folder ${root}.
 - Only when the task clearly starts a new project that none of the folders holds, make a new folder: give a short name (1-3 words, English, kebab-case).

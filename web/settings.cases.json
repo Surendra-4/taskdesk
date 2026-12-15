@@ -3,7 +3,7 @@
   "groups": ["Preferences", "AI agents", "Connections", "Taskdesk"],
   "profile": { "id": "profile", "label": "Profile settings", "sub": "", "on": ["web", "ios", "android"] },
   "sections": [
-    { "id": "behavior", "label": "Sessions", "group": "Preferences", "on": ["web", "ios", "android"] },
+    { "id": "behavior", "label": "Chats", "group": "Preferences", "on": ["web", "ios", "android"] },
     { "id": "notifications", "label": "Notifications", "group": "Preferences", "on": ["web", "ios", "android"] },
     { "id": "voice", "label": "Voice", "group": "Preferences", "on": ["web", "ios", "android"] },
     { "id": "app", "label": "App", "group": "Preferences", "on": ["web", "ios", "android"] },
@@ -32,26 +32,26 @@
       ] }
     ],
     "behavior": [
-      { "title": "Session list", "rows": [
-        { "label": "Working sessions in their own tab", "on": ["web", "ios", "android"] },
+      { "title": "Chat list", "rows": [
+        { "label": "Working chats in their own tab", "on": ["web", "ios", "android"] },
         { "label": "Show Bots" },
-        { "label": "Only my sessions" }
+        { "label": "Only my chats" }
       ] },
       { "title": "Needs you", "rows": [
         { "label": "Sort by urgency" },
-        { "label": "Open the next session after a decision", "on": ["web", "ios", "android"] },
+        { "label": "Open the next chat after a decision", "on": ["web", "ios", "android"] },
         { "label": "Scheduled runs decide what needs you" }
       ] },
-      { "title": "New sessions", "rows": [
+      { "title": "New chats", "rows": [
         { "label": "Default folder" },
-        { "label": "Follow-ups in the same session" },
-        { "label": "Session names in the app's language", "on": ["web", "ios", "android"] }
+        { "label": "Follow-ups in the same chat" },
+        { "label": "Chat names in the app's language", "on": ["web", "ios", "android"] }
       ] },
       { "title": "Inbox", "on": ["web"], "why": "the Inbox is on the computer only", "rows": [
         { "label": "Inbox" },
         { "label": "Undo send" }
       ] },
-      { "title": "Bring in sessions", "on": ["web"], "why": "sessions on the computer", "rows": [] }
+      { "title": "Bring in chats", "on": ["web"], "why": "sessions on the computer", "rows": [] }
     ],
     "notifications": [
       { "title": "", "rows": [
@@ -73,7 +73,13 @@
       ] },
       { "title": "Microphone", "on": ["web"], "why": "the phone has one microphone", "rows": [] },
       { "title": "Your dictionary", "rows": [] },
-      { "title": "Your snippets", "rows": [] }
+      { "title": "Your snippets", "rows": [] },
+      { "title": "Advanced", "rows": [
+        { "label": "Skip silence" },
+        { "label": "Remove filler words" },
+        { "label": "Clean up transcripts" },
+        { "label": "Clean-up model" }
+      ] }
     ],
     "app": [
       { "title": "", "rows": [
@@ -177,10 +183,8 @@
     "browser": [
       { "title": "", "rows": [
         { "label": "Live view" },
-        { "label": "Network exit per site" }
-      ] },
-      { "title": "Sign out after each task", "rows": [
-        { "label": "Add a site" }
+        { "label": "Network exit per site" },
+        { "label": "Sign out after each task" }
       ] },
       { "title": "Your Chrome", "rows": [
         { "label": "Your Chrome" },
@@ -217,7 +221,7 @@
       ] },
       { "title": "This computer", "on": ["web"], "why": "power and windows of the computer itself", "rows": [
         { "label": "Keep the computer awake while tasks work" },
-        { "label": "Private sessions, only on this computer" }
+        { "label": "Private chats, only on this computer" }
       ] },
       { "title": "Security", "on": ["web", "ios", "android"], "rows": [
         { "label": "Run on my computer without asking", "on": ["web", "ios", "android"] },

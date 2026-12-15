@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { aboutFolder, defaultFolderOf, facts, freePath, homeRelative, makeRepo, projectsRoot, readChoice, recentFolders, rules, slug, subfolders, within, type Candidate } from './folderpick.ts';
+import { aboutFolder, defaultFolderOf, facts, freePath, homeRelative, makeRepo, mergeFolderCandidates, projectsRoot, promptFolders, readChoice, recentFolders, rules, slug, subfolders, within, type Candidate } from './folderpick.ts';
 
 const root = '/home/p/Source';
 const cands: Candidate[] = [
@@ -146,4 +146,35 @@ test('subfolders: shallow first, relative, no hidden or build folders, capped', 
   assert.deepEqual(subfolders(root, 4, 2), ['docs', 'server']);
   assert.deepEqual(subfolders(path.join(root, 'missing')), []);
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('promptFolders extracts existing directories inside home, ignores outside/missing/files', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-home-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'td-out-'));
+  const unlisted = path.join(home, 'open-source', 'td-test-zeta');
+  const absListed = path.join(home, 'work', 'alpha');
+  const filePath = path.join(home, 'notes.txt');
+  fs.mkdirSync(unlisted, { recursive: true });
+  fs.mkdirSync(absListed, { recursive: true });
+  fs.writeFileSync(filePath, 'hi');
+
+  const prompt = `Use ~/open-source/td-test-zeta, ${absListed}. Also ignore ~/missing, ${filePath}, ${outside}, and ${home}. Repeat \`~/open-source/td-test-zeta\`.`;
+  assert.deepEqual(promptFolders(prompt, home), [unlisted, absListed]);
+
+  fs.rmSync(home, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+});
+
+test('mergeFolderCandidates prioritizes explicit paths, deduplicates, and readChoice accepts them', () => {
+  const discovered = [
+    { path: '/home/p/Source/a', recent: true },
+    { path: '/home/p/Source/b', recent: false },
+  ];
+  const merged = mergeFolderCandidates(discovered, ['/home/p/open-source/td-test-zeta', '/home/p/Source/a'], 2);
+  assert.deepEqual(merged, [
+    { path: '/home/p/open-source/td-test-zeta', recent: false },
+    { path: '/home/p/Source/a', recent: true },
+  ]);
+  const choice = readChoice('{"folder":"/home/p/open-source/td-test-zeta","reason":"named in prompt"}', merged, root, none);
+  assert.deepEqual(choice, { cwd: '/home/p/open-source/td-test-zeta', reason: 'named in prompt' });
 });

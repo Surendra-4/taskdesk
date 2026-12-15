@@ -87,6 +87,10 @@ export class FrameHost {
     this.frame()?.focus();
     this.post({ kind: 'focus' });
   }
+  /** A hidden pane's page pauses its sound; shown again, it plays on what it paused (web/quiet.ts). */
+  quiet(on: boolean) {
+    this.post({ kind: 'quiet', on });
+  }
   dispose() {
     this.stop();
     this.off();

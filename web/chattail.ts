@@ -1,33 +1,21 @@
 // The end of a chat for loading it ahead (App.tsx prefetch): a task not open yet needs only its last events and its
-// cards, not a long history. The open task loads in full (`GET /api/tasks/<id>/events` without `tail`). Pure; shared
+// cards, not a long history (the server builds it: store.ts eventsPage). The open task loads a page, older pages on
+// scroll-up. Pure; shared
 // with the server (routes/tasks.ts); tested in chattail.test.ts.
 
 /** How many of the last events a chat loaded ahead keeps. */
 export const CHAT_TAIL = 60;
 
-type Ev = { id: string; kind: string };
+/** How many events the open chat loads at a time (its newest page, then older pages as the person scrolls up): about
+ *  350 rows of a Bot's chat, more than the chat draws at first (chatwindow.ts WINDOW). */
+export const CHAT_PAGE = 3000;
 
-/**
- * The last `n` events, plus the newest question card and done card when they are older (the dock and the list read
- * them). `older`: how many events were left out (0 = the whole chat).
- */
-export function chatTail<E extends Ev>(events: E[], n = CHAT_TAIL): { events: E[]; older: number } {
-  if (events.length <= n) return { events, older: 0 };
-  const cut = events.length - n;
-  const keep: E[] = [];
-  for (const kind of ['ask', 'done']) {
-    for (let i = cut - 1; i >= 0; i--) {
-      if (events[i].kind !== kind) continue;
-      if (!events.slice(cut).some((e) => e.kind === kind)) keep.push(events[i]);
-      break;
-    }
-  }
-  keep.sort((a, b) => events.indexOf(a) - events.indexOf(b));
-  return { events: [...keep, ...events.slice(cut)], older: cut - keep.length };
-}
+/** How many events all loaded chats may hold together before the ones looked at longest ago are cut back to their
+ *  end (App.tsx trimRef, chatload.ts chatsToTrim): a day with a few Bots open kept 200 MB of chats otherwise. */
+export const CHAT_CAP = 20000;
 
-/** A tail answer's `tail` parameter: a whole number from 1 to 1000, else none (the whole chat). */
+/** A page's `limit` (or the older `tail`) parameter: a whole number from 1 to 5000, else none (the whole chat). */
 export function tailParam(v: string | null): number | undefined {
   const n = v ? Number(v) : NaN;
-  return Number.isInteger(n) && n > 0 && n <= 1000 ? n : undefined;
+  return Number.isInteger(n) && n > 0 && n <= 5000 ? n : undefined;
 }

@@ -184,3 +184,15 @@ test("archive without a named task is refused: a misnamed id field never ends th
   assert.ok(!(await own.task_action({ taskId: 'self', action: 'archive' })).isError, 'self names this task');
   assert.equal(store.getTask(t.id)!.status, 'archived');
 });
+
+test('a title cut at its limit never ends in half an emoji (the iPhone cannot read a lone surrogate)', async () => {
+  const long = `${'a'.repeat(89)}😀 and more`;
+  const b = task('Cart bug');
+  const r = await tools(task('Landing page').id).task_action({ taskId: b.id, action: 'rename', title: long });
+  assert.ok(!r.isError, r.content[0].text);
+  assert.equal(store.getTask(b.id)!.title, 'a'.repeat(89), 'rename: the emoji goes whole');
+  const fresh = store.createTask({ prompt: 'Fix the cart', cwd: dir, model: 'opus' });
+  await tools(fresh.id).set_title({ title: long });
+  assert.equal(store.getTask(fresh.id)!.title, 'a'.repeat(89), 'set_title: the emoji goes whole');
+  assert.doesNotMatch(store.getTask(fresh.id)!.title, /[\ud800-\udbff]$/);
+});

@@ -1,7 +1,7 @@
 // How named actions become an argv (never a shell line).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionArgv, actionLabel, checkAction } from './macactions.ts';
+import { OUTPUT_MAX, actionArgv, actionLabel, checkAction, outputMaxOf } from './macactions.ts';
 
 test('action arguments are checked and stay one argument each', () => {
   assert.ok('error' in checkAction({ name: 'nope' }));
@@ -29,4 +29,14 @@ test('actions per platform: a Mac has every one, Windows and Linux only the file
     assert.doesNotMatch(actionsHelp(p), /kit|launchd|Chrome/);
   }
   assert.match(actionsHelp('mac'), /jobs\.setup/);
+});
+
+test('the session actions answer with one JSON document and keep it whole; commands keep the end', () => {
+  assert.equal(outputMaxOf(undefined), OUTPUT_MAX);
+  assert.equal(outputMaxOf('kit.doctor'), OUTPUT_MAX);
+  assert.equal(outputMaxOf('toString'), OUTPUT_MAX);
+  // 300 sessions of about 400 characters each are far more than a command's 20 KB.
+  assert.ok(outputMaxOf('sessions.list') >= 300 * 400);
+  assert.ok(outputMaxOf('sessions.show') >= 80 * 6000);
+  assert.ok(outputMaxOf('sessions.show') < 4 * 1024 * 1024);
 });

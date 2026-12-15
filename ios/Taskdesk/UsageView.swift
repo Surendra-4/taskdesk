@@ -19,17 +19,35 @@ struct AccountUsage: Codable, Identifiable {
     var hasToken: Bool?
     var rank: Int?
     var tasks: [TaskRef]?
+    /// A shared server: who owns it (a person's id or "company") and who shares it ("*" = everyone).
+    var owner: String?
+    var sharedWith: [String]?
+    /// Up to how much of each window its tasks use (percent); then they go on with the next account.
+    var cap: Cap?
+    /// A full login of its owner: their tasks get their claude.ai connectors (server/claudelogin.ts).
+    var connectors: Bool?
+    var org: String?
 
-    /// `noFiveHour`: the account has only a weekly limit (e.g. Claude Ultra), so there is no 5-hour bar.
-    struct UsageInfo: Codable { var fiveHour: Window?; var sevenDay: Window?; var at: Double?; var noFiveHour: Bool? }
+    /// `noFiveHour`: the account has only a weekly limit (e.g. Claude Ultra), so there is no 5-hour bar. `extra`:
+    /// claude.ai's extra usage, when known.
+    struct UsageInfo: Codable { var fiveHour: Window?; var sevenDay: Window?; var at: Double?; var noFiveHour: Bool?; var extra: Extra? }
     struct Window: Codable, Equatable { var pct: Double; var resetsAt: Double? }
     struct TaskRef: Codable { var id: String; var title: String }
+    struct Cap: Codable, Equatable { var fiveHour: Int?; var sevenDay: Int? }
+    /// Money in minor units (cents) of `currency`; `usedMinor` nil: on, the amount not known.
+    struct Extra: Codable, Equatable { var enabled: Bool; var usedMinor: Double?; var limitMinor: Double?; var currency: String? }
 
     enum CodingKeys: String, CodingKey {
         case accountId = "id", email, name, plan, active, expired, usage, limitedUntil, state, checkedAt, problem, mayUse, hasToken, rank, tasks
+        case owner, sharedWith, cap, connectors, org
     }
 
     var id: String { accountId ?? email }
+    /// The card's title: its name, else its email (the web's `name`).
+    var displayName: String {
+        guard let name, !name.isEmpty else { return email }
+        return name
+    }
     var title: String {
         guard let name, !name.isEmpty else { return email }
         return email.isEmpty || name == email ? name : "\(name) · \(email)"
@@ -62,6 +80,20 @@ struct ProviderUsage: Codable, Identifiable {
     var key: String?
     /// Signs in with an account of its own ("ChatGPT", "Google") instead of a key: done in a terminal, not on the phone.
     var signIn: String?
+    /// A shared server: the people's own accounts of this provider and who may use each (an admin's Sharing editor).
+    var accountGrants: [AccountGrant]?
+    var accountOrder: [String]?
+    /// The person uses another person's account of it.
+    var sharedFrom: String?
+
+    /// One person's own account of a provider (its `source`) and who it is shared with.
+    struct AccountGrant: Codable, Equatable, Identifiable {
+        var id: String
+        var source: String
+        var owner: String
+        var sharedWith: [String]
+        var email: String?
+    }
 
     struct UsageWindow: Codable, Equatable {
         var group: String
@@ -194,7 +226,39 @@ struct AIModelsView: View {
     @State private var fullContext: Bool?
     @State private var models: [ModelItem] = []
     @State private var picking = false
+    /// A Claude account's ⋯ menu (AccountMenu.swift): the open cap form, the open Sharing editor (an account id, or
+    /// "provider:<id>" for a provider's grants), the account asked to be removed, the sign-in sheet.
+    @State private var capFor: String?
+    @State private var sharingFor: String?
+    @State private var removing: AccountUsage?
+    @State private var signIn: SignInSheet?
+    @State private var switching = false
+    @State private var note: String?
+    /// The sections folded on this device (the web's `models-folded`: the same ids, claude, google, openai, open, …).
+    @State private var folded: Set<String> = Set(UserDefaults.standard.stringArray(forKey: AIModelsView.foldedKey) ?? [])
+    @Environment(\.openURL) private var openURL
     private typealias A = SettingsTree.Accounts
+    static let foldedKey = "models-folded" // i18n-ignore: a defaults key
+
+    /// The Claude sign-in of a menu entry (Sign in again, Bring my claude.ai connectors) and the note when it is done.
+    private struct SignInSheet: Identifiable {
+        var id: String
+        var mode: AddClaudeCard.Mode
+        var note: (AddClaudeCard.Done) -> String
+    }
+
+    private var viewer: AccountMenu.Viewer {
+        AccountMenu.Viewer(multiplayer: store.multiplayer, me: store.me?.person, admin: store.me?.admin == true)
+    }
+
+    /// The people of a shared server by name (the Sharing editor's owner list and chips).
+    private var people: [PersonItem] {
+        store.people.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private func personName(_ id: String) -> String {
+        id == "company" ? tr("Company") : (store.personName(id) ?? id)
+    }
 
     /// Automatic's modes (server/modelroute.ts RouteMode), as web/ModelsPage.tsx `ROUTE_MODE_INFO`.
     private static let routeModes: [(id: String, label: String)] = [("economy", "Economy"), ("balanced", "Balanced"), ("quality", "Quality")] // i18n-ignore: translated where shown
@@ -240,6 +304,10 @@ struct AIModelsView: View {
                     Label(error, systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(Palette.danger)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                if let note {
+                    Label(note, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(Palette.inkMuted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if accounts == nil && error == nil {
                     ProgressView().padding(.top, 40)
                 } else {
@@ -249,17 +317,38 @@ struct AIModelsView: View {
                             .multilineTextAlignment(.center).padding(.top, 24)
                     }
                     // Claude is a section like the others: shown only with accounts, in the same order (ready first, then by name).
+                    // Each heading folds its section on this device.
                     ForEach(sections) { section in
+                        let shut = folded.contains(section.id)
                         switch section {
                         case .claude:
-                            SectionHeading(title: tr(A.claude)).padding(.top, 6)
-                            ForEach(shown) { a in UsageCard(account: a) }
-                            Text(tr("Your tasks use the first account in your order that has room. Pull down to check every account now."))
-                                .font(.caption).foregroundStyle(Palette.inkFaint)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 4)
+                            SectionHeading(title: tr(A.claude), folded: shut) { fold(section.id) }.padding(.top, 6)
+                            if !shut {
+                                ForEach(Array(shown.enumerated()), id: \.element.id) { i, a in accountCard(a, pos: i) }
+                                if shown.count > 1 {
+                                    Button { switching = true } label: {
+                                        HStack(spacing: 10) {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(tr("Switch account")).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                                                Text(tr("Put another account first for new tasks; tasks that wait on a usage limit go on with it"))
+                                                    .font(.caption).foregroundStyle(Palette.inkFaint).fixedSize(horizontal: false, vertical: true)
+                                            }
+                                            Spacer(minLength: 4)
+                                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Palette.inkFaint)
+                                        }
+                                        .padding(14).frame(maxWidth: .infinity, alignment: .leading).raisedCard()
+                                    }
+                                    .buttonStyle(PressableStyle())
+                                }
+                                Text(tr("Your tasks use the first account in your order that has room. Pull down to check every account now."))
+                                    .font(.caption).foregroundStyle(Palette.inkFaint)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 4)
+                            }
                         case .vendor(let v):
-                            SectionHeading(title: v.label).padding(.top, 6)
-                            ForEach(v.providers) { p in ProviderUsageCard(provider: p) }
+                            SectionHeading(title: v.label, folded: shut) { fold(section.id) }.padding(.top, 6)
+                            if !shut {
+                                ForEach(v.providers) { p in providerCard(p) }
+                            }
                         }
                     }
                     if loadingProviders && vendorSections.isEmpty && accounts != nil {
@@ -291,6 +380,30 @@ struct AIModelsView: View {
         }
         .sheet(isPresented: $adding) {
             AddAccountsView { Task { await load(refresh: false) } }
+        }
+        .sheet(isPresented: $switching, onDismiss: { Task { await load(refresh: false) } }) {
+            AccountSwitchView(login: false)
+        }
+        .sheet(item: $signIn, onDismiss: { Task { await load(refresh: false) } }) { s in
+            NavigationStack {
+                ScrollView {
+                    AddClaudeCard(mode: s.mode) { done in
+                        note = s.note(done)
+                        error = nil
+                        signIn = nil
+                    }
+                    .padding(16)
+                }
+                .background(Palette.bg)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { signIn = nil } } }
+            }
+        }
+        .confirmationDialog(tr("Remove {name}?", ["name": removing?.displayName ?? ""]),
+                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { a in
+            Button(tr("Remove"), role: .destructive) { remove(a) }
+            Button(tr("Cancel"), role: .cancel) { removing = nil }
         }
         .sheet(isPresented: $picking) {
             if let api = store.api {
@@ -365,6 +478,163 @@ struct AIModelsView: View {
         }
         .padding(14)
         .raisedCard()
+    }
+
+    // MARK: - Folding and the cards' ⋯ menus
+
+    private func fold(_ id: String) {
+        withAnimation(.snappy) {
+            if folded.contains(id) { folded.remove(id) } else { folded.insert(id) }
+        }
+        UserDefaults.standard.set(Array(folded).sorted(), forKey: Self.foldedKey)
+    }
+
+    /// One Claude account with its ⋯ menu (the web's `accountRow`), the cap form and the Sharing editor below it.
+    @ViewBuilder private func accountCard(_ a: AccountUsage, pos: Int) -> some View {
+        let v = viewer
+        let items = AccountMenu.items(a, pos: pos, usable: shown.count, all: accounts ?? [], viewer: v)
+        let below: AnyView? = capFor == a.id
+            ? AnyView(CapForm(cap: a.cap, onCancel: { capFor = nil }, onSave: { five, week in saveCap(a, five, week) }))
+            : (v.admin && sharingFor == a.id)
+                ? AnyView(SharingEditor(shares: AccountMenu.Shares(owner: a.owner ?? "company", sharedWith: a.sharedWith ?? []), people: people, name: personName,
+                                        onChange: { c in share(a, c) }, onClose: { sharingFor = nil }))
+                : nil
+        UsageCard(account: a, menu: items, onMenu: { act($0, a) }, below: below)
+    }
+
+    /// A provider's card; an admin's ⋯ menu has Sharing for the people's own accounts of it (`accountGrants`).
+    @ViewBuilder private func providerCard(_ p: ProviderUsage) -> some View {
+        let grants = p.accountGrants ?? []
+        let canShare = viewer.admin && !grants.isEmpty
+        let key = "provider:\(p.id)" // i18n-ignore: an id
+        let below: AnyView? = canShare && sharingFor == key ? AnyView(VStack(alignment: .leading, spacing: 14) {
+            ForEach(grants) { g in
+                VStack(alignment: .leading, spacing: 6) {
+                    if grants.count > 1 {
+                        Text("\(g.email.flatMap { $0.isEmpty ? nil : $0 } ?? personName(g.source)) · \(personName(g.owner))")
+                            .font(.caption.weight(.semibold)).foregroundStyle(Palette.inkMuted)
+                    }
+                    SharingEditor(shares: AccountMenu.Shares(owner: g.owner, sharedWith: g.sharedWith), people: people, name: personName,
+                                  onChange: { c in shareGrant(p, g, c) }, onClose: { sharingFor = nil })
+                }
+            }
+        }) : nil
+        ProviderUsageCard(provider: p, onSharing: canShare ? { sharingFor = sharingFor == key ? nil : key } : nil, below: below)
+    }
+
+    private func act(_ item: AccountMenu.Item, _ a: AccountUsage) {
+        switch item {
+        case .moveUp: reorder(a, -1)
+        case .moveDown: reorder(a, 1)
+        case .check:
+            guard let api = store.api else { return }
+            Task {
+                do { try await api.accountCheck(a.id); error = nil } catch { self.error = error.localizedDescription }
+                await load(refresh: false)
+            }
+        case .signInAgain:
+            let name = a.displayName
+            signIn = SignInSheet(id: "again:\(a.id)", mode: .again(id: a.id, name: name)) { _ in tr("{name} is signed in again.", ["name": name]) } // i18n-ignore: an id
+        case .bringConnectors:
+            let alone = a.owner != nil && a.owner == store.me?.person && (a.sharedWith ?? []).isEmpty
+            signIn = SignInSheet(id: "upgrade:\(a.id)", mode: .upgrade(id: a.id, email: a.email, name: a.displayName, alone: alone)) { done in // i18n-ignore: an id
+                tr("{email} added. Your tasks now get your claude.ai connectors.", ["email": done.email])
+            }
+        case .cap: withAnimation(.snappy) { capFor = capFor == a.id ? nil : a.id; sharingFor = nil }
+        case .sharing: withAnimation(.snappy) { sharingFor = sharingFor == a.id ? nil : a.id; capFor = nil }
+        case .moreUsage: openURL(AccountMenu.claudeUsageURL)
+        case .remove: removing = a
+        }
+    }
+
+    /// Move up / Move down: instant (the ranks change here), then saved; a failure shows the error and loads again.
+    private func reorder(_ a: AccountUsage, _ delta: Int) {
+        guard let api = store.api else { return }
+        let before = shown.map(\.id)
+        let ids = AccountMenu.moveInOrder(before, a.id, delta)
+        guard ids != before else { return }
+        withAnimation(.snappy) {
+            accounts = accounts?.map { x in
+                var x = x
+                if let i = ids.firstIndex(of: x.id) { x.rank = i }
+                return x
+            }
+        }
+        Task {
+            do { try await api.accountOrder(ids); error = nil } catch { self.error = error.localizedDescription }
+            await load(refresh: false)
+        }
+    }
+
+    private func saveCap(_ a: AccountUsage, _ five: Int?, _ week: Int?) {
+        guard let api = store.api else { return }
+        capFor = nil
+        Task {
+            do {
+                let cap = try await api.accountCap(a.id, fiveHour: five, sevenDay: week)
+                let text = AccountMenu.capText(cap)
+                note = text.isEmpty ? tr("{name}: no usage cap", ["name": a.displayName]) : tr("{name}: tasks stop using it at {cap}", ["name": a.displayName, "cap": text])
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+            await load(refresh: false)
+        }
+    }
+
+    /// Sharing: instant (the editor changes here), then saved; a failure shows the error and loads the real state.
+    private func share(_ a: AccountUsage, _ c: AccountMenu.SharingChange) {
+        guard let api = store.api else { return }
+        accounts = accounts?.map { x in
+            guard x.id == a.id else { return x }
+            var x = x
+            let next = AccountMenu.Shares(owner: x.owner ?? "company", sharedWith: x.sharedWith ?? []).applying(c)
+            x.owner = next.owner
+            x.sharedWith = next.sharedWith
+            return x
+        }
+        Task {
+            do { try await api.accountSharing(a.id, c); error = nil } catch { self.error = error.localizedDescription }
+            await load(refresh: false)
+        }
+    }
+
+    private func shareGrant(_ p: ProviderUsage, _ g: ProviderUsage.AccountGrant, _ c: AccountMenu.SharingChange) {
+        guard let api = store.api else { return }
+        providers = providers?.map { x in
+            guard x.id == p.id else { return x }
+            var x = x
+            x.accountGrants = x.accountGrants?.map { y in
+                guard y.id == g.id else { return y }
+                var y = y
+                let next = AccountMenu.Shares(owner: y.owner, sharedWith: y.sharedWith).applying(c)
+                y.owner = next.owner
+                y.sharedWith = next.sharedWith
+                return y
+            }
+            return x
+        }
+        Task {
+            do { try await api.providerAccountSharing(p.id, accountId: g.id, c); error = nil } catch { self.error = error.localizedDescription }
+            await load(refresh: false)
+        }
+    }
+
+    /// Remove: the card goes at once; a failure shows the error, and the list loads again either way.
+    private func remove(_ a: AccountUsage) {
+        removing = nil
+        guard let api = store.api else { return }
+        withAnimation(.snappy) { accounts = accounts?.filter { $0.id != a.id } }
+        Task {
+            do {
+                try await api.accountRemove(a.id)
+                note = tr("{name} removed.", ["name": a.displayName])
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+            await load(refresh: false)
+        }
     }
 
     private func pickFullContext(_ v: Bool) async {
@@ -545,21 +815,76 @@ extension API {
     func setDefaultModel(provider: String, model: String) async throws {
         _ = try await send("/api/use", method: "POST", body: ["provider": provider, "model": model], timeout: 20)
     }
+
+    // A Claude account's ⋯ menu (routes/accounts.ts), as the web's api.ts.
+    /// The person's own order of the Claude accounts (a shared server).
+    func accountOrder(_ order: [String]) async throws {
+        _ = try await send("/api/accounts/order", method: "POST", body: ["order": order], timeout: 20)
+    }
+    /// Checks the account again now (a skipped one may be fine again).
+    func accountCheck(_ id: String) async throws {
+        _ = try await send("/api/accounts/\(API.pathPart(id))/check", method: "POST", body: [:], timeout: 30)
+    }
+    /// The usage cap in percent of each window; nil: no cap there. Answers the cap as saved.
+    func accountCap(_ id: String, fiveHour: Int?, sevenDay: Int?) async throws -> AccountUsage.Cap? {
+        struct R: Decodable { var cap: AccountUsage.Cap? }
+        let body: [String: Any] = ["fiveHour": fiveHour.map { $0 as Any } ?? (NSNull() as Any), "sevenDay": sevenDay.map { $0 as Any } ?? (NSNull() as Any)]
+        let data = try await send("/api/accounts/\(API.pathPart(id))/cap", method: "POST", body: body, timeout: 20)
+        return (try? JSONDecoder().decode(R.self, from: data))?.cap
+    }
+    /// Owner and who shares the account (admins).
+    func accountSharing(_ id: String, _ change: AccountMenu.SharingChange) async throws {
+        _ = try await send("/api/accounts/\(API.pathPart(id))/sharing", method: "POST", body: change.body, timeout: 20)
+    }
+    /// Removes the account (on a single computer its id is its email).
+    func accountRemove(_ id: String) async throws {
+        _ = try await send("/api/accounts/\(API.pathPart(id))/delete", method: "POST", body: [:], timeout: 20)
+    }
+    /// Owner and who shares one person's account of a provider (admins).
+    func providerAccountSharing(_ provider: String, accountId: String, _ change: AccountMenu.SharingChange) async throws {
+        var body = change.body
+        body["accountId"] = accountId
+        _ = try await send("/api/providers/\(API.pathPart(provider))/sharing", method: "POST", body: body, timeout: 20)
+    }
 }
 
 private struct SectionHeading: View {
     let title: String
+    /// With `onFold`: a button with a chevron that folds the section on this device (the web's section title).
+    var folded = false
+    var onFold: (() -> Void)? = nil
     var body: some View {
-        Text(title)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Palette.inkMuted)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 4)
+        if let onFold {
+            Button(action: onFold) {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                        .rotationEffect(.degrees(folded ? -90 : 0))
+                    Text(title).font(.footnote.weight(.semibold))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Palette.inkMuted)
+                .padding(.horizontal, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(folded ? tr("Show") : tr("Fold"))
+            .accessibilityValue(title)
+            .accessibilityAddTraits(.isHeader)
+        } else {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Palette.inkMuted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4)
+        }
     }
 }
 
 private struct ProviderUsageCard: View {
     let provider: ProviderUsage
+    /// An admin's ⋯ menu: Sharing of the people's own accounts of it; `below`: the open editor.
+    var onSharing: (() -> Void)? = nil
+    var below: AnyView? = nil
 
     var body: some View {
         let now = Date().timeIntervalSince1970 * 1000
@@ -577,6 +902,12 @@ private struct ProviderUsageCard: View {
                 }
                 Spacer(minLength: 4)
                 ProviderStateBadge(ready: provider.ready, limited: limit != nil)
+                if let onSharing {
+                    Menu {
+                        Button(action: onSharing) { Text(tr("Sharing")) }
+                    } label: { MoreIcon() }
+                    .accessibilityLabel(tr("More for {label}", ["label": provider.name]))
+                }
             }
             if let until = limit?.resetsAt {
                 Text(tr("Usable again {when}", ["when": resetText(until)])).font(.footnote).foregroundStyle(Palette.inkMuted)
@@ -615,10 +946,19 @@ private struct ProviderUsageCard: View {
                     }
                 }
             }
+            if let below { below }
         }
         .padding(14)
         .raisedCard()
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: onSharing == nil ? .combine : .contain)
+    }
+}
+
+/// The ⋯ of a card's menu.
+private struct MoreIcon: View {
+    var body: some View {
+        Image(systemName: "ellipsis.circle").font(.body).foregroundStyle(Palette.inkMuted)
+            .frame(minWidth: 28, minHeight: 28).contentShape(Rectangle())
     }
 }
 
@@ -642,16 +982,38 @@ private struct UsageCard: View {
     var onUse: (() -> Void)? = nil
     var onRelogin: (() -> Void)? = nil
     var busy = false
+    /// Settings › AI providers: the account's ⋯ menu (AccountMenu.items), what a pick does, and the open cap form or
+    /// Sharing editor below the card. With a menu the card reads like the web's: the name, then email, org, plan, ….
+    var menu: [AccountMenu.Item]? = nil
+    var onMenu: ((AccountMenu.Item) -> Void)? = nil
+    var below: AnyView? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(account.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
-                    if let p = account.plan, !p.isEmpty { Text(p).font(.caption).foregroundStyle(Palette.inkFaint) }
+                    if menu != nil {
+                        Text(account.displayName).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
+                        let sub = AccountMenu.sub(account)
+                        if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(Palette.inkFaint).fixedSize(horizontal: false, vertical: true) }
+                    } else {
+                        Text(account.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
+                        if let p = account.plan, !p.isEmpty { Text(p).font(.caption).foregroundStyle(Palette.inkFaint) }
+                    }
                 }
                 Spacer(minLength: 4)
                 StateBadge(account: account)
+                if let menu, !menu.isEmpty {
+                    Menu {
+                        ForEach(menu, id: \.self) { item in
+                            Button(role: item == .remove ? ButtonRole.destructive : nil) { onMenu?(item) } label: {
+                                Text(AccountMenu.label(item, account))
+                            }
+                            .disabled(item.disabled)
+                        }
+                    } label: { MoreIcon() }
+                    .accessibilityLabel(tr("More for {label}", ["label": account.displayName]))
+                }
             }
             if let problem = account.problem, account.effectiveState == "problem" || account.effectiveState == "rejected" {
                 Text(problem).font(.footnote).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
@@ -700,10 +1062,136 @@ private struct UsageCard: View {
                     Spacer(minLength: 0)
                 }
             }
+            if let below { below }
         }
         .padding(14)
         .raisedCard()
-        .accessibilityElement(children: onUse == nil && onRelogin == nil ? .combine : .contain)
+        .accessibilityElement(children: onUse == nil && onRelogin == nil && menu == nil ? .combine : .contain)
+    }
+}
+
+/// The usage cap of a Claude account (the web's CapForm): up to how much of each window its tasks use; empty is no cap.
+private struct CapForm: View {
+    let cap: AccountUsage.Cap?
+    let onCancel: () -> Void
+    let onSave: (Int?, Int?) -> Void
+    @State private var five = ""
+    @State private var week = ""
+    @State private var started = false
+
+    private var invalid: Bool { !AccountMenu.capValid(five) || !AccountMenu.capValid(week) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider().overlay(Palette.line)
+            Text(tr("Stop using this account at")).font(.caption).foregroundStyle(Palette.inkMuted)
+            HStack(spacing: 8) {
+                field($five, label: tr("5-hour cap in percent"))
+                Text(tr("% of 5 h")).font(.subheadline).foregroundStyle(Palette.ink)
+            }
+            HStack(spacing: 8) {
+                field($week, label: tr("Weekly cap in percent"))
+                Text(tr("% of the week")).font(.subheadline).foregroundStyle(Palette.ink)
+            }
+            HStack(spacing: 10) {
+                Spacer(minLength: 0)
+                Button(action: onCancel) { CardButtonLabel(text: tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
+                Button { onSave(AccountMenu.capValue(five), AccountMenu.capValue(week)) } label: { CardButtonLabel(text: tr("Save"), primary: true) }
+                    .buttonStyle(PressableStyle()).disabled(invalid).opacity(invalid ? 0.5 : 1)
+            }
+            Text(tr("Empty: no cap, up to the limit")).font(.caption).foregroundStyle(Palette.inkFaint)
+        }
+        .onAppear {
+            guard !started else { return }
+            started = true
+            five = cap?.fiveHour.map { String($0) } ?? ""
+            week = cap?.sevenDay.map { String($0) } ?? ""
+        }
+    }
+
+    private func field(_ text: Binding<String>, label: String) -> some View {
+        TextField("–", text: text) // i18n-ignore: an empty value
+            .keyboardType(.numberPad)
+            .multilineTextAlignment(.trailing)
+            .frame(width: 56)
+            .padding(.horizontal, 8).frame(height: 34)
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(AccountMenu.capValid(text.wrappedValue) ? Palette.line : Palette.danger))
+            .accessibilityLabel(label)
+    }
+}
+
+/// Who owns an account and who shares it (the web's Team.tsx `Sharing`), for a Claude account and for one person's
+/// account of a provider. Every change is sent at once (`onChange`); the page applies it here and saves it.
+private struct SharingEditor: View {
+    let shares: AccountMenu.Shares
+    let people: [PersonItem]
+    let name: (String) -> String
+    let onChange: (AccountMenu.SharingChange) -> Void
+    var onClose: (() -> Void)? = nil
+
+    var body: some View {
+        let ids = people.map(\.id)
+        let others = people.filter { $0.id != shares.owner }
+        VStack(alignment: .leading, spacing: 10) {
+            Divider().overlay(Palette.line)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(tr("Sharing")) · \(shares.summary(ids, name: name))").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if let onClose {
+                    Button(tr("Done"), action: onClose).font(.subheadline.weight(.semibold)).buttonStyle(.borderless)
+                }
+            }
+            HStack(spacing: 8) {
+                Text(tr("Owner")).font(.caption).foregroundStyle(Palette.inkMuted)
+                Spacer(minLength: 4)
+                Menu {
+                    ForEach(["company"] + ids, id: \.self) { o in
+                        Button {
+                            if let c = shares.pickOwner(o) { onChange(c) }
+                        } label: {
+                            if o == shares.owner { Label(name(o), systemImage: "checkmark") } else { Text(name(o)) }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(name(shares.owner)).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(Palette.inkFaint)
+                    }
+                }
+                .accessibilityLabel(tr("Owner"))
+                .accessibilityValue(name(shares.owner))
+            }
+            Text(tr("Shared with")).font(.caption).foregroundStyle(Palette.inkMuted)
+            FlowLayout(spacing: 6) {
+                ShareChip(text: tr("Everyone"), on: shares.everyone) { onChange(shares.tapEveryone()) }
+                if shares.owner != "company" {
+                    ShareChip(text: tr("Private"), on: shares.none(ids)) { if let c = shares.tapPrivate(ids) { onChange(c) } }
+                }
+                ForEach(others) { p in
+                    ShareChip(text: p.name, on: !shares.everyone && shares.sharedWith.contains(p.id)) { onChange(shares.toggle(p.id)) }
+                }
+            }
+        }
+    }
+}
+
+/// A chip of the Sharing editor, the look of Theme.swift's Chip.
+private struct ShareChip: View {
+    let text: String
+    let on: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(text).font(.caption.weight(.medium)).lineLimit(1)
+                .padding(.horizontal, 10).frame(height: 26)
+                .foregroundStyle(on ? Palette.surface : Palette.inkMuted)
+                .background(on ? Palette.ink : Palette.surface, in: Capsule())
+                .overlay(Capsule().strokeBorder(on ? Palette.ink : Palette.line, lineWidth: 1))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

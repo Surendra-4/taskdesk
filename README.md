@@ -138,6 +138,8 @@ opens any task in the terminal. No telemetry, no service in between.
 **For teams.** One server for several people, each with their own Linux user, accounts and keys. Shared Bots, a
 manager who gets their questions, and a usage page that shows where the limits go.
 
+**Docs, FAQ & comparisons.** Full setup and security docs on [taskdesk.dev/docs/](https://taskdesk.dev/docs/) (plus [llms.txt](https://taskdesk.dev/llms.txt) and [llms-full.txt](https://taskdesk.dev/llms-full.txt) for AI agents), answers to common questions in the [FAQ](https://taskdesk.dev/faq.html), ready-to-copy [Bot templates](https://taskdesk.dev/bots/templates/), and sourced [comparisons](https://taskdesk.dev/compare/) against Devin, OpenAI Codex cloud, Claude Code on the web, Cursor background agents, Manus, and Conductor.
+
 ## FAQ
 
 **Is it safe?** Agents run with bypass permissions: they can change files and run commands as their user without

@@ -36,3 +36,49 @@ test('api coalesces concurrent identical GET requests and keeps sequential GETs 
     globalThis.fetch = realFetch;
   }
 });
+
+test('a failed GET is only its callers\' error: no unhandled rejection from the sharing', async () => {
+  const realFetch = globalThis.fetch;
+  const unhandled: unknown[] = [];
+  const onUnhandled = (r: unknown) => unhandled.push(r);
+  process.on('unhandledRejection', onUnhandled);
+  globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'Not found' }), { status: 404 })) as typeof fetch;
+  try {
+    await assert.rejects(api.settings(), /Not found/);
+    // allow: checks that nothing else rejects; an unhandled rejection is reported on the next turns of the event loop
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(unhandled, [], 'the caller handled it; nothing else may reject');
+  } finally {
+    globalThis.fetch = realFetch;
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('a GET after a write does not get the answer of a GET started before it', async () => {
+  const realFetch = globalThis.fetch;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  let saved = 'old';
+  let gets = 0;
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      saved = 'new';
+      return new Response('{}', { status: 200 });
+    }
+    gets++;
+    const seen = saved;
+    if (gets === 1) await gate; // the read before the write is slow
+    return new Response(JSON.stringify({ name: seen }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const before = api.settings();
+    await api.saveSettings({ name: 'new' } as never);
+    const after = api.settings();
+    release();
+    assert.equal((await before).name, 'old');
+    assert.equal((await after).name, 'new', 'the reload after the save asks again');
+    assert.equal(gets, 2);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

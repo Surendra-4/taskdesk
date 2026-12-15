@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { forLists, linkTarget, mainOf, rollUp, sideChatsOf, stepChat, type SideTask } from './sidechats.ts';
+import { forLists, linkTarget, mainOf, readSidePicks, rollUp, shownSide, sideChatsOf, sideRedirect, stepChat, stepSide, type SideTask } from './sidechats.ts';
 import { viewOf } from './view.ts';
 
 const t = (id: string, more: Partial<SideTask> = {}): SideTask => ({ id, createdAt: 0, status: 'input', busy: false, pending: null, ...more });
@@ -76,4 +76,35 @@ test('a link to a side chat opens that chat, with its main task as the list row 
   assert.equal(linkTarget('gone', all, listed), null);
   // A task the lists do not show (a WhatsApp chat) still opens nothing.
   assert.equal(linkTarget('w', [...all, t('w')], listed), null);
+});
+
+test('the Side chat tab shows the side chat picked there last, else the newest; none closes it', () => {
+  const sides = [t('a', { sideOf: 'm', createdAt: 1 }), t('b', { sideOf: 'm', createdAt: 2 })];
+  assert.equal(shownSide(sides, 'a')?.id, 'a');
+  assert.equal(shownSide(sides, 'gone')?.id, 'b');
+  assert.equal(shownSide(sides, null)?.id, 'b');
+  assert.equal(shownSide([], 'a'), null);
+});
+
+test('⇧← / ⇧→ in the Side chat tab move between the side chats, wrapping around', () => {
+  const sides = [t('a'), t('b'), t('c')];
+  assert.equal(stepSide(sides, 'a', 1)?.id, 'b');
+  assert.equal(stepSide(sides, 'a', -1)?.id, 'c');
+  assert.equal(stepSide(sides, 'c', 1)?.id, 'a');
+  assert.equal(stepSide([], 'a', 1), null);
+});
+
+test('a side chat opened in the main chat’s place goes to its main task, with the side chat in the panel', () => {
+  const all = [t('m'), t('s', { sideOf: 'm' }), t('o', { sideOf: 'gone' })];
+  assert.deepEqual(sideRedirect(all[1], all), { main: all[0], side: all[1] });
+  assert.equal(sideRedirect(all[0], all), null);
+  assert.equal(sideRedirect(all[2], all), null);
+  assert.equal(sideRedirect(null, all), null);
+});
+
+test('the kept side chat picks: broken storage reads as none', () => {
+  assert.deepEqual(readSidePicks('{"m":"s","x":3}'), { m: 's' });
+  assert.deepEqual(readSidePicks('nope'), {});
+  assert.deepEqual(readSidePicks('[1]'), {});
+  assert.deepEqual(readSidePicks(null), {});
 });

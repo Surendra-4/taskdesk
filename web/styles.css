@@ -160,8 +160,11 @@ button > svg, .icon-btn svg, .rowact svg { display: block; flex: none; }
 .voice-state.pending { color: var(--live); }
 .voice-state.bad { color: var(--danger); }
 .msg-user.voice.pending .voice-still i { animation: voice-wave 1.3s ease-in-out infinite; }
-.msg-user.voice.pending .voice-still i:nth-child(3n) { animation-delay: 0.15s; }
-.msg-user.voice.pending .voice-still i:nth-child(3n + 1) { animation-delay: 0.3s; }
+/* Positional pseudo-classes only on a class, never on a tag or `*` (`i:nth-child`, `div:nth-child`): the browser checks such a
+   rule against every element of that tag and marks each parent, and then every row added to a long chat restyled all the
+   rows (~10 ms per live event). */
+.msg-user.voice.pending .voice-still .vbar:nth-child(3n) { animation-delay: 0.15s; }
+.msg-user.voice.pending .voice-still .vbar:nth-child(3n + 1) { animation-delay: 0.3s; }
 @keyframes voice-wave { 50% { opacity: 0.35; } }
 .voice-skel { display: grid; gap: 7px; padding: 4px 0 3px; }
 .voice-skel i { display: block; height: 9px; border-radius: 5px; background: linear-gradient(90deg, color-mix(in srgb, var(--ink) 9%, transparent) 0%, color-mix(in srgb, var(--ink) 18%, transparent) 50%, color-mix(in srgb, var(--ink) 9%, transparent) 100%); background-size: 200% 100%; animation: voice-shimmer 1.4s linear infinite; }
@@ -281,9 +284,10 @@ button > svg, .icon-btn svg, .rowact svg { display: block; flex: none; }
 .working { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--ink-muted); padding: 2px 0; }
 .working .link-btn { margin-left: 6px; }
 .skeleton-lines { display: flex; flex-direction: column; gap: 12px; }
-.skeleton-lines div { height: 14px; border-radius: var(--radius-2xs); background: linear-gradient(90deg, var(--surface-strong) 0%, var(--surface-hover) 50%, var(--surface-strong) 100%); background-size: 200% 100%; animation: td-shimmer 1.4s linear infinite; }
-.skeleton-lines div:nth-child(2) { width: 80%; }
-.skeleton-lines div:nth-child(3) { width: 60%; }
+/* A class on each line, not `div:nth-child` (see .vbar above). */
+.skeleton-line { height: 14px; border-radius: var(--radius-2xs); background: linear-gradient(90deg, var(--surface-strong) 0%, var(--surface-hover) 50%, var(--surface-strong) 100%); background-size: 200% 100%; animation: td-shimmer 1.4s linear infinite; }
+.skeleton-line.w80 { width: 80%; }
+.skeleton-line.w60 { width: 60%; }
 
 /* Plan and composer */
 .chat-foot { flex: none; padding: 0 28px 14px; }
@@ -299,7 +303,7 @@ button > svg, .icon-btn svg, .rowact svg { display: block; flex: none; }
 .composer-hint { font-size: var(--fs-xs); line-height: 18px; color: var(--ink-muted); padding: 8px 4px 0; display: flex; gap: 4px 16px; align-items: center; flex-wrap: wrap; }
 .composer-hint kbd { height: 18px; min-width: 18px; padding: 0 5px; font-size: var(--fs-2xs); letter-spacing: 0.04em; color: var(--ink); }
 .hint-item { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
-.hint-item kbd + kbd { margin-left: -2px; }
+.hint-item kbd:not(:first-child) { margin-left: -2px; }
 .hint-btn { all: unset; cursor: pointer; display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; border-radius: 5px; }
 .hint-btn:hover { color: var(--ink); }
 .hint-btn:hover kbd { border-color: var(--line-soft); }
@@ -880,8 +884,7 @@ button.media-tile:focus-visible { outline: 2px solid var(--ink); outline-offset:
 .rowact.icon { width: 24px; padding: 0; font-size: var(--fs-sm); }
 .rowact:hover:not(:disabled) { border-color: var(--line); background: var(--surface-hover); color: var(--ink); }
 .rowact:disabled { opacity: .3; cursor: default; }
-.rowact.danger:hover:not(:disabled), .rowact.armed { color: var(--danger); }
-.rowact.armed { border-color: var(--danger); }
+.rowact.danger:hover:not(:disabled) { color: var(--danger); }
 /* The preferred model's picker in a Popover: the ModelPicker draws its own card. */
 .mpicker { width: min(360px, calc(100vw - 16px)); padding: 0; border: 0; background: none; box-shadow: none; overflow: visible; }
 .models-select { display: inline-flex; align-items: center; gap: 6px; height: var(--control-h-sm); padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: var(--surface-hover); box-shadow: 0 0 0 1px var(--line); font-size: var(--fs-sm); }
@@ -1109,7 +1112,7 @@ div.out-row { cursor: default; }
 .team-steps span { width: 18px; height: 3px; border-radius: 2px; background: var(--surface-strong); }
 .team-steps span.on { background: var(--action); }
 .team-add-step { display: flex; align-items: center; gap: 10px; font-size: var(--fs-sm); }
-.team-add-step > span:nth-child(2) { flex: 1; }
+.team-step-text { flex: 1; }
 .team-step-n { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--surface-hover); font-size: var(--fs-2xs); font-weight: 600; color: var(--ink-muted); }
 .team-add .muted.small { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); }
 .team-dialog .composer-hint, .places-dialog .composer-hint { padding: 0; }
@@ -1846,6 +1849,9 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
   .phone .side-actions .side-item.search input { font-size: var(--fs-lg); }
   .phone .side-actions .side-item.search kbd { display: none; }
   .phone-tasks .todos-side { display: none; }
+  .phone-bots .side-actions, .phone-bots .todos-side, .phone-bots .list-head { display: none; }
+  .phone-bots .side-bots-bar { padding: 10px 16px 4px; gap: 8px; }
+  .phone-bots .side-bots-btn { height: 32px; font-size: var(--fs-md); }
   .phone-todos .side-actions > .side-item, .phone-todos .side-actions > .side-row, .phone-todos .side-list, .phone-todos .list-head { display: none; }
   .phone-todos .side-actions { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 16px; }
   .phone-todos .todo-row { min-height: 52px; font-size: var(--fs-lg); background: var(--surface); border-radius: 12px; margin-bottom: 6px; padding: 6px 8px; box-shadow: 0 0 0 0.5px var(--line); }
@@ -2124,8 +2130,8 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .side-top:has(> *) { height: var(--bar-h); }
 /* The Mac app's window buttons sit in this strip: it keeps its full height there. */
 .electron .side-top { height: var(--bar-h); }
-.side-actions.compact { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 10px 8px; }
-.side-actions.compact > * { order: 5; flex-basis: 100%; }
+.side-actions.compact { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 10px 6px; }
+.side-actions.compact > * { order: -1; flex-basis: 100%; }
 .side-actions.compact > .side-item.search { order: 0; flex: 1 1 0; min-width: 0; height: 32px; gap: 8px; padding: 0 8px; background: var(--surface); box-shadow: none; border: 1px solid var(--line); }
 .side-actions.compact > .side-item.search input::placeholder { color: var(--ink-faint); }
 .side-actions.compact > .side-item.search:focus-within { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 25%, transparent); }
@@ -2164,10 +2170,10 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .side-actions.compact + .bots-side { margin-top: -4px; }
 
 .list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 22px; margin: 0 18px 2px 20px; font-size: var(--fs-xs); font-weight: 500; color: var(--ink-muted); min-height: 22px; }
-.side-list { flex: 1; overflow-y: auto; padding: 2px 8px 8px; padding-top: 2px; }
+.side-list { flex: 1; overflow-y: auto; padding: 2px 10px 8px; }
 .srow { width: 100%; display: flex; align-items: center; gap: 6px; border: 0; background: none; text-align: left; position: relative; padding: 7px 8px; border-radius: var(--radius-sm); }
 .srow-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); }
-.srow.sel { background: var(--surface); box-shadow: 0 0 0 1px var(--line); z-index: 1; } /* above a hovered neighbour, so its background never covers the ring */
+.srow.sel { background: var(--surface); box-shadow: none; z-index: 1; } /* clean selected surface without clipped outer ring */
 
 .logins-warn { display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; padding: 7px 10px; color: var(--danger); font: inherit; font-size: var(--fs-xs); font-weight: 500; text-align: left; cursor: pointer; border-radius: var(--radius-sm); box-shadow: none; border: 1px solid var(--line); background: var(--surface); }
 
@@ -2240,7 +2246,7 @@ button.mrow.team-more { border-top: 1px solid var(--line); }
 .srow-now .srow-botname { color: var(--ink-muted); }
 .chip.bot-chip { flex-shrink: 0; color: var(--ink-muted); background: color-mix(in srgb, var(--bot-tint) 9%, transparent); border-color: transparent; }
 /* Bots grouped by company (bot.company): a heading per company on All Bots and in the sidebar. */
-.bots-group-head { margin: 0 0 10px; font-size: var(--fs-sm); font-weight: 600; color: var(--ink-muted); letter-spacing: 0.02em; }
+.bots-group-head { margin: 0 0 10px; font-size: var(--fs-sm); font-weight: 600; color: var(--ink); }
 .bots-side-group { display: flex; align-items: center; gap: 4px; width: 100%; padding: 8px 8px 2px 22px; border: 0; background: none; text-align: left; font: inherit; font-size: var(--fs-2xs); color: var(--ink-faint); cursor: pointer; }
 .bots-side-group .chev svg, .bots-group-head .chev svg { width: 12px; height: 12px; }
 .bots-group-head button { display: inline-flex; align-items: center; gap: 4px; padding: 6px 0; border: 0; background: none; font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer; }
@@ -2879,9 +2885,12 @@ details[open] > summary::before { transform: rotate(90deg); }
 .ib-thread-title h2 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .ib-thread-sub { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); min-width: 0; }
 .ib-stack { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
-.ib-stack > * + * { border-top: 1px solid var(--line); }
+/* A class on both sides, not `> * + *`: a sibling or structural rule whose right side is `*` is checked against every
+   element of the page and marks every parent, so each row added to a long chat restyled all the rows (~17 ms per live
+   event). Keep such rules off `*` everywhere. */
+.ib-stack > .ib-item + .ib-item { border-top: 1px solid var(--line); }
 .ib-stack.flat { border: 0; background: none; gap: 16px; overflow: visible; }
-.ib-stack.flat > * + * { border-top: 0; }
+.ib-stack.flat > .ib-item + .ib-item { border-top: 0; }
 .ib-stack:not(.flat) .ib-msg { padding: 16px 18px 18px; }
 .ib-fold { display: grid; grid-template-columns: minmax(80px, 170px) minmax(0, 1fr) auto; gap: 12px; align-items: center; width: 100%; height: 40px; padding: 0 18px; border: 0; background: none; font: inherit; font-size: var(--fs-sm); color: var(--ink); text-align: left; cursor: pointer; }
 .ib-fold:hover, .ib-more:hover { background: var(--surface-hover); }
@@ -2943,7 +2952,9 @@ a.ib-at:hover { text-decoration: underline; }
 /* Row actions in settings groups are outline buttons, never bare text (docs/ui.md rule 1). */
 .mgroup .btn.ghost:not(.danger):not(.icon) { background: var(--surface); box-shadow: 0 0 0 1px var(--line-soft), 0 1px 2px rgb(var(--ink-rgb) / 0.05); }
 .mgroup .btn.ghost:not(.danger):not(.icon):hover:not(:disabled) { background: var(--surface-hover); }
-.mgroup > div + div > .mrow:first-child { border-top: 1px solid var(--line); }
+/* No tag next to `+` or `~` (`span + span`, `div + div`): the browser keys such a rule on the tag, and every row added to
+   a long chat (full of divs and spans) restyled all the other rows, ~10 ms per live event. `:first-child` is cheap. */
+.mgroup > :not(:first-child) > .mrow:first-child { border-top: 1px solid var(--line); }
 .mpage-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .mpage-head h2 { margin: 0; font-weight: 600; font-size: var(--fs-2xl); letter-spacing: -0.02em; display: inline-flex; align-items: center; gap: 8px; }
 .mpage-sub { margin: 0; color: var(--ink-muted); font-size: var(--fs-md); }
@@ -3128,7 +3139,7 @@ a.ib-at:hover { text-decoration: underline; }
 /* The sidebar's filter next to the views (web/SideSort.tsx) and its menu. */
 .seg-row > .seg { flex: 1 1 auto; margin: 0; min-width: 0; }
 /* Cramped with the filter button: tighter segments, a button as small as the segment bar is tall. */
-.seg-row { display: flex; align-items: center; margin: 4px 6px 6px 10px; gap: 2px; }
+.seg-row { display: flex; align-items: center; margin: 2px 10px 6px 10px; gap: 4px; justify-content: flex-end; }
 .seg-row > .seg button { padding: 0 5px; gap: 5px; }
 .seg-row > .seg .count { min-width: 14px; height: 14px; padding: 0 3px; }
 @media (forced-colors: none) {
@@ -3178,10 +3189,10 @@ a.ib-at:hover { text-decoration: underline; }
 
 /* The round mark at the start of a task row (RowMark in icons.tsx, rule `rowMark` in web/rowstatus.ts): the state at
    a glance. Filled for what wants the person (?, key, !), tinted for a limit, a grey check when done, quiet else. */
-.rmark { width: 18px; height: 18px; flex: none; display: grid; place-items: center; font-size: 0; line-height: 0; color: var(--ink-faint); }
+.rmark, .side-bot-group-icon { width: 18px; height: 18px; flex: none; display: grid; place-items: center; font-size: 0; line-height: 0; color: var(--ink-faint); }
 .rmark .rm-p { display: none; }
 .rmark .rm-i { display: grid; place-items: center; }
-.rmark .rm-i svg { width: 16px; height: 16px; stroke-width: 2.2; }
+.rmark .rm-i svg, .side-bot-group-icon svg { width: 16px; height: 16px; stroke-width: 2.2; }
 .rmark .rm-w1, .rmark .rm-w2, .rmark .rm-w3 { transform-box: fill-box; transform-origin: center; animation: rmwave 1.6s ease-in-out infinite; }
 .rmark .rm-w2 { animation-delay: 0.2s; } .rmark .rm-w3 { animation-delay: 0.4s; }
 @keyframes rmwave { 0%, 100% { transform: translateY(0); opacity: 0.3; } 50% { transform: translateY(-3px); opacity: 1; } }
@@ -3193,8 +3204,8 @@ a.ib-at:hover { text-decoration: underline; }
 .rmark[data-mark="limit"] { color: var(--warn); }
 @media (prefers-reduced-motion: reduce) { .rmark .rm-w1, .rmark .rm-w2, .rmark .rm-w3 { animation: none; } }
 /* The phone shows the same one-line rows as the desktop, with bigger icons and touch rows. */
-.phone .rmark { width: 26px; height: 26px; }
-.phone .rmark .rm-i svg { width: 22px; height: 22px; }
+.phone .rmark, .phone .side-bot-group-icon { width: 26px; height: 26px; }
+.phone .rmark .rm-i svg, .phone .side-bot-group-icon svg { width: 22px; height: 22px; }
 .phone .srow-tm, .phone .srow-run { font-size: var(--fs-xs); }
 /* DatePick (web/DatePick.tsx): our own month calendar instead of the native date input. */
 .date-pick { position: relative; }
@@ -3263,4 +3274,3 @@ a.ib-at:hover { text-decoration: underline; }
 .tm-actions a.btn { text-decoration: none; }
 .sign-in-link-field { flex-basis: 100%; min-width: 0; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
 
-/* Settings › Tasks and replies › Sound: the sounds as chips that wrap (web/SoundPick.tsx). */

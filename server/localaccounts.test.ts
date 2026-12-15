@@ -138,5 +138,5 @@ test('a provider key typed in the app goes where readKey reads it; empty removes
 
 test('the phone may set a provider key on a single computer', () => {
   assert.equal(allowed('POST', ['api', 'providers', 'openrouter', 'key']), true);
-  assert.equal(allowed('POST', ['api', 'accounts', 'alex@example.com', 'delete']), false);
+  assert.equal(allowed('POST', ['api', 'accounts', 'login']), false);
 });

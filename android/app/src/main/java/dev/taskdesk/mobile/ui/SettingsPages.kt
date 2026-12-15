@@ -1,6 +1,18 @@
 package dev.taskdesk.mobile.ui
 
 import dev.taskdesk.mobile.tr
+import dev.taskdesk.mobile.AccountMenu
+import dev.taskdesk.mobile.api.PersonRef
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -152,7 +164,7 @@ internal fun NotificationsPage(demo: Boolean, onBack: () -> Unit) {
     }
 }
 
-/** Settings › Sessions, like the iPhone's BehaviorView: the task list, what needs you, and how new tasks start. */
+/** Settings › Chats, like the iPhone's BehaviorView: the task list, what needs you, and how new tasks start. */
 @Composable
 internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions: SettingsActions, onBack: () -> Unit) {
     val b = SettingsTree.Behavior
@@ -173,7 +185,7 @@ internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions:
 
             item { Head(tr(b.NEW_TASKS)) }
             item { DefaultFolderRow(personal, actions.folders, offline) }
-            item { SetFoot(tr("New sessions with the Automatic folder start here when your message names no project; a project you name still wins. None: your Source folder")) }
+            item { SetFoot(tr("New chats with the Automatic folder start here when your message names no project; a project you name still wins. None: your Source folder")) }
             item { PersonalSwitch(personal, "sameTask", false, tr(b.SAME_TASK), tr("Agents keep follow-ups in the current session and skip split proposals"), offline) }
             // An older server does not say it and has no phone route for it: no switch.
             me?.namesInAppLanguage?.let { on ->
@@ -184,28 +196,48 @@ internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions:
     }
 }
 
-/** Settings › Voice: the mic on or off, who makes the final text of a dictation, a test, the languages you speak, the
- *  phone's live preview while you speak, and your dictionary and snippets. */
+/** Settings › Voice: the mic on or off, who makes the final text of a dictation (the server's speech service as on the web,
+ *  VoiceSpeech.kt), a test with its details, the languages you speak, the phone's live preview while you speak, your
+ *  dictionary and snippets, and Advanced. The Speech service and Languages open pages of their own. */
 @Composable
 internal fun VoicePage(me: Me?, isServer: Boolean, offline: Boolean, actions: SettingsActions, onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val liveLang by dev.taskdesk.mobile.LiveText.language.collectAsState()
     val v = SettingsTree.Voice
     val speech = rememberSpeechSettings(actions)
+    var sub by remember { mutableStateOf<String?>(null) }
+    var askGemini by remember { mutableStateOf<dev.taskdesk.mobile.api.SpeechStatus.Cloud?>(null) }
+    androidx.activity.compose.BackHandler(enabled = sub != null) { sub = null }
+    when (sub) {
+        "service" -> return SpeechServicePage(speech, isServer, offline) { sub = null }
+        "languages" -> return LanguagesPage(speech, offline) { sub = null }
+    }
     SettingsPage(tr(SettingsTree.section("voice").key), onBack) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
             item { Spacer8() }
             if (me != null) item { SwitchRow(tr(v.VOICE_INPUT), tr("The mic in the reply box and in New task. Off when you dictate with another tool. On all your devices."), me.voice != false, !offline, actions.voice) }
-            // Android has one engine: Taskdesk makes the final text (on the server or your computer).
-            item { InfoRow(tr(v.TRANSCRIBE_WITH), if (isServer) tr("Taskdesk (server)") else tr("Taskdesk (your computer)")) }
-            item { Column { TestDictationRow(actions.testDictation, offline) } }
-            item { Column { LanguagesRow(speech, offline) } }
+            item {
+                Column {
+                    SpeechServiceRow(speech, isServer, offline, open = { sub = "service" }) {
+                        scope.launch { pickSpeech(speech, "cloud:" + dev.taskdesk.mobile.SpeechRules.RECOMMENDED_CLOUD) { askGemini = it } }
+                    }
+                }
+            }
+            item { Column { TestDictationRow(actions.testDictation, offline, speech.prefs.cleanup?.on ?: true) } }
+            item { Column { LanguagesRow(speech, offline) { sub = "languages" } } }
             item { LanguageRow(liveLang) { dev.taskdesk.mobile.LiveText.set(ctx, it) } }
             item { SetFoot(tr("Live text: while you speak, this phone shows a quick preview; the final text from Taskdesk replaces it. This device only.")) }
             item { NoteRow(speech.note) }
             item { Column { DictionaryBlock(speech, offline) } }
             item { Column { SnippetsBlock(speech, offline) } }
+            item { Column { VoiceAdvancedBlock(speech, offline) } }
             item { Spacer8() }
+        }
+    }
+    askGemini?.let { c ->
+        SpeechKeyDialog(speech, c, "", picking = true, onClose = { askGemini = null }) {
+            scope.launch { speech.put(mapOf("engine" to "cloud", "cloud" to mapOf("provider" to c.id)), speech.prefs.copy(engine = "cloud", cloud = dev.taskdesk.mobile.api.SpeechCloudPref(c.id))) }
         }
     }
 }
@@ -275,15 +307,115 @@ private fun RadioRow(title: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 /** Settings › AI providers, like the iPhone's: every AI provider as an equal, Claude accounts and the others by vendor, then
- *  Advanced (Compact long chats at). */
+ *  Advanced (Compact long chats at). Each Claude account and each shared provider has the web's ⋯ menu (ModelsPage.tsx
+ *  `accountRow`, AccountMenu), and each vendor's title folds its section on this device. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List<ProviderUsage>, offline: Boolean, refreshing: Boolean, actions: SettingsActions, onBack: () -> Unit) {
     val p = LocalPalette.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { actions.loadUsage() }
-    val shown = SettingsRules.shownAccounts(accounts)
+    val viewer = AccountMenu.Viewer(me?.multiplayer == true, me?.person, me?.admin == true)
+    // Remove is instant: the card goes at once; a failure brings it back with the error.
+    var removed by remember { mutableStateOf(setOf<String>()) }
+    val all = accounts.filter { AccountMenu.idOf(it) !in removed }
+    val shown = SettingsRules.shownAccounts(all)
     val sections = SettingsRules.usageSections(shown, providers)
     val personal = rememberPersonalSettings(actions)
+    val call = actions.call
+    val api = remember(actions.api) { actions.api?.invoke() }
+    var people by remember { mutableStateOf<List<PersonRef>>(emptyList()) }
+    LaunchedEffect(viewer.multiplayer) { if (viewer.multiplayer && call != null) people = runCatching { call.read<List<PersonRef>>("/api/people") }.getOrNull().orEmpty() }
+    var note by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    // The form open in a card: an account's (or provider's) id and which form ("cap", "sharing", "again", "upgrade").
+    var open by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var confirmRemove by remember { mutableStateOf<AccountUsage?>(null) }
+    val prefs = remember { ctx.getSharedPreferences("behavior", 0) }
+    var folded by remember { mutableStateOf(AccountMenu.foldedOf(prefs.getString(AccountMenu.FOLDED_KEY, null))) }
+    fun fold(id: String) {
+        folded = AccountMenu.toggleFold(folded, id)
+        prefs.edit().putString(AccountMenu.FOLDED_KEY, AccountMenu.foldedJson(folded)).apply()
+    }
+    // One call of a card's menu, then the page's numbers again; its words (or the error) above the cards.
+    fun act(work: suspend (SettingsCall) -> String?) {
+        val c = call ?: return
+        scope.launch {
+            runCatching { work(c) }.onSuccess { m -> m?.let { note = it }; error = null }.onFailure { error = it.message ?: tr("Failed.") }
+            actions.loadUsage()
+        }
+    }
+    fun toggleForm(id: String, form: String) { open = if (open == id to form) null else id to form }
+    fun reorder(a: AccountUsage, delta: Int) {
+        val before = shown.map { AccountMenu.idOf(it) }
+        val ids = AccountMenu.moveInOrder(before, AccountMenu.idOf(a), delta)
+        if (ids == before) return
+        act { c -> c("/api/accounts/order", "POST", mapOf("order" to ids)); null }
+    }
+    fun remove(a: AccountUsage) {
+        val id = AccountMenu.idOf(a)
+        removed = removed + id
+        act { c ->
+            runCatching { c("/api/accounts/${encPath(id)}/delete", "POST", emptyMap()) }.onFailure { removed = removed - id }.getOrThrow()
+            tr("{name} removed.", "name" to a.title)
+        }
+    }
+    fun accountMenu(a: AccountUsage, pos: Int): List<MenuEntry> = AccountMenu.items(a, viewer, shown, all).mapNotNull { item ->
+        val id = AccountMenu.idOf(a)
+        when (item) {
+            AccountMenu.Item.MOVE_UP -> MenuEntry(tr("Move up"), enabled = !AccountMenu.moveDisabled(item, pos, shown.size)) { reorder(a, -1) }
+            AccountMenu.Item.MOVE_DOWN -> MenuEntry(tr("Move down"), enabled = !AccountMenu.moveDisabled(item, pos, shown.size)) { reorder(a, 1) }
+            AccountMenu.Item.CHECK_AGAIN -> MenuEntry(tr("Check again")) { act { c -> c("/api/accounts/${encPath(id)}/check", "POST", emptyMap()); null } }
+            AccountMenu.Item.SIGN_IN_AGAIN -> api?.let { MenuEntry(tr("Sign in again")) { open = id to "again" } }
+            AccountMenu.Item.BRING_CONNECTORS -> api?.let { MenuEntry(tr("Bring my claude.ai connectors")) { open = id to "upgrade" } }
+            AccountMenu.Item.USAGE_CAP -> MenuEntry(AccountMenu.capLabel(a)) { toggleForm(id, "cap") }
+            AccountMenu.Item.SHARING -> MenuEntry(tr("Sharing")) { toggleForm(id, "sharing") }
+            AccountMenu.Item.MORE_USAGE -> MenuEntry(AccountMenu.moreUsageLabel(a)) { actions.openUrl(AccountMenu.CLAUDE_USAGE_URL) }
+            AccountMenu.Item.REMOVE -> MenuEntry(tr("Remove"), danger = true) { confirmRemove = a }
+        }
+    }
+    @Composable
+    fun accountForm(a: AccountUsage) {
+        val id = AccountMenu.idOf(a)
+        when (open?.takeIf { it.first == id }?.second) {
+            "cap" -> CapForm(a, onCancel = { open = null }) { five, week ->
+                open = null
+                act { c ->
+                    val r = c.send<CapReply>("/api/accounts/${encPath(id)}/cap", mapOf("fiveHour" to five, "sevenDay" to week))
+                    AccountMenu.capSaved(a.title, r.cap)
+                }
+            }
+            "sharing" -> SharingEditor(
+                a.owner ?: "company", a.sharedWith.orEmpty(), people,
+                save = { ch -> call?.invoke("/api/accounts/${encPath(id)}/sharing", "POST", ch.body()) },
+                onSaved = { actions.loadUsage() }, onError = { error = it }, onClose = { open = null },
+            )
+            "again", "upgrade" -> api?.let { client ->
+                val again = open?.second == "again"
+                AddClaude(client, shared = true, again = a.takeIf { again }, upgrade = a.takeIf { !again }, me = viewer.me, onCancel = { open = null }) { email, _ ->
+                    open = null; error = null
+                    note = if (again) tr("{name} is signed in again.", "name" to a.title) else tr("{email} added. Your tasks now get your claude.ai connectors.", "email" to email)
+                    actions.loadUsage()
+                }
+            }
+        }
+    }
+    @Composable
+    fun providerForm(pr: ProviderUsage) {
+        if (open != pr.id to "sharing") return
+        val grants = pr.accountGrants.orEmpty()
+        grants.forEach { g ->
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (grants.size > 1) Text(AccountMenu.grantHead(g.email, g.source, g.owner, people), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = p.ink)
+                SharingEditor(
+                    g.owner, g.sharedWith, people,
+                    save = { ch -> call?.invoke("/api/providers/${encPath(pr.id)}/sharing", "POST", mapOf("accountId" to g.id) + ch.body()) },
+                    onSaved = { actions.loadUsage() }, onError = { error = it }, onClose = { open = null },
+                )
+            }
+        }
+    }
     SettingsPage(tr(SettingsTree.section("accounts").key), onBack) { pad ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { if (!offline) actions.refreshUsage() }, modifier = Modifier.padding(pad).fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -299,7 +431,9 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                         }
                     }
                 }
-                if (actions.call != null) item(key = "top") { AiModelsTop(actions, accounts, providers, offline) }
+                if (call != null) item(key = "top") { AiModelsTop(actions, accounts, providers, offline) }
+                note?.let { n -> item(key = "note") { Text(n, style = MaterialTheme.typography.bodySmall, color = p.inkMuted, modifier = Modifier.padding(horizontal = 4.dp)) } }
+                error?.let { e -> item(key = "error") { Text(e, style = MaterialTheme.typography.bodySmall, color = p.danger, modifier = Modifier.padding(horizontal = 4.dp)) } }
                 if (accounts.isEmpty() && providers.isEmpty()) {
                     item { Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = p.inkFaint) } }
                 } else {
@@ -308,10 +442,14 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                     }
                     // Claude is a section like the others: shown only with accounts, in the same order (ready first, then by name).
                     sections.forEach { section ->
-                        item(key = "s-" + section.key) { SectionHeading(section.label) }
-                        when (section) {
+                        val shut = section.key in folded
+                        item(key = "s-" + section.key) { FoldHeading(section.label, shut) { fold(section.key) } }
+                        if (!shut) when (section) {
                             is SettingsRules.UsageSection.Claude -> {
-                                items(section.accounts, key = { "a-" + (it.id ?: it.email) }) { a -> AccountCard(a) }
+                                itemsIndexed(section.accounts, key = { _, it -> "a-" + AccountMenu.idOf(it) }) { pos, a ->
+                                    val menu = if (offline) emptyList() else accountMenu(a, pos)
+                                    AccountCard(a, menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } }, below = { accountForm(a) })
+                                }
                                 actions.switchAccount?.takeIf { section.accounts.size > 1 }?.let { a ->
                                     item(key = "switch") {
                                         UsageCardBox(Modifier.clickable(onClick = a)) {
@@ -331,7 +469,11 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                                 }
                             }
                             is SettingsRules.UsageSection.Vendor ->
-                                items(section.vendor.providers, key = { "p-" + it.id }) { pr -> ProviderCard(pr) }
+                                items(section.vendor.providers, key = { "p-" + it.id }) { pr ->
+                                    // The providers are shared by everyone of a server: only an admin changes who may use an account of one.
+                                    val menu = if (!offline && viewer.admin && call != null && !pr.accountGrants.isNullOrEmpty()) listOf(MenuEntry(tr("Sharing")) { toggleForm(pr.id, "sharing") }) else emptyList()
+                                    ProviderCard(pr, menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } }, below = { providerForm(pr) })
+                                }
                         }
                     }
                 }
@@ -342,6 +484,131 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                     item(key = "compact") { UsageCardBox { CompactRow(personal, offline) } }
                 }
                 item { Box(Modifier.height(16.dp)) }
+            }
+        }
+    }
+    confirmRemove?.let { a ->
+        AlertDialog(
+            onDismissRequest = { confirmRemove = null },
+            title = { Text(tr("Remove {name}?", "name" to a.title)) },
+            confirmButton = { TextButton(onClick = { confirmRemove = null; remove(a) }) { Text(tr("Remove"), color = p.danger) } },
+            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text(tr("Cancel")) } },
+        )
+    }
+}
+
+/** The answer of POST /api/accounts/<id>/cap. */
+@kotlinx.serialization.Serializable
+private data class CapReply(val cap: AccountUsage.Cap? = null, val resumed: Int = 0)
+
+private fun encPath(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+/** One item of a card's ⋯ menu. */
+private class MenuEntry(val label: String, val enabled: Boolean = true, val danger: Boolean = false, val run: () -> Unit)
+
+/** A card's ⋯ menu (the web's RowMenu): its items in order, Remove in the danger colour. */
+@Composable
+private fun CardMenu(entries: List<MenuEntry>) {
+    val p = LocalPalette.current
+    var shown by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { shown = true }, Modifier.size(32.dp)) { Icon(Icons.Filled.MoreVert, tr("More"), tint = p.inkMuted) }
+        DropdownMenu(shown, { shown = false }) {
+            entries.forEach { e ->
+                DropdownMenuItem(
+                    text = { Text(e.label, color = if (e.danger) p.danger else if (e.enabled) p.ink else p.inkFaint) },
+                    enabled = e.enabled,
+                    onClick = { shown = false; e.run() },
+                )
+            }
+        }
+    }
+}
+
+/** A vendor's title on Settings › AI providers: a tap folds its section on this device (the web's `models-folded`). */
+@Composable
+private fun FoldHeading(title: String, shut: Boolean, onToggle: () -> Unit) {
+    val p = LocalPalette.current
+    Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = p.inkMuted, modifier = Modifier.weight(1f))
+        Icon(
+            if (shut) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Filled.KeyboardArrowDown,
+            if (shut) tr("Show") else tr("Fold"), tint = p.inkFaint, modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+/** The usage cap of a Claude account (the web's CapForm): up to how much of each window its tasks use; then they go on
+ *  with the next account. Empty: no cap. */
+@Composable
+private fun CapForm(a: AccountUsage, onCancel: () -> Unit, onSave: (Int?, Int?) -> Unit) {
+    val p = LocalPalette.current
+    var five by remember { mutableStateOf(a.cap?.fiveHour?.takeIf { it > 0 }?.toString() ?: "") }
+    var week by remember { mutableStateOf(a.cap?.sevenDay?.takeIf { it > 0 }?.toString() ?: "") }
+    val valid = AccountMenu.capValid(five) && AccountMenu.capValid(week)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(tr("Stop using this account at"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+        listOf(Triple(five, { v: String -> five = v }, tr("% of 5 h")), Triple(week, { v: String -> week = v }, tr("% of the week"))).forEach { (value, set, label) ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value, set, Modifier.width(84.dp), singleLine = true, isError = !AccountMenu.capValid(value),
+                    placeholder = { Text("–") }, // i18n-ignore: an empty field
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                Text(label, color = p.ink, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TextButton(onClick = onCancel) { Text(tr("Cancel")) }
+            androidx.compose.material3.Button(onClick = { onSave(AccountMenu.capValue(five), AccountMenu.capValue(week)) }, enabled = valid) { Text(tr("Save")) }
+        }
+    }
+}
+
+/** Who owns an account and who may use it (the web's Team.tsx `Sharing`): the owner (the company or a person) and the
+ *  people it is shared with. Instant: the chips change at once; a failure shows the error and reloads the real state. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SharingEditor(owner: String, sharedWith: List<String>, people: List<PersonRef>, save: suspend (AccountMenu.Change) -> Unit, onSaved: () -> Unit, onError: (String) -> Unit, onClose: () -> Unit) {
+    val p = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    var s by remember(owner, sharedWith) { mutableStateOf(AccountMenu.Share(owner, sharedWith)) }
+    var picking by remember { mutableStateOf(false) }
+    fun change(c: AccountMenu.Change?) {
+        c ?: return
+        s = AccountMenu.apply(s, c)
+        scope.launch {
+            runCatching { save(c) }.onFailure { onError(it.message ?: tr("Failed.")) }
+            onSaved()
+        }
+    }
+    val name = { id: String -> AccountMenu.nameOf(id, people) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${tr("Sharing")} · ${AccountMenu.summary(s, people, name)}", color = p.ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)) // i18n-ignore: a separator
+            TextButton(onClick = onClose) { Text(tr("Done")) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("Owner"), color = p.inkMuted, style = MaterialTheme.typography.bodySmall)
+            // One pick from a list that grows with the team: a dropdown, not a row of chips.
+            Box {
+                TextButton(onClick = { picking = true }) {
+                    Text(name(s.owner))
+                    Icon(Icons.Filled.KeyboardArrowDown, null, modifier = Modifier.size(18.dp))
+                }
+                DropdownMenu(picking, { picking = false }) {
+                    (listOf("company") + people.map { it.id }).forEach { o ->
+                        DropdownMenuItem(text = { Text(name(o), fontWeight = if (o == s.owner) FontWeight.SemiBold else null) }, onClick = { picking = false; change(AccountMenu.pickOwner(s, o)) })
+                    }
+                }
+            }
+        }
+        Text(tr("Shared with"), color = p.inkMuted, style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = s.everyone, onClick = { change(AccountMenu.everyoneChip(s)) }, label = { Text(tr("Everyone")) })
+            if (s.owner != "company") FilterChip(selected = AccountMenu.none(s, people), onClick = { change(AccountMenu.privateChip(s, people)) }, label = { Text(tr("Private")) })
+            AccountMenu.others(s, people).forEach { o ->
+                FilterChip(selected = !s.everyone && o.id in s.sharedWith, onClick = { change(AccountMenu.toggle(s, o.id)) }, label = { Text(name(o.id)) })
             }
         }
     }
@@ -437,7 +704,7 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
             ready.forEachIndexed { i, id ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${i + 1}. ${nameOf(id)}", color = p.ink, modifier = Modifier.weight(1f)) // i18n-ignore: a number and a name
-                    if (by == "order") {
+                    run {
                         fun move(d: Int) {
                             val l = ready.toMutableList(); val j = i + d
                             if (j !in l.indices) return
@@ -486,17 +753,19 @@ private fun Badge(text: String, bad: Boolean, strong: Boolean = false) {
  * account switch of a task's limit row puts its buttons here (none on the Usage page).
  */
 @Composable
-internal fun AccountCard(a: AccountUsage, onUse: (() -> Unit)? = null, onRelogin: (() -> Unit)? = null, below: @Composable () -> Unit = {}) {
+internal fun AccountCard(a: AccountUsage, onUse: (() -> Unit)? = null, onRelogin: (() -> Unit)? = null, menu: (@Composable () -> Unit)? = null, below: @Composable () -> Unit = {}) {
     val p = LocalPalette.current
     val state = SettingsRules.accountState(a)
     UsageCardBox {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(a.title, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                a.plan?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.inkFaint) }
+                // The web's second line: email (when not the name), org, plan, claude.ai connectors, usage cap.
+                AccountMenu.sub(a).takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.inkFaint) }
             }
             val (text, bad) = SettingsRules.accountBadge(a)
             Badge(text, bad, strong = !bad && a.active == true)
+            menu?.invoke()
         }
         SettingsRules.accountProblem(a)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.danger) }
         if (state == "limited") a.limitedUntil?.let { Text(tr("Usable again {when}", "when" to RemindTimes.text(it.toLong())), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
@@ -520,7 +789,7 @@ internal fun AccountCard(a: AccountUsage, onUse: (() -> Unit)? = null, onRelogin
 }
 
 @Composable
-private fun ProviderCard(pr: ProviderUsage) {
+private fun ProviderCard(pr: ProviderUsage, menu: (@Composable () -> Unit)? = null, below: @Composable () -> Unit = {}) {
     val p = LocalPalette.current
     val groups = if (pr.ready) SettingsRules.groups(pr) else emptyList()
     val limit = if (pr.ready) SettingsRules.limit(pr) else null
@@ -531,6 +800,7 @@ private fun ProviderCard(pr: ProviderUsage) {
                 if (pr.status.isNotBlank()) Text(pr.status, style = MaterialTheme.typography.bodySmall, color = if (pr.ready) p.inkFaint else p.danger)
             }
             Badge(if (!pr.ready) tr("Not ready") else if (limit != null) tr("Limited") else tr("Ready"), bad = !pr.ready || limit != null)
+            menu?.invoke()
         }
         limit?.resetsAt?.let { Text(tr("Usable again {when}", "when" to RemindTimes.text(it.toLong())), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
         if (groups.size == 1) groups[0].windows.forEach { w -> UsageBar(w.label, w.pct, w.resetsAt) }
@@ -543,6 +813,7 @@ private fun ProviderCard(pr: ProviderUsage) {
             if (g.limited) g.limitedUntil?.let { Text(tr("Usable again {when}", "when" to RemindTimes.text(it.toLong())), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
             g.windows.forEach { w -> UsageBar(w.label, w.pct, w.resetsAt) }
         }
+        below()
     }
 }
 

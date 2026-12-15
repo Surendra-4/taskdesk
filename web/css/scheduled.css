@@ -31,6 +31,4 @@
 .sch-runs .bad { color: var(--danger); }
 .sch-acts { flex: none; display: flex; align-items: center; gap: 2px; }
 .sch-acts .icon-btn svg { width: 15px; height: 15px; }
-.sch-acts .icon-btn.sch-confirm { width: auto; min-width: 0; padding: 0 8px; background: var(--danger-soft); color: var(--danger); }
-.sch-confirm-text { font-size: var(--fs-xs); font-weight: 600; }
 .phone .sch-row { flex-wrap: wrap; }

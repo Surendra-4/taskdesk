@@ -660,8 +660,8 @@ function Ready({ first, ready, launching, onStart, onLater }: { first: string; r
             ) : (
               <span className="ready-typing">
                 <i />
-                <i />
-                <i />
+                <i className="d2" />
+                <i className="d3" />
               </span>
             )}
           </div>

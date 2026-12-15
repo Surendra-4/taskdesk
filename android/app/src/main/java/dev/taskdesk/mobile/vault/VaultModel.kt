@@ -293,10 +293,53 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
     /** A refused computer may ask again. */
     fun forgetRefused(id: String) = macCall("/api/mac/refused/forget", mapOf("mac" to id))
 
-    private fun macCall(path: String, body: Map<String, Any>) {
+    /** Several computers: the default one (run_on_mac without a name, "my-mac"). POST /api/mac/primary. */
+    fun makeDefault(c: MacPage.Paired) = macCall("/api/mac/primary", mapOf("mac" to c.id), Note(true, tr("{name} is the default now: agents use it when they name no computer.", "name" to c.label)))
+
+    /** Forget a paired computer, after this phone's own approval (fingerprint, face or screen lock). POST /api/mac/unpair. */
+    fun forgetComputer(c: MacPage.Paired) {
+        scope.launch {
+            try {
+                Auth.confirm(tr("Forget {name}?", "name" to c.label), tr("Agents can no longer run anything on it"))
+            } catch (_: Cancelled) {
+                return@launch
+            } catch (e: Exception) {
+                note.value = Note(false, e.message ?: tr("Failed."))
+                return@launch
+            }
+            macCall("/api/mac/unpair", mapOf("mac" to c.id), Note(true, tr("Forgot {name}. It asks again the next time it connects.", "name" to c.label)))
+        }
+    }
+
+    /**
+     * Approve commands first from this phone (the web's Turn on / Turn off): it only asks the computer, which decides with
+     * its own Touch ID (server/macguard.ts setMacGuard). The phone that approves turns it off with its own signed message
+     * instead ([unpair] without keep): never unsigned.
+     */
+    fun switchGuard(on: Boolean) = guardCall(if (on) "guard-on" else "guard-off", "/api/mac/guard", mapOf("on" to on), if (on) tr("Computer guard is on.") else tr("Computer guard is off."))
+
+    /** Asks the computer to forget its paired phone (Touch ID there, server/macguard.ts forgetMacPhone). */
+    fun forgetPhone() = guardCall("guard-forget", "/api/mac/guard/forget", emptyMap(), tr("Your computer forgot the phone. Requests now ask on the computer."))
+
+    private fun guardCall(what: String, path: String, body: Map<String, Any?>, done: String) {
+        val a = api ?: return
+        if (busy.value != null) return
+        busy.value = what
+        scope.launch {
+            try {
+                a.call(path, "POST", body, long = true)
+                note.value = Note(true, done)
+            } catch (e: Exception) {
+                note.value = Note(false, e.message ?: tr("Failed."))
+            } finally { if (busy.value == what) busy.value = null }
+            load()
+        }
+    }
+
+    private fun macCall(path: String, body: Map<String, Any>, done: Note? = null) {
         val a = api ?: return
         scope.launch {
-            runCatching { a.call(path, "POST", body) }.onFailure { note.value = Note(false, it.message ?: tr("Failed.")) }
+            runCatching { a.call(path, "POST", body) }.onSuccess { if (done != null) note.value = done }.onFailure { note.value = Note(false, it.message ?: tr("Failed.")) }
             mac.value = runCatching { json.decodeFromString(MacPage.serializer(), a.call("/api/mac")) }.getOrNull() ?: mac.value
         }
     }

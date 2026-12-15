@@ -16,6 +16,7 @@ import { MEDIA_MAX, readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
 import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, ownWords, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
+import { serverTextIn } from '../web/i18n/server.ts';
 
 /** `names`: how each allowed user is called ("Ada"), shown next to their id in Settings. */
 type Config = { allow: string[]; names?: Record<string, string>; chatId: string | null; bot: string | null; botUserId: string | null; appId: string | null };
@@ -123,7 +124,7 @@ const COMMANDS = [
   { name: 'new', description: 'Start a fresh chat' },
   { name: 'stop', description: 'Stop what the agent is doing' },
   { name: 'help', description: 'What you can write here' },
-].map((c) => ({ ...c, type: 1, contexts: [1], integration_types: [0] }));
+].map((c) => ({ ...c, description_localizations: { de: serverTextIn('de', c.description) }, type: 1, contexts: [1], integration_types: [0] }));
 
 /** Saves the bot token after Discord accepted it, registers the commands and connects. */
 export async function setToken(person: string | null, token: unknown): Promise<DiscordStatus> {

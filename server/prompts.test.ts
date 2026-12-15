@@ -12,7 +12,7 @@ fs.mkdirSync(data, { recursive: true });
 process.env.TASKDESK_DATA = data;
 process.env.HOME = dir;
 
-const { agentAppend, browserNetNote, whereToWork, openStepsNote, messengerWords, systemFixPrompt, MAX_STEPS } = await import('./prompts.ts');
+const { agentAppend, browserNetNote, whereToWork, openStepsNote, messengerWords, systemFixPrompt, notDoneWhilePrOpen, MAX_STEPS } = await import('./prompts.ts');
 
 test('messengerWords: none falls back to a plain phrase, one name stands alone', () => {
   assert.equal(messengerWords([]), 'their messenger');
@@ -142,4 +142,16 @@ test('systemFixPrompt: the cleanup tips and the ps options fit the system, a ser
     assert.match(text, server ? /Do not quit the Taskdesk service/ : /Do not quit Ada's own apps/);
   }
   assert.equal(systemFixPrompt('Ada', ['disk 97% full']), !server && process.platform === 'darwin' ? mac : linux);
+});
+
+test('agentAppend: a pull request that waits for someone else\'s review ends in report_done, no check-back card', () => {
+  const t = agentAppend('Ann');
+  assert.match(t, /report_done and stop: no card asking whether to check back on it later/);
+  assert.doesNotMatch(t, /Use a "remind" option when waiting on someone else's review\./);
+});
+
+test('notDoneWhilePrOpen: a PR that only waits for review gets report_done again, no remind card', () => {
+  const t = notDoneWhilePrOpen('Ann', ['https://github.com/acme/app/pull/7']);
+  assert.match(t, /only waits for the maintainers' or someone else's review and no decision or deadline of Ann depends on it, call report_done again/);
+  assert.doesNotMatch(t, /a "remind" option when it waits on someone else's review/);
 });

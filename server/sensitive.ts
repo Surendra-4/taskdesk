@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { siteHost } from './browserproxy.ts';
 import { bareHost, type Cookie } from './sitefilter.ts';
+import { setAside } from './setaside.ts';
 
 /** The default list: each entry covers the host and all its subdomains. A server adds its own product's admin
  *  (for example app.example.com) to the list in its data file (POST /api/browser/sensitive, admins). */
@@ -82,7 +83,10 @@ export function loadSensitive(env: NodeJS.ProcessEnv = process.env): SensitiveCo
     const raw = JSON.parse(fs.readFileSync(sensitiveFile(env), 'utf8')) as { sites?: unknown };
     const sites = Array.isArray(raw.sites) ? [...new Set(raw.sites.map((s) => normPattern(String(s))).filter((s): s is string => !!s))] : [...DEFAULT_SENSITIVE];
     return { sites };
-  } catch {
+  } catch (e) {
+    // Only a missing file is the default list; one that does not read is kept aside (setaside.ts), so the next save
+    // does not write the defaults over the person's own sites.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(sensitiveFile(env), e);
     return { sites: [...DEFAULT_SENSITIVE] };
   }
 }

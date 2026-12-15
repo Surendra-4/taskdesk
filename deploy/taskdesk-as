@@ -35,8 +35,8 @@
 # unit    ^td-[a-z0-9-]{1,60}$, the unit becomes <unit>.service
 # --cwd   working directory, the person's home or below it (default: home); incognito: /home/user or below it
 # --env   extra environment, keys ANTHROPIC_MODEL, CLAUDE_CODE_*, TASKDESK_*, MAX_THINKING_TOKENS,
-#         CLAUDE_AGENT_SDK_VERSION, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, FORCE_COLOR, NO_COLOR, and TERM, COLUMNS, LINES for
-#         terminals. HOME USER LOGNAME SHELL PATH TMPDIR LANG TERM XDG_RUNTIME_DIR DOCKER_HOST are set here.
+#         CLAUDE_AGENT_SDK_VERSION, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, FORCE_COLOR, NO_COLOR, TZ (a time zone name,
+#         valid_tz), and TERM, COLUMNS, LINES for terminals. HOME USER LOGNAME SHELL PATH TMPDIR LANG TERM XDG_RUNTIME_DIR DOCKER_HOST are set here.
 # --tmp   the task's own /tmp and /var/tmp (^task-[a-z0-9-]{1,55}$, the task's unit name without td-): sandboxed units
 #         get /var/lib/taskdesk-tmp/<person>/<key>/{tmp,var-tmp} bound there instead of PrivateTmp, so files in /tmp
 #         stay from one turn (unit) of the task to the next (issue #1141), and no other person or task sees them. Without
@@ -90,6 +90,9 @@ valid_unit() { [[ $1 =~ ^td-[a-z0-9-]{1,60}$ ]]; }
 valid_dev_unit() { [[ $1 =~ ^td-dev-[a-z0-9-]{1,53}$ ]]; }
 valid_box() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,59}$ ]]; }
 valid_tmp() { [[ $1 =~ ^task-[a-z0-9-]{1,55}$ ]]; }
+# TZ: a zone name only ("America/Los_Angeles", "UTC"; #2864). No '.', so no '..'; no leading ':' or '/', so TZ never
+# names a file (glibc reads ":path" and "/path" as a zone file, and this runs as root).
+valid_tz() { [[ ${#1} -le 64 && $1 =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]]; }
 valid_person() { [[ $1 =~ ^td-[a-z][a-z0-9-]{0,30}$ ]]; }
 # Task /tmp folders (--tmp). Root-owned down to the key, so a person can neither list them nor put a link in the place
 # of their own folders (systemd binds the source as root: a link there could bind another person's files). Only the
@@ -336,6 +339,7 @@ while [ $# -gt 0 ]; do
         CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY|GH_TOKEN|CODEX_API_KEY|TASKDESK_MCP_TOKEN) die "--env $k: secrets go through --secrets (stdin), never argv" ;;
         TERM) [[ $v =~ ^[A-Za-z0-9.+_-]{1,40}$ ]] || die "--env TERM: invalid value"; term=$v ;;
         COLUMNS|LINES) [[ $v =~ ^[0-9]{1,4}$ ]] || die "--env $k: invalid value"; envs+=(-E "$k=$v") ;;
+        TZ) valid_tz "$v" || die "--env TZ: not a time zone name"; envs+=(-E "TZ=$v") ;;
         *)
           [[ $k =~ ^(ANTHROPIC_MODEL|CLAUDE_CODE_[A-Z_]+|TASKDESK_[A-Z_]+|MAX_THINKING_TOKENS|CLAUDE_AGENT_SDK_VERSION|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|FORCE_COLOR|NO_COLOR)$ ]] || die "--env key not allowed: $k"
           envs+=(-E "$k=$v") ;;

@@ -67,6 +67,15 @@ test("a key's value (Keys › Show/Copy) is never kept for a repeat: the same ke
     assert.equal(b.headers.get('idempotent-replay'), null);
     assert.equal(l.made.length, 2);
     assert.equal(keptBytes(), 0);
+    // The routes read the path in parts, so a trailing or doubled slash reaches the same reveal: it is not kept either.
+    for (const p of ['/api/secrets/reveal/', '/api/secrets//reveal']) {
+      const c = await l.post(p, { prompt: 'v' }, 'reveal:test-2');
+      const d = await l.post(p, { prompt: 'v' }, 'reveal:test-2');
+      assert.equal(c.status, 200, p);
+      assert.equal(d.headers.get('idempotent-replay'), null, p);
+      assert.equal(keptBytes(), 0, p);
+    }
+    assert.equal(l.made.length, 6);
   } finally {
     l.close();
   }

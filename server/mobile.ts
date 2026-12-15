@@ -14,7 +14,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { isPlanTool } from '../web/plan.ts';
-import { DATA_DIR, getEvents, getTask, listTasks, ownerOnlyTask, shownTasks, tasksVersion, type ChatEvent, type Task } from './store.ts';
+import { DATA_DIR, eventsVersion, getEvents, getTask, listTasks, ownerOnlyTask, shownTasks, tasksVersion, type ChatEvent, type Task } from './store.ts';
 import { archivePage, archiveQuery, listOf, slimTask } from './tasklist.ts';
 import { can } from './authz.ts';
 import { LOCAL_CTX, byAgent, type Ctx } from './ctx.ts';
@@ -24,7 +24,7 @@ import { AVATAR_PATH, serveAvatar } from './avatars.ts';
 import { isServer } from './mode.ts';
 import { meshConfig } from './mesh.ts';
 import { SHARE_PREFIX, servePhoneShare } from './meshshare.ts';
-import { failed, jsonCached, jsonCachedBy, requestUrl } from './routes/router.ts';
+import { failed, jsonCached, jsonCachedBy, jsonVersioned, requestUrl } from './routes/router.ts';
 import { toWire } from './publictask.ts';
 import { closeStreamsFor, openStream, recheckStreams } from './mobilestream.ts';
 import { idempotent, IDEMPOTENT_SERVER_HEADER, tapBody } from './idempotency.ts';
@@ -347,10 +347,16 @@ const TASK_ACTIONS = new Set(['reply', 'react', 'send-now', 'cancel-queued', 'ex
   // A voice bubble: Cancel while it transcribes, Transcribe again once it failed or heard nothing (#1254, as on the web).
   'voice-cancel', 'voice-retry']);
 
-/** Which API calls the phone may make. Everything else (terminals, commands, sharing or removing accounts, editing providers, settings, place setup) stays on the computer. */
 /** Keys › Show and Copy: a key's value (routes/secrets.ts reveal). */
 export const REVEAL_PATH = '/api/secrets/reveal';
 
+/** Whether a request goes to the reveal. Compared in parts, as the routes read the path, so a trailing or doubled slash
+ * ("/api/secrets/reveal/") is the reveal too and cannot slip into the kept answers. */
+export function isRevealPath(parts: string[]): boolean {
+  return parts.join('/') === REVEAL_PATH.slice(1);
+}
+
+/** Which API calls the phone may make. Everything else (terminals, commands, settings, place setup) stays on the computer. */
 export function allowed(method: string, parts: string[]): boolean {
   if (parts[0] !== 'api') return false;
   if (parts[1] === 'folders' && parts.length === 2) return method === 'GET';
@@ -418,6 +424,13 @@ export function allowed(method: string, parts: string[]): boolean {
   // rejected, start the automatic re-login (relogin.ts). The routes check who may use or manage the account.
   if (parts[1] === 'accounts' && parts.length === 3 && parts[2] === 'switch') return method === 'POST';
   if (parts[1] === 'accounts' && parts.length === 4 && parts[3] === 'relogin') return method === 'POST' && parts[2] !== 'add';
+  // Settings › AI providers, a Claude account's menu as on the web (ModelsPage.tsx): Check again, Usage cap, Sharing,
+  // Remove, and the person's own order (Move up / Move down). The routes check who may (its owner or an admin; sharing
+  // only a signed-in admin, accounts.ts `mayManage`); the phone is always the person itself, never an agent.
+  if (parts[1] === 'accounts' && parts.length === 3 && parts[2] === 'order') return method === 'POST';
+  if (parts[1] === 'accounts' && parts.length === 4 && parts[2] !== 'add' && ['check', 'cap', 'sharing', 'delete'].includes(parts[3])) return method === 'POST';
+  // A provider's account sharing on a shared server (Codex or Antigravity accounts of its people): a signed-in admin only.
+  if (parts[1] === 'providers' && parts.length === 4 && parts[3] === 'sharing') return method === 'POST';
   // Adding a Claude account (or signing one in again) from the phone, as on the web's Team page: start the sign-in,
   // ask for its state, send the code Claude's page shows, cancel. On a shared server and on a single computer
   // (accounts.ts startAddAccount, startAddAccountLocal); the routes check who may add or manage.
@@ -441,8 +454,14 @@ export function allowed(method: string, parts: string[]): boolean {
   if (parts[1] === 'settings' && parts.length === 3 && (parts[2] === 'working-chip' || parts[2] === 'voice' || parts[2] === 'bug-offers' || parts[2] === 'language' || parts[2] === 'time-zone' || parts[2] === 'name' || parts[2] === 'names-in-app-language')) return method === 'POST';
   // Settings › Sessions: the person's own switches and default folder (routes/settings.ts), one lean route.
   if (parts[1] === 'settings' && parts.length === 3 && parts[2] === 'personal') return method === 'GET' || method === 'POST';
-  // Settings › Voice: the person's languages, dictionary and snippets (routes/speech.ts), nothing else of the speech API.
+  // Settings › Voice (routes/speech.ts), as on the web: the status (engines, models, cloud services, clean-up models),
+  // the person's choices (languages, dictionary, snippets, engine, Advanced), using a local model (the route lets only
+  // an admin download one on a shared server), the person's own cloud key (the route refuses agents; the phone never
+  // keeps it) and a test recording. The machine's hardware, other model actions and learned words stay off the phone.
+  if (parts[1] === 'speech' && parts.length === 2) return method === 'GET';
   if (parts[1] === 'speech' && parts.length === 3 && parts[2] === 'prefs') return method === 'GET' || method === 'POST';
+  if (parts[1] === 'speech' && parts.length === 3 && (parts[2] === 'key' || parts[2] === 'test')) return method === 'POST';
+  if (parts[1] === 'speech' && parts.length === 5 && parts[2] === 'models' && parts[4] === 'use') return method === 'POST';
   // Settings › Profile › Profile picture (shared server only: the route answers 404 elsewhere).
   if (parts[1] === 'profile-picture' && parts.length === 2) return method === 'GET' || method === 'POST';
   // The favourite models of the model picker (the same list on every device): read and save the whole list.
@@ -454,15 +473,27 @@ export function allowed(method: string, parts: string[]): boolean {
   if (parts[1] === 'care') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && parts[2] === 'settings' && method === 'POST');
   // Bug reports to the Taskdesk team (routes/reports.ts): the list, a preview, sending, an offered report.
   if (parts[1] === 'bug-reports') return (parts.length === 2 && (method === 'GET' || method === 'POST')) || (parts.length === 3 && (parts[2] === 'preview' || parts[2] === 'github' ? method === 'POST' : parts[2] !== 'offer' && method === 'GET'));
-  // The Mac channel: the paired computer, the log, "Run on my computer without asking" and "I'm closing my computer"
-  // (pairing and unpairing stay on the web).
-  // The phone is the person's own: it may also allow or refuse a computer that waits, and undo a refusal.
+  // The Mac channel: the paired computers, the log, "Run on my computer without asking" and "I'm closing my computer".
+  // The phone is the person's own (its bearer token, never an agent): it may also allow or refuse a computer that waits,
+  // undo a refusal, make a computer the default, forget one (after the phone's own Face ID or biometrics), and ask the
+  // computer to switch Approve commands first or to forget the paired phone. Those two only ask: the computer decides
+  // with its own Touch ID (routes/mac.ts, macguard.ts setMacGuard, forgetMacPhone). The phone's own signed way to turn
+  // the guard off is /api/vault/mac/unpair (vaultRoute).
   // Settings › Maintenance › Update settings: the update channel of a paired computer (the route refuses agents).
-  if (parts[1] === 'mac') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && (parts[2] === 'auto' || parts[2] === 'closing' || parts[2] === 'pairing' || parts[2] === 'update-channel') && method === 'POST') || (parts.length === 4 && parts[2] === 'refused' && parts[3] === 'forget' && method === 'POST');
+  if (parts[1] === 'mac') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && ['auto', 'closing', 'pairing', 'primary', 'unpair', 'guard', 'update-channel'].includes(parts[2]) && method === 'POST') || (parts.length === 4 && ((parts[2] === 'refused' && parts[3] === 'forget') || (parts[2] === 'guard' && parts[3] === 'forget')) && method === 'POST');
   // The brief of a task that connects one service of the catalog (Settings › Connectors › Connect a service).
-  if (parts[1] === 'connectors' && parts.length === 3 && parts[2] === 'prompt') return method === 'GET';
-  // Logins: the person's connector logins and keys (names only), log in again, replace or check a key.
-  if (parts[1] === 'logins') return (parts.length === 2 && method === 'GET') || (parts.length === 3 && (parts[2] === 'summary' ? method === 'GET' : ['login', 'check', 'secret'].includes(parts[2]) && method === 'POST'));
+  // Connectors: the brief of a Connect, the person's connectors and a search of every catalog (read), add one (a
+  // catalog name or a URL) and remove one, and the connectors per folder (read, save). The route refuses agents for
+  // every change (server/routes/connectors.ts).
+  if (parts[1] === 'connectors' && parts.length === 2) return method === 'GET' || method === 'POST';
+  if (parts[1] === 'connectors' && parts.length === 3) return ['prompt', 'list', 'search'].includes(parts[2]) ? method === 'GET' : ['add', 'remove'].includes(parts[2]) && method === 'POST';
+  // Logins: the person's connector logins and keys (names only), log in again, replace or check a key, a connector's
+  // level (the route refuses agents; the phone asks for Face ID before loosening it), and a Microsoft
+  // account's sign-in with a code (start it, read its code; the route refuses agents and answers only its person).
+  if (parts[1] === 'logins') {
+    if (parts.length === 4) return parts[2] === 'device' && method === 'GET';
+    return (parts.length === 2 && method === 'GET') || (parts.length === 3 && (parts[2] === 'summary' ? method === 'GET' : ['login', 'check', 'secret', 'device', 'level'].includes(parts[2]) && method === 'POST'));
+  }
   // Attachments for a new task or a reply (photos, files): saved like the Mac's, the message names their paths.
   if (parts[1] === 'upload' && parts.length === 2) return method === 'POST';
   if (parts[1] === 'tasks' && parts.length === 4 && method === 'POST') return TASK_ACTIONS.has(parts[3]);
@@ -829,8 +860,9 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
           const task = getTask(parts[2]);
           // Same rule as the web's events route: the WhatsApp chat is its owner's alone (authz.ts `can`).
           if (!task || !can(ctx, task, 'read')) return json(res, 404, { error: 'No such task' });
-          // gzipped with an ETag: the open chat polls every 2.5 s and mostly gets a 304 without a body.
-          return void jsonCached(req, res, slimEvents(getEvents(task.id)));
+          // gzipped with an ETag of the chat's version: the open chat polls every 2.5 s and mostly gets a 304, which
+          // costs nothing (the body is built only when the chat changed).
+          return void jsonVersioned(req, res, `mev.${eventsVersion(task.id)}.${task.owner ?? ''}`, () => slimEvents(getEvents(task.id)));
         }
         // The push stream (mobilestream.ts): Server-Sent Events that say when the list or a chat changed, so the app
         // loads them then instead of polling; only about tasks this person may read.
@@ -843,7 +875,7 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
         // running twice (idempotency.ts; docs/mesh.md "Requests and the connection").
         // A key's value (Keys › Show/Copy) is a read with nothing to repeat: it skips the kept answers, so the value is
         // never held in memory for a repeat.
-        if (url.pathname === REVEAL_PATH) return allowed(method, parts) ? api(ctx, req, res, url) : json(res, 404, { error: 'Not found' });
+        if (isRevealPath(parts)) return allowed(method, parts) ? api(ctx, req, res, url) : json(res, 404, { error: 'Not found' });
         return idempotent(ctx.person ?? '', req, res, () => {
           if (parts[0] === 'api' && parts[1] === 'push' && parts.length <= 3 && method === 'POST') return pushRoute(ctx, req, res, parts[2]);
           if (parts[0] === 'api' && parts[1] === 'vault' && parts.length <= 5) return vaultRoute(ctx, req, res, method, parts);

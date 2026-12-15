@@ -73,7 +73,6 @@ export const DE_SECRETS: Record<string, string> = {
   'Add value': 'Wert hinzufügen',
   'A new value from the service · R': 'Ein neuer Wert vom Dienst · R',
   'Connectors that need it connect once it is stored': 'Connectoren, die ihn brauchen, verbinden sich, sobald er gespeichert ist',
-  'Press ⌫ again to remove this provider (its key stays on Settings › Passwords and keys › Keys).': 'Drück noch einmal ⌫, um diesen Anbieter zu entfernen (sein Schlüssel bleibt unter Einstellungen › Passwörter und Schlüssel › Schlüssel).',
   // Translated at render (Secrets.tsx LEVELS, Logins.tsx ACCESS)
   'Taskdesk and your agents use it without asking you': 'Taskdesk und deine Agenten nutzen ihn, ohne dich zu fragen',
   'A task asks you first, on your phone or computer (face or fingerprint)': 'Eine Aufgabe fragt dich vorher, auf deinem Handy oder Computer (Gesicht oder Fingerabdruck)',

@@ -572,8 +572,10 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
     const messages = Math.max(0, used - fixed);
     if (used > limit && messages > window * 0.2 && messages > compactedAt + window * 0.1 && s.messages.length > 2) {
       const c = await compactSession(o, s);
+      // An empty summary waits for the same growth as one that worked, counted from the size that asked for it
+      // (the estimate can be far below it), else every step pays for another.
+      compactedAt = c ? estimate(s.messages) : messages;
       if (c) {
-        compactedAt = estimate(s.messages);
         used = compactedAt + fixed;
         save();
       }

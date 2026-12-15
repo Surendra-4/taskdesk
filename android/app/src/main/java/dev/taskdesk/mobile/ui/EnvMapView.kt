@@ -179,7 +179,7 @@ internal fun EnvMapView(
                                         .size(18.dp).background(p.ink, CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Filled.Check, tr("New sessions run here"), Modifier.size(12.dp), tint = p.onInk)
+                                    Icon(Icons.Filled.Check, tr("New chats run here"), Modifier.size(12.dp), tint = p.onInk)
                                 }
                             }
                         }

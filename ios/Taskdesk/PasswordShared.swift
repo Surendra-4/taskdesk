@@ -210,9 +210,26 @@ enum PwShared {
     static func queue(_ body: [String: Any]) {
         var b = body
         if let sid = pageServer() { b[sidField] = sid }
+        b[idField] = UUID().uuidString
         setPending(pending() + [b])
     }
     static let sidField = "_sid"
+    /// Each waiting save's own id: the app and the extension may flush at the same time, so a sent save is removed by
+    /// its id, never by its place in the queue (the other flush may have removed one before it, issue #3124).
+    static let idField = "_qid"
+
+    /// The queue without `sent`: by its id, or for a save of an older build (no id) by its whole content.
+    static func removing(_ sent: [String: Any], from all: [[String: Any]]) -> [[String: Any]] {
+        let same: ([String: Any]) -> Bool
+        if let id = sent[idField] as? String {
+            same = { ($0[idField] as? String) == id }
+        } else {
+            same = { $0[idField] == nil && NSDictionary(dictionary: $0).isEqual(to: sent) }
+        }
+        var left = all
+        if let i = left.firstIndex(where: same) { left.remove(at: i) }
+        return left
+    }
 
     // Saving logins from other apps (the extension's save, docs/passwords.md "Saving from other apps").
 
@@ -248,15 +265,14 @@ enum PwShared {
             return sid == nil || tag == sid
         }
         var sent = 0
-        while let i = pending().firstIndex(where: mine) {
-            var b = pending()[i]
+        while let queued = pending().first(where: mine) {
+            var b = queued
             b[sidField] = nil
+            b[idField] = nil
             var stop = false
             do { try await send(b); sent += 1 } catch is PwSave.Offline { stop = true } catch {}
             if stop { break }
-            var left = pending()
-            if i < left.count { left.remove(at: i) }
-            setPending(left)
+            setPending(removing(queued, from: pending()))
         }
         return sent
     }

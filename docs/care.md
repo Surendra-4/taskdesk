@@ -147,8 +147,8 @@ that runs a checkout by hand (no channel file) refuses. The phone listener allow
 
 | Call | Body / answer |
 | --- | --- |
-| `GET /api/care[?days=7]` | `{settings: {repair, reports}, nightly: {available, on, taskId, cron, nextRunAt, lastRunAt, last, summary, summaryAt}, update: {mode: 'server'|'computer', …server-update fields, version}, summary: {total, open, fixed, repairs, reported, taskdesk}, failures: [...], repo, github, sending}` |
-| `POST /api/care/settings` | `{repair?: boolean, reports?: 'issue'|'off', nightly?: boolean}` → the status (the person or their own sessions) |
+| `GET /api/care[?days=7]` | `{settings: {repair, reports}, nightly: {available, on, taskId, cron, nextRunAt, lastRunAt, last, summary, summaryAt}, update: {mode: 'server'\|'computer', …server-update fields, version}, summary: {total, open, fixed, repairs, reported, taskdesk}, failures: [...], repo, github, sending}` |
+| `POST /api/care/settings` | `{repair?: boolean, reports?: 'issue'\|'off', nightly?: boolean}` → the status (the person or their own sessions) |
 | `POST /api/care/failures/<id>` | `{cause?, note?, fixed?, report?: {url}}` → the row (repair turns and the nightly run) |
 | `GET /api/care/failures/<id>/report` | the masked report |
 | `POST /api/care/failures/<id>/send` | sends it privately; 403 while reports are `off`, 409 when `TASKDESK_REPORT_URL=off` |

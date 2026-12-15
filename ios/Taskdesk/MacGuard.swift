@@ -192,6 +192,15 @@ extension MacGrantItem {
 /// equivalent there). Only a Mac has the Computer guard (its signed Touch ID helper).
 enum ComputerCheck {
     static func hasGuard(_ platform: String?) -> Bool { (platform ?? "mac") == "mac" }
+    /// The computer's word by its platform (web/device.ts computerName): "Mac", "PC", "Linux computer", else "computer".
+    static func word(_ platform: String?) -> String {
+        switch platform {
+        case "mac": return tr("Mac")
+        case "windows": return tr("PC")
+        case "linux": return tr("Linux computer")
+        default: return tr("computer")
+        }
+    }
     static func name(_ platform: String?, presence: String?) -> String {
         switch platform ?? "mac" {
         case "windows":

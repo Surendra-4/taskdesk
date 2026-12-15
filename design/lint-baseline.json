@@ -68,8 +68,7 @@
     "button-raw": 3
   },
   "web/InboxPage.tsx": {
-    "button-raw": 2,
-    "control-raw": 3
+    "button-raw": 2
   },
   "web/Issues.tsx": {
     "button-raw": 2,
@@ -162,7 +161,8 @@
     "selector-dup": 1
   },
   "web/css/panel-sections.css": {
-    "selector-dup": 3
+    "selector-dup": 3,
+    "selector-slow": 1
   },
   "web/css/progress.css": {
     "radius-raw": 3
@@ -210,7 +210,8 @@
     "font-size-raw": 23,
     "radius-raw": 119,
     "selector-dup": 10,
-    "styles-rule": 2483,
+    "selector-slow": 3,
+    "styles-rule": 2482,
     "z-index-raw": 29
   }
 }

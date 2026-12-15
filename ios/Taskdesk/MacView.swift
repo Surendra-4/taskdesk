@@ -29,6 +29,8 @@ struct MacView: View {
     @AppStorage(MacGuardKey.windowKey) private var macWindow = 120
     /// A load is under way: the 3-second poll skips its turn instead of piling up requests behind a slow one.
     @State private var loading = false
+    /// The computer whose Forget waits for the confirmation (then Face ID).
+    @State private var forgetting: MacPage.Paired?
 
     /// The Command history (the `log` of GET /api/mac).
     @State private var log: [MacLogEntry] = []
@@ -62,6 +64,12 @@ struct MacView: View {
         }
         .navigationTitle(tr("Your computer"))
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(tr("Forget {name}?", ["name": forgetting?.label ?? ""]), isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible, presenting: forgetting) { c in
+            Button(tr("Forget this computer"), role: .destructive) { Task { await forgetComputer(c) } }
+            Button(tr("Cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(tr("Agents can no longer run anything on it. It asks again the next time it connects."))
+        }
         // Reads again every 3 s while the page is open: a loop in .task (ends with the page), not a Timer.publish kept in
         // the view, which started over each time the parent drew it again.
         .task {
@@ -78,7 +86,13 @@ struct MacView: View {
     private var computerSection: some View {
         Section {
             if let m = mac {
-                LabeledContent(tr("Computer"), value: m.paired == nil ? tr("Not set up") : "\(m.host ?? m.paired?.name ?? tr("Computer")) · \(m.online == true ? tr("Connected") : tr("Offline"))") // i18n-ignore
+                // One row per paired computer (web/Mac.tsx); an older server sends only `paired` (one line).
+                let computers = m.macs ?? []
+                if computers.isEmpty {
+                    LabeledContent(tr("Computer"), value: m.paired == nil ? tr("Not set up") : "\(m.host ?? m.paired?.name ?? tr("Computer")) · \(m.online == true ? tr("Connected") : tr("Offline"))") // i18n-ignore
+                } else {
+                    ForEach(computers) { c in computerRow(c, several: computers.count > 1) }
+                }
                 ForEach(m.pendingList ?? []) { c in pairingRow(c) }
                 ForEach(m.refused ?? []) { c in refusedRow(c) }
                 if m.paired != nil {
@@ -148,6 +162,7 @@ struct MacView: View {
                 // Offline: what the Mac said last (the server keeps it), so a paired iPhone still shows as paired.
                 Text(g.id == nil ? tr("Computer offline") : g.connected ? (on ? tr("On") : tr("Off")) : "\(on ? tr("On") : tr("Off")) · " + tr("Computer offline")).foregroundStyle(on ? Color.green : .secondary) // i18n-ignore
             }
+            guardSwitchRows(g, here: here, on: on)
         } else if g.id == nil || !g.connected {
             LabeledContent(tr("Computer"), value: tr("Computer offline"))
         }
@@ -175,6 +190,105 @@ struct MacView: View {
             Button(tr("Stop approvals on this phone"), role: .destructive) { Task { await unpairMac(g, keep: true) } }
                 .disabled(busy != nil)
         }
+    }
+
+    /// Approve commands first from this phone (the web's Turn on / Turn off / Forget the phone): these only ask the computer,
+    /// which decides with its own Touch ID (server/macguard.ts setMacGuard, forgetMacPhone). The phone that approves turns
+    /// the guard off with its own signed message instead (Turn Computer guard off, unpairMac): never unsigned.
+    @ViewBuilder private func guardSwitchRows(_ g: VaultMac, here: Bool, on: Bool) -> some View {
+        if g.connected && g.setOnMac == true {
+            if !on {
+                Button { Task { await switchGuard(on: true) } } label: {
+                    if busy == "guard-on" { ProgressView() } else { Label(tr("Turn on"), systemImage: "lock") }
+                }
+                .disabled(busy != nil)
+            } else if !here {
+                Button(role: .destructive) { Task { await switchGuard(on: false) } } label: {
+                    if busy == "guard-off" { ProgressView() } else { Label(tr("Turn off"), systemImage: "lock.open") }
+                }
+                .disabled(busy != nil)
+            }
+            if g.paired && !here {
+                Button(role: .destructive) { Task { await forgetPhone() } } label: {
+                    if busy == "guard-forget" { ProgressView() } else { Text(tr("Forget the phone")) }
+                }
+                .disabled(busy != nil)
+            }
+            if busy?.hasPrefix("guard-") == true { Text(tr("Confirm on your computer (fingerprint, face or password)…")).font(.caption).foregroundStyle(.secondary) }
+        } else if g.connected {
+            Text(tr("Update Taskdesk on your computer to switch the guard there.")).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// A paired computer: its name, platform word, state and Default; its menu has Make default and Forget this computer.
+    private func computerRow(_ c: MacPage.Paired, several: Bool) -> some View {
+        HStack(spacing: 10) {
+            Circle().fill(c.online == true ? Color.green : Color.secondary.opacity(0.5)).frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(c.label)
+                Text([ComputerCheck.word(c.platform ?? "mac"), c.online == true ? tr("Connected") : tr("Offline"), several && c.primary == true ? tr("Default") : nil].compactMap { $0 }.joined(separator: " · ")) // i18n-ignore: its parts go through tr()
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Menu {
+                if several && c.primary != true {
+                    Button { Task { await makeDefault(c) } } label: { Label(tr("Make default"), systemImage: "star") }
+                }
+                Button(role: .destructive) { forgetting = c } label: { Label(tr("Forget this computer"), systemImage: "trash") }
+            } label: {
+                if busy == "computer-\(c.id)" { ProgressView() } else { Image(systemName: "ellipsis.circle").imageScale(.large) }
+            }
+            .disabled(busy != nil)
+            .accessibilityLabel(tr("Computer"))
+        }
+    }
+
+    private func makeDefault(_ c: MacPage.Paired) async {
+        guard let api = store.api else { return }
+        busy = "computer-\(c.id)"
+        defer { busy = nil }
+        do {
+            try await api.macPrimary(mac: c.id)
+            note = (true, tr("{name} is the default now: agents use it when they name no computer.", ["name": c.label]))
+        } catch { note = (false, error.localizedDescription) }
+        await load()
+    }
+
+    /// Forget a computer: the confirmation, then this phone's own Face ID (or passcode), then the call.
+    private func forgetComputer(_ c: MacPage.Paired) async {
+        guard let api = store.api else { return }
+        do {
+            try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: tr("Forget {name}: agents can no longer run anything on it", ["name": c.label]))
+        } catch { return }
+        busy = "computer-\(c.id)"
+        defer { busy = nil }
+        do {
+            try await api.macUnpair(mac: c.id)
+            note = (true, tr("Forgot {name}. It asks again the next time it connects.", ["name": c.label]))
+        } catch { note = (false, error.localizedDescription) }
+        await load()
+    }
+
+    private func switchGuard(on: Bool) async {
+        guard let api = store.api else { return }
+        busy = on ? "guard-on" : "guard-off"
+        defer { busy = nil }
+        do {
+            try await api.macGuard(on: on)
+            note = (true, on ? tr("Computer guard is on.") : tr("Computer guard is off."))
+        } catch { note = (false, error.localizedDescription) }
+        await load()
+    }
+
+    private func forgetPhone() async {
+        guard let api = store.api else { return }
+        busy = "guard-forget"
+        defer { busy = nil }
+        do {
+            try await api.macGuardForget()
+            note = (true, tr("Your computer forgot the phone. Requests now ask on the computer."))
+        } catch { note = (false, error.localizedDescription) }
+        await load()
     }
 
     /// Right after the pairing: the person confirms here that the computer showed the same code; then one Face ID lets

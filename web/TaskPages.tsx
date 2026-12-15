@@ -13,6 +13,7 @@ import { cronText } from "./cron.ts";
 import { fromCron, toCron, type Tr } from "./repeat.ts";
 import { rowMark, rowMarkLabel } from "./rowstatus.ts";
 import { needsYou, needsYouShown, viewOf } from "./view.ts";
+import { useConfirm } from "./ConfirmDialog.tsx";
 import { isTyping } from "./typing.ts";
 import { undoable } from "./undo.ts";
 import { Badge, Button, Empty, IconButton } from "./ui.tsx";
@@ -118,7 +119,7 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
     .sort((a, b) => rank(a.t, a.j) - rank(b.t, b.j) || a.j.nextRunAt - b.j.nextRunAt);
   const [sel, setSel] = useState(0);
   const [editing, setEditing] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<string | null>(null);
+  const [confirmUi, ask] = useConfirm();
   const key = (r: JobRow) => `${r.t.id}:${r.j.id}`;
   const cur = rows[Math.min(sel, rows.length - 1)];
   const fail = (e: unknown) => flash((e as Error).message);
@@ -129,11 +130,10 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
     else if (a === "pause")
       void (r.j.paused ? api.resumeJob(r.t.id, r.j.id) : api.pauseJob(r.t.id, r.j.id)).then(() => flash(tr(r.j.paused ? "Resumed: {name}" : "Paused: {name}", { name })), fail);
     else if (a === "edit") setEditing(key(r));
-    else if (confirm !== key(r)) setConfirm(key(r));
-    else {
-      setConfirm(null);
-      void api.unscheduleJob(r.t.id, r.j.id).then(() => flash(tr("Deleted: {name}", { name })), fail);
-    }
+    else
+      void ask({ title: tr("Delete the schedule {name}?", { name }), body: tr("The task stays; it no longer runs on this schedule."), action: tr("Delete") }).then(
+        (yes) => void (yes && api.unscheduleJob(r.t.id, r.j.id).then(() => flash(tr("Deleted: {name}", { name })), fail)),
+      );
   };
   const ref = useRef({ rows, cur, act, editing, open: c.onOpen });
   ref.current = { rows, cur, act, editing, open: c.onOpen };
@@ -166,13 +166,9 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
       window.removeEventListener(SCHEDULED_ACT, onAct);
     };
   }, []);
-  useEffect(() => {
-    if (!confirm) return;
-    const t = setTimeout(() => setConfirm(null), 4000);
-    return () => clearTimeout(t);
-  }, [confirm]);
   return (
     <Page title={tr("Scheduled")} lede={tr("Tasks that run again on a schedule. Each row is one schedule.")} onBack={c.onBack} back={false} className="tp-pg sch-pg">
+      {confirmUi}
       <div className="sch-top">
         <Button variant="primary" size="sm" onClick={onNew} tip={tr("A new task with Repeat on · ⇧⌘E on New task")}>
           <I.plus />
@@ -242,8 +238,8 @@ export function ScheduledPage({ tasks, flash, onNew, ...c }: Common & { tasks: T
                       }}
                     />
                   </PickPopover>
-                  <IconButton size="sm" className={confirm === k ? "sch-confirm" : undefined} onClick={() => act(r, "delete")} tip={confirm === k ? tr("Click again to delete · ⌫") : tr("Delete this schedule · ⌫")} label={tr("Delete")}>
-                    {confirm === k ? <span className="sch-confirm-text">{tr("Delete?")}</span> : <I.trash />}
+                  <IconButton size="sm" onClick={() => act(r, "delete")} tip={tr("Delete this schedule · ⌫")} label={tr("Delete")}>
+                    <I.trash />
                   </IconButton>
                 </span>
               </div>

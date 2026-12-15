@@ -17,6 +17,11 @@ Android (`android/…/Theme.kt`) apps use the same tokens and button kinds. Wher
    them the keys (arrows, typeahead, Enter, Esc), focus handling and ARIA. Only file pickers, sliders and colour wells
    stay native. A label names its control with `htmlFor`; never put a `Select` or a button inside a `<label>` (a
    click anywhere on its row would open it).
+   No Radix part is modal for the browser: a modal one puts `pointer-events: none`, a scroll lock (an inherited CSS
+   variable on `<body>`) and `aria-hidden` on the app, and the browser restyles every node of the page on open and on
+   close (~250 ms each with a long chat). Dialogs (`web/surface.tsx`, `components/ui/dialog.tsx`, the confirm dialog)
+   pass `modal={false}`, draw their own scrim, keep Tab inside (`web/focustrap.ts`) and say `aria-modal`; `Select` is
+   built on the menu's radio items, since Radix's Select is always modal; menus pass `modal={false}`.
 2a. **Keys.** An open Radix overlay (dropdown, menu, popover) owns its keys: window key handlers return early on
    `inOverlay(e)` (web/typing.ts). A dialog keeps the app's Esc order (App.tsx): Radix does not close it by itself.
    A key the input method is composing with never reaches a handler (`guardComposing`, web/typing.ts): a new

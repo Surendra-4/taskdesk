@@ -45,12 +45,23 @@ export function openModel(tier: 'best' | 'cheap' = 'best'): string {
 export type OrModel = { id: string; created?: number; hugging_face_id?: string | null; pricing?: { prompt?: string; completion?: string }; supported_parameters?: string[]; expiration_date?: string | null };
 export type ZdrEndpoint = { model_id: string; supported_parameters?: string[]; status?: number };
 
-/** "z-ai/glm-5.4" → "z-ai/glm-#": the family of a model (its version numbers as #). */
-export const familyOf = (id: string) => id.replace(/-\d{4}(\d{4})?$/, '').replace(/\d+(\.\d+)*/g, '#');
+/** A parameter count ("20b", "1.5b", "a3b", "e4b", "8x7b"): the model's size, not its version. */
+const SIZE = /^(\d+x)?[ae]?\d+(\.\d+)?b$/i;
+/** The parts of an id between - _ / and :, each with its size kept apart from the version numbers. */
+const parts = (id: string) => id.split(/([-_/:])/);
+/** "z-ai/glm-5.4" → "z-ai/glm-#": the family of a model (its version numbers as #, its size as it is). */
+export const familyOf = (id: string) =>
+  parts(baseOf(id))
+    .map((p) => (SIZE.test(p) ? p.toLowerCase() : p.replace(/\d+(\.\d+)*/g, '#')))
+    .join('');
 /** A dated snapshot ("…-1017", "…-20261017"): a pin, used only when the plain id has no ZDR endpoint. */
 const snapshotOf = (id: string) => /-\d{4}(\d{4})?$/.test(id);
 const baseOf = (id: string) => id.replace(/-\d{4}(\d{4})?$/, '');
-const versionOf = (id: string) => (baseOf(id).match(/\d+(\.\d+)*/g) ?? []).map((v) => v.split('.').map(Number));
+const versionOf = (id: string) =>
+  parts(baseOf(id))
+    .filter((p) => !SIZE.test(p))
+    .flatMap((p) => p.match(/\d+(\.\d+)*/g) ?? [])
+    .map((v) => v.split('.').map(Number));
 function newerVersion(a: string, b: string): number {
   const va = versionOf(a).flat();
   const vb = versionOf(b).flat();
