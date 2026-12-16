@@ -140,6 +140,8 @@ export async function createSend(person: string | null, input: Record<string, un
     if (body.mode === 'forward') {
       if (!body.to?.includes('@')) throw new Error('Name who to forward it to.');
     } else if (!body.text?.trim()) throw new Error('Nothing to send: write a reply first.');
+    // The person took everyone out of To: never back to the sender.
+    else if (body.to !== undefined && !body.to.trim()) throw new Error('Name who it goes to.');
   } else {
     const s = inbox.sources.find((x) => x.id === input.source);
     if (!s) throw new Error('No such channel');
