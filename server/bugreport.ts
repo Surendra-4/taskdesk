@@ -96,18 +96,20 @@ const IPV6 = /(?<![A-Za-z0-9:.])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])|(?<!
 const WINDOWS_HOME = /\b[A-Za-z]:[\\/]+(?:Users|Documents and Settings)[\\/]+[^\\/\s'"]+|\\{2,}wsl(?:\.localhost|\$)\\+[^\\\s'"]+\\+home\\+[^\\\s'"]+/gi;
 const URL_PASSWORD = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^:\s/@"']*:)(?!\[secret\])([^\s/@"']+)@/g;
 const AUTH_SCHEME = /\b((?:[Bb]earer|Basic)\s+)(?!\[secret\])([^\s"',;]{8,})/g;
-// A name that ends in _PWD / -PWD (MYSQL_PWD) is a password; a plain PWD or OLDPWD is the shell's folder.
-const KEY_VALUE = /\b([A-Za-z0-9_-]*?(?:api[_-]?key|token|secret|password|passwd|pass|[_-]pwd|authorization|cookie|session)["']?\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?)(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"',;]{6,}))/gi;
+// A quoted value, here and below, ends at the quote it began with, backslashes included: \"…\" is JSON in JSON. A line
+// that was cut may have none. A name that ends in _PWD / -PWD (MYSQL_PWD) is a password; a plain PWD or OLDPWD is the
+// shell's folder.
+const KEY_VALUE = /\b([A-Za-z0-9_-]*?(?:api[_-]?key|token|secret|password|passwd|pass|[_-]pwd|authorization|cookie|session)(?:\\*["'])?\s*[:=]\s*(?:[^\s\w"',;]*(?:Bearer|Basic)\s+)?)(?:(\\*["'])(?!\2).+?(?:(?<!\\)\2|$)|(?!\\+["'])[^\s"',;]{6,})/gim;
 // A secret flag with a space before its value, as command lines write it ("--password hunter2"; the `=` form is
 // KEY_VALUE's). The flag's name ends in the secret word ("--admin-password", "--github-token"), so "--max-tokens 4096"
 // and "--token-count 5" stay; a next flag is no value. keytool writes one dash ("-storepass", "-srckeypass").
-const SECRET_FLAG = /(?<![\w-])(--(?:[a-z0-9]+-)*(?:password|passwd|secret|token|api-?key|apikey)(?![\w-])\s+|-(?:src|dest)?(?:store|key)pass\s+)(?:"([^"\r\n]*)"|'([^'\r\n]*)'|(?!\[secret\]|-)([^\s"',;]+))/gi;
+const SECRET_FLAG = /(?<![\w-])(--(?:[a-z0-9]+-)*(?:password|passwd|secret|token|api-?key|apikey)(?![\w-])\s+|-(?:src|dest)?(?:store|key)pass\s+)(?:(\\*["'])(?!\2).+?(?:(?<!\\)\2|$)|(?!\[secret\]|-|\\+["'])[^\s"',;]+)/gim;
 // "gh secret set NAME --body X" (or -b X, --body=X): the secret's value.
-const GH_SECRET = /(\bgh\s+secret\s+set\b[^\r\n]*?\s(?:--body|-b)(?:\s+|=))(?:"([^"\r\n]*)"|'([^'\r\n]*)'|(?!\[secret\]|-)([^\s"',;]+))/g;
+const GH_SECRET = /(\bgh\s+secret\s+set\b[^\r\n]*?\s(?:--body|-b)(?:\s+|=))(?:(\\*["'])(?!\2).+?(?:(?<!\\)\2|$)|(?!\[secret\]|-|\\+["'])[^\s"',;]+)/gm;
 // A .netrc entry, on one line or several: "machine host login name password X" (also "default …").
 const NETRC = /(\b(?:machine\s+\S+|default)(?:\s+(?:login|account|port)\s+\S+)*\s+password\s+)(?!\[secret\])(\S+)/g;
 // curl's "-u name:password" / "--user name:password": the password part. Only after curl: "docker run -u 1000:1000" is ids.
-const CURL_USER = /(\bcurl\b[^\r\n]*?\s(?:-u\s*|--user[\s=]+)["']?[^\s:"']*:)(?!\[secret\])([^\s"']+)/g;
+const CURL_USER = /(\bcurl\b[^\r\n]*?\s(?:-u\s*|--user[\s=]+)(?:\\*["'])?[^\s:"']*:)(?!\[secret\])([^\s"']+)/g;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The words this install knows that would name someone or something: people, logins, Linux users, homes, hosts. */
@@ -143,7 +145,7 @@ export function knownWords(): string[] {
 }
 
 /** A masked value keeps its quotes. */
-const quoted = (_: string, before: string, dq?: string, sq?: string) => (dq !== undefined ? `${before}"[secret]"` : sq !== undefined ? `${before}'[secret]'` : `${before}[secret]`);
+const quoted = (_: string, before: string, quote = '') => `${before}${quote}[secret]${quote}`;
 
 /** A text as it may leave: secrets, emails, phone numbers, IPs, tailnet names and the known words replaced. */
 export function mask(text: string, known: string[] = knownWords()): string {
@@ -234,6 +236,13 @@ export function clientErrorsOf(person: string | null, now = Date.now(), dataDir 
 
 // ---------- the task's technical trail ----------
 
+/** Codex reports a command as its shell's line, quoted once more, in pieces where it holds a $ or a ! (/bin/zsh -lc
+ *  "…"'$x'"…"): the command as it was typed, for the masking. */
+const asTyped = (s: string): string => {
+  const shell = /^\S*sh -l?c (?=["'])/.exec(s);
+  return shell ? s.slice(shell[0].length).replace(/"((?:\\.|[^"\\])*)\\?(?:"|$)|'([^']*)(?:'|$)/g, (_, double?: string, single?: string) => single ?? double!.replace(/\\(["\\$`])/g, '$1')) : s;
+};
+
 /** The steps of a task, without what anyone wrote: tool names and failures, errors, statuses, the orchestrator's reasons.
  *  Each text is masked before it is cut, so a secret at the cut keeps no part of it. */
 export function trailOf(events: ChatEvent[], max = 40, masked?: (s: string) => string): string[] {
@@ -245,7 +254,7 @@ export function trailOf(events: ChatEvent[], max = 40, masked?: (s: string) => s
     if (ev.kind === 'user') lines.push(`${at} message (${ev.by ?? 'person'}${ev.mode ? `, ${ev.mode}` : ''})`);
     else if (ev.kind === 'assistant') lines.push(`${at} agent text (${ev.text.length} chars)`);
     else if (ev.kind === 'tool' && isThinking(ev)) continue; // the agent's thinking stays out of reports
-    else if (ev.kind === 'tool') lines.push(`${at} tool ${ev.name}${ev.isError ? ` FAILED: ${cut(ev.summary ?? '', 300)}` : ''}`);
+    else if (ev.kind === 'tool') lines.push(`${at} tool ${ev.name}${ev.isError ? ` FAILED: ${cut(asTyped(ev.summary ?? ''), 300)}` : ''}`);
     else if (ev.kind === 'error') lines.push(`${at} ERROR ${cut(ev.text, 1500)}`);
     else if (ev.kind === 'status') lines.push(`${at} status ${cut(ev.text, 300)}`);
     else if (ev.kind === 'orchestrator') lines.push(`${at} orchestrator ${ev.action}${ev.reason ? `: ${cut(ev.reason, 300)}` : ''}`);

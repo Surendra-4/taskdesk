@@ -86,6 +86,24 @@ test('mask: prefixed secret flags, keytool, gh secret set, .netrc and *_PWD (rep
   for (const keep of ['--max-tokens 5', '--token-count 5', '--tokens 5', '--admin-password --verbose', 'PWD=/srv/app OLDPWD=/srv']) assert.equal(br.mask(keep, []), keep, keep);
 });
 
+test('mask: a quoted value ends at its own quote, also in JSON in JSON', () => {
+  // private-scan: allow fake test values for the masking
+  const v = ['hu', 'nter', '2xyz'].join(''); // made at run time: a literal trips the secret scan
+  assert.equal(br.mask(String.raw`{\"password\":\"${v}\",\"user\":\"app\"}`, []), String.raw`{\"password\":\"[secret]\",\"user\":\"app\"}`);
+  assert.equal(br.mask(String.raw`{"password":"ab\"${v}"}`, []), '{"password":"[secret]"}');
+  assert.equal(br.mask(String.raw`{\"token\":\"\"}`, []), String.raw`{\"token\":\"\"}`);
+});
+
+test('trailOf: a password in a command Codex ran, whose line quotes it once more and in pieces', () => {
+  // private-scan: allow fake test values for the masking
+  const v = ['hu', 'nter'].join(''); // made at run time: a literal trips the secret scan
+  const steps = (summary: string) => br.trailOf([{ id: '1', at: 0, kind: 'tool', name: 'Bash', summary, isError: true }] as never, 40, (s) => br.mask(s, []))[0].replace('00:00:00 tool Bash FAILED: ', '');
+  assert.equal(steps(String.raw`/bin/zsh -lc "curl -d '{\"password\":\"${v}"'$2xyz"}'"' localhost"`), `curl -d '{"password":"[secret]"}' localhost`);
+  assert.equal(steps(String.raw`/bin/zsh -lc "mysql --password '${v}"'!2xyz'"' -e 1"`), `mysql --password '[secret]' -e 1`);
+  // A long command is cut, here inside the value.
+  assert.equal(steps(String.raw`/bin/bash -lc "curl -d '{\"password\":\"${v}2xy`), `curl -d '{"password":"[secret]"`);
+});
+
 test('mask before cut: a secret at the cut keeps no part of it', () => {
   // private-scan: allow fake test values for the masking
   const token = ['Zq', '7w', 'Xk', '9p', 'Lm', '3v'].join('');
