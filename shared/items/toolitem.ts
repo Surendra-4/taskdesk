@@ -187,6 +187,19 @@ const sfield = (o: Record<string, unknown>, ...names: string[]) => {
 
 // ---- shell commands ----
 
+/** A value in front of a command (`A=1 x`), to its end as the shell reads it. Not one with a command or a list inside
+ *  (`$(x y)`, `(a b)`): that is what the line should show. */
+const VALUE = /(?:"(?:[^"\\$`]|\\[\s\S]|\$(?!\())*"|'[^']*'|\\.|\$\{[^\s{}]*\}|[^\s"'$`\\;&|()<>]|\$(?![({]))*/.source;
+const EXPORT = new RegExp(`^export(?:\\s+[A-Za-z_]\\w*=${VALUE})+\\s*(?:&&|;|\\n)\\s*`);
+const ASSIGN = new RegExp(`^(?:[A-Za-z_]\\w*=${VALUE}(?:\\s*(?:&&|;)\\s*|\\s+))+(?=\\S)`);
+
+/** `s` without the wrapper `re` at its start, only when a command follows it (`env | grep x`, `command -v x` and
+ *  `sudo -l 2>/dev/null` have none). */
+const unwrap = (s: string, re: RegExp) => {
+  const rest = s.replace(re, '');
+  return /^(?:[-|&;<>]|\d+[<>])/.test(rest) ? s : rest;
+};
+
 /** A command without its wrappers (`bash -lc '…'`, `cd x &&`, `env A=1`, `sudo`, `timeout 60`, `nice`, `time`,
  *  `set -e;`), all lines. */
 export function shellUnwrap(command: string): string {
@@ -197,15 +210,15 @@ export function shellUnwrap(command: string): string {
     const wrap = s.match(/^(?:\/\S*\/)?(?:ba|z|da|k)?sh\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*c\s+([\s\S]+)$/);
     if (wrap) s = unquote(wrap[1].trim());
     s = s.replace(/^cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*/, '');
-    s = s.replace(/^set\s+[-+][a-zA-Z]+(?:\s+-o)?(?:\s+[a-z]+)*\s*(?:&&|;|\n)\s*/, '');
+    s = s.replace(/^set\s+[-+][a-zA-Z]+(?:\s+-o)?(?:[ \t]+[a-z]+)*\s*(?:&&|;|\n)\s*/, '');
     s = s.replace(/^(?:source|\.)\s+\S+\s*(?:&&|;)\s*/, '');
-    s = s.replace(/^export\s+[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)\s*(?:&&|;)\s*/, '');
-    s = s.replace(/^env(?:\s+-(?:u\s*\S+|[a-zA-Z]+))*\s+/, '');
-    s = s.replace(/^(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)\s+)+(?=\S)/, '');
-    s = s.replace(/^sudo(?:\s+(?:-[ugCDhpRrTt]\s*\S+|-{1,2}[a-zA-Z-]+(?:=\S+)?))*\s+/, '');
+    s = s.replace(EXPORT, '');
+    s = unwrap(s, /^env(?:\s+-(?:u\s*\S+|[a-zA-Z]+))*\s+/);
+    s = unwrap(s, ASSIGN);
+    s = unwrap(s, /^sudo(?:\s+(?:-[ugCDhpRrTt]\s*\S+|-{1,2}[a-zA-Z-]+(?:=\S+)?))*\s+/);
     s = s.replace(/^timeout(?:\s+-{1,2}[a-zA-Z-]+(?:[= ]\S+)?)*\s+\d+(?:\.\d+)?[smhd]?\s+/, '');
-    s = s.replace(/^(?:nice(?:\s+-n\s*-?\d+|\s+-\d+)?|time|exec|command|nohup)\s+/, '');
-    s = s.trim();
+    s = unwrap(s, /^(?:nice(?:\s+-n\s*-?\d+|\s+-\d+)?|time|exec|command|nohup)\s+/);
+    s = s.trim().replace(/^(?:\\\r?\n\s*)+/, '');
     if (s === before) break;
   }
   return s;
@@ -216,17 +229,20 @@ const codeLines = (s: string) => s.split('\n').map((l) => l.trim()).filter((l) =
 /** A line that only sets the scene for the next ones (`cd x`, `export A=…`, `set -e`, `source f`, `A=1`). */
 const PREAMBLE = /^(?:cd\s+(?:"[^"]*"|'[^']*'|\S+)|export\s+[A-Za-z_]\w*=.*|set\s+[-+][a-zA-Z]+(?:\s+-o\s+\w+)*|(?:source|\.)\s+\S+|[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*))\s*;?$/;
 
+/** A command follows in the same line (`export A=1 B=2 && make`), or a quoted value goes on in the next one. */
+const goesOn = (line: string) => /["'`]|[;&|]\s*[^\s;&|]/.test(line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'|`[^`]*`|\$\([^()]*\)|\s#.*/g, ''));
+
 /** The lines that do the work: wrappers dropped (shellUnwrap), and scene-setting lines before the first real one. */
 function workLines(command: string): string[] {
   const lines = codeLines(shellUnwrap(command));
   let i = 0;
-  while (i < lines.length - 1 && PREAMBLE.test(lines[i])) i++;
-  return i ? [shellUnwrap(lines[i]), ...lines.slice(i + 1)] : lines;
+  while (i < lines.length - 1 && PREAMBLE.test(lines[i]) && !goesOn(lines[i])) i++;
+  return i ? codeLines(shellUnwrap(lines.slice(i).join('\n'))) : lines;
 }
 
 /** The command a person would recognise: wrappers dropped (shellUnwrap), first working line only. */
 export function shellCore(command: string): string {
-  return (workLines(command)[0] ?? '').replace(/\s*\\$/, '').trim();
+  return (workLines(command)[0] ?? '').replace(/\\$/, '').trim();
 }
 
 function unquote(s: string): string {

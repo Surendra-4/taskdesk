@@ -76,6 +76,13 @@ test('shell wrappers are dropped: bash -lc, cd &&, env, sudo, timeout, set -e', 
   assert.equal(label('Bash', { command: 'cd /tmp/x' }), 'Ran cd /tmp/x', 'a lone cd is the command');
 });
 
+test('a command is never cut open: X=$(…) stays whole, and a wrapper goes only when a command follows', () => {
+  const whole = ['PR=$(gh pr view --json number) && echo $PR', 'OUT="$(pnpm test 2>&1)"; echo "$OUT"', 'FILES=(a.ts b.ts); wc -l "${FILES[@]}"', 'A=${1:-b c} && echo $A'];
+  for (const c of [...whole, 'env | grep NODE', 'env 2>/dev/null | grep NODE', 'command -v gh', 'sudo -l']) assert.equal(shellCore(c), c);
+  for (const c of ['A=1 && echo $A', 'A=1;echo $A', 'A="b c"; echo $A', 'A=b\\ c && echo $A', 'A="5\\"" echo $A', 'export A="b;c"; echo $A', 'A=1 \\\n  echo $A', 'export A=1 B=2 && echo $A\nls', 'cd /x\nexport A="b\nc"\necho $A']) assert.equal(shellCore(c), 'echo $A', c);
+  assert.equal(shellCore('set -e\nnpm ci\nnpm test'), 'npm ci', 'set ends at its line');
+});
+
 test('Codex items: command, file changes, web search, MCP', () => {
   assert.equal(label('Bash', { command: "/bin/bash -lc 'cd /repo && cargo test'" }), 'Ran cargo test');
   assert.equal(label('Edit', [{ path: '/repo/src/a.rs', kind: 'update' }]), 'Edited a.rs');
