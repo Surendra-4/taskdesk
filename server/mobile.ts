@@ -35,7 +35,7 @@ import { idempotent, IDEMPOTENT_SERVER_HEADER, tapBody } from './idempotency.ts'
 import { notePhoneOpen } from './clipboard.ts';
 import { forgetPhoneSeen, notePhoneSeen, notifyTest, previewOf, registerPhone, removeDevice } from './push.ts';
 import { quietAway, viewOf } from '../web/view.ts';
-import { allAccountsOf, approve, connectorResults, deny, end, fail as failGrant, grantsOf, providers, removeAccount, retry as retryGrant } from './vault.ts';
+import { allAccountsOf, approve, connectorResults, deny, end, fail as failGrant, grantOfLogin, grantsOf, providers, removeAccount, retry as retryGrant } from './vault.ts';
 import { readableConnectorError } from './vaulterrors.ts';
 import { kitText } from './kit.ts';
 import { isSealed } from './sealed.ts';
@@ -820,7 +820,11 @@ export async function vaultRoute(ctx: Ctx, req: http.IncomingMessage, res: http.
         return json(res, 200, { grant: { id: g.id, state: g.state, error: g.error ?? g.result?.error ?? null }, retry: g.retry !== false && g.kind !== 'change' });
       }
       // The person's "Try again" after a failure: the same request once more (a new id the phone then shows).
-      if (parts.length === 5 && parts[4] === 'retry') return json(res, 200, { grant: { id: retryLogin(person, parts[3]).id } });
+      if (parts.length === 5 && parts[4] === 'retry') {
+        // A sealed connector's key request: its access is asked for again with it.
+        const access = grantOfLogin(person, parts[3]);
+        return json(res, 200, { grant: { id: access ? retryGrant(person, access.id).linked : retryLogin(person, parts[3]).id } });
+      }
       if (parts.length === 5 && parts[4] === 'end') return json(res, 200, { grant: endLogin(person, parts[3]) });
       return json(res, 404, { error: 'Not found' });
     }
