@@ -166,7 +166,7 @@ writeProviderKey('sam', 'OPENAI_API_KEY', 'oa-sam-secret');
 
 const store = await import('./store.ts');
 const accounts = await import('./accounts.ts');
-const { send, stop, cancelQueued, sendNow, isRunning } = await import('./runner.ts');
+const { send, stop, cancelQueued, sendNow, isRunning, runJobNow } = await import('./runner.ts');
 const { unitForTask } = await import('./runas.ts');
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -467,6 +467,26 @@ describe('no usable account after Stop', () => {
       await until('no turn runs', () => !isRunning(id));
     });
   }
+});
+
+test('codex: the answer to an older card waits for the scheduled run at work, also when that run has to start again', async () => {
+  const { id } = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'codex-test', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+  const unit = unitForTask(id);
+  accounts.serverLimitHit('test', Date.now() + 60_000); // the run that fails stays on Codex
+  const card = store.addEvent(id, { kind: 'ask', question: 'Keep it or archive it?', options: [{ label: 'Keep' }, { label: 'Archive' }], links: [], commands: [] });
+  store.patchEvent(id, card.id, { at: 1 });
+  store.updateTask(id, { status: 'input', pending: 'ask', workflow: { jobs: [{ id: 'a', cron: '0 7 * * *', prompt: 'check the deploy', nextRunAt: Date.now() + 86_400_000, fresh: true }] } });
+  assert.equal(runJobNow(id, 'a'), null);
+  await until('the run works', () => reads('codex', unit, 0).length > 0);
+  await send(id, 'Archive, please', 'continue', 'person', card.id, SAM);
+  assert.equal(userEv(id, 'Archive, please')?.queued, true, 'the run goes on');
+  // The run fails, and Taskdesk starts it again (its own retry says this after 30 s).
+  fs.writeFileSync(path.join(log, `${unit}.codex.0.fail`), '');
+  await until('the run failed', () => !isRunning(id));
+  void send(id, 'Continue where you stopped.', 'continue', 'system');
+  fs.writeFileSync(path.join(log, `${unit}.codex.1.release`), '');
+  await until('the turn after the run reads the answer', () => reads('codex', unit, 2).some((r) => r.includes('Archive, please')));
+  await finish('codex', id, unit);
 });
 
 test('Codex keeps replies sent during Send now shutdown behind the selected message', async () => {
