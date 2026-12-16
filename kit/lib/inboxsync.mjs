@@ -326,9 +326,16 @@ const AUTO_DOMAIN = /@(reply\.github\.com|users\.noreply\.github\.com)$/i
  *  mail never suggests it as a recipient (routes/inbox.ts contacts). */
 export const isAutoAddress = email => AUTO_FROM.test(String(email ?? '')) || AUTO_DOMAIN.test(String(email ?? '').trim())
 
+/** A Gmail thread's messages without the person's unsent drafts: Gmail lists them too, but a draft is no answer and
+ *  nobody to reply to. A thread that is nothing but a draft (a search finds one) keeps it. */
+const sentOf = th => {
+  const sent = (th?.messages ?? []).filter(m => !(m.labelIds ?? []).includes('DRAFT'))
+  return sent.length ? sent : th?.messages ?? []
+}
+
 /** One Gmail thread (threads.get, format full) → the Inbox's thread, or null when it is not for the Inbox. */
 export function gmailThread(th, me, { any = false } = {}) {
-  const msgs = th?.messages ?? []
+  const msgs = sentOf(th)
   if (!msgs.length) return null
   // `any`: a thread the person opened from a search of the whole mailbox (fetchThread), also when it is not in the inbox.
   if (!any && !msgs.some(m => (m.labelIds ?? []).includes('INBOX'))) return null
@@ -935,7 +942,7 @@ export function forwardBlock(m) {
  */
 /** The message a reply or forward is about: `msg` when it is in the thread, else the newest from someone else. Pure. */
 export function pickMessage(th, me, msg) {
-  const msgs = th?.messages ?? []
+  const msgs = sentOf(th)
   const mine = m => (m.labelIds ?? []).includes('SENT') || parseAddress(header(m.payload, 'From')).email === me
   return (msg && msgs.find(m => m.id === msg)) || [...msgs].reverse().find(m => !mine(m)) || msgs.at(-1)
 }
@@ -1389,7 +1396,7 @@ async function inBatches(items, n, fn) {
 
 /** One Gmail thread read as metadata (format=metadata) → a search result. Pure. */
 export function gmailHit(th, me) {
-  const msgs = th?.messages ?? []
+  const msgs = sentOf(th)
   if (!msgs.length) return null
   const last = msgs.at(-1)
   const labels = new Set(msgs.flatMap(m => m.labelIds ?? []))

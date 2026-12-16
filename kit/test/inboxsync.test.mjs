@@ -1044,6 +1044,15 @@ test('composeMail: sends a new Gmail thread (no threadId), errors named, a lost 
   assert.match((await s.composeMail({ connector: 'google-work', to: 'jane@example.com', text: 'x' }, { fetcher: down, dir })).error, /^Not sure it went out/)
 })
 
+test('an unsent Gmail draft is no answer, nobody to reply to and no search hit; a draft on its own still opens', () => {
+  const draft = msg('d1', 'Me <sales@example.com>', 'Hi Jane, I will', ['DRAFT'])
+  const th = { id: 't1', messages: [msg('m1', 'Jane <jane@example.com>', 'Can you send it?'), draft] }
+  assert.deepEqual(s.gmailThread(th, 'me@example.com').messages.map(m => m.id), ['m1'])
+  assert.deepEqual(s.gmailReply(th, 'me@example.com', 'Here it is').to, ['Jane <jane@example.com>'])
+  assert.equal(s.gmailHit(th, 'me@example.com').count, 1)
+  assert.equal(s.gmailThread({ id: 't2', messages: [draft] }, 'me@example.com', { any: true }).messages.length, 1)
+})
+
 test('gmailThread: each message keeps its sender\'s address (New mail\'s recipients)', () => {
   const t = s.gmailThread({ id: 't1', messages: [msg('m1', 'Jane <Jane@example.com>', 'x'), msg('m2', 'nobody', 'y')] }, 'me@example.com')
   assert.deepEqual(t.messages.map((m) => m.addr ?? null), ['jane@example.com', null])
