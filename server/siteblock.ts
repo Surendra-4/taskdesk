@@ -11,7 +11,9 @@
 // agent's): only the site's name, the kind of block and which exit it came through leave (sitereport.ts). The reports
 // of many servers lead to new sites on the list (hardsites.json) after a maintainer's approval.
 import { browserExits, carefulSites, loadHomeIp, loadSiteRoutes, saveHomeIp, saveSiteRoute } from './browsernet.ts';
+import { isLocalHost, siteHost } from './browserproxy.ts';
 import { HARD_HELPERS, hardSiteOf } from './hardsites.ts';
+import { nearHost } from './providers.ts';
 import { siteOf } from './sitefilter.ts';
 import { addEvent, getEvents, getTask, patchEvent } from './store.ts';
 import { isMultiplayer, listPeople } from './people.ts';
@@ -50,6 +52,10 @@ export function blockOfTitle(title: string): BlockHow | null {
   if (/^403 forbidden$/i.test(t) || /^(you have|you've) been blocked$/i.test(t) || /^access blocked$/i.test(t)) return 'denied';
   return null;
 }
+
+/** The person's own page: on this machine, its network, the tailnet, or a name for tests. Its 403 is no block, and no
+ *  exit helps there. */
+export const ownHost = (host: string): boolean => !siteHost(host) || isLocalHost(host) || nearHost(host) || host.endsWith('.test');
 
 /** Which exit a site goes through right now. */
 export function exitOf(site: string, env: NodeJS.ProcessEnv = process.env): BlockExit {
@@ -128,7 +134,7 @@ export function siteBlocked(taskId: string, url: string, how: BlockHow, env: Nod
   } catch {
     return null;
   }
-  if (!host || !getTask(taskId)) return null;
+  if (ownHost(host) || !getTask(taskId)) return null;
   const site = siteOf(host);
   if (HARD_HELPERS.includes(site)) return null;
   const exit = exitOf(site, env);

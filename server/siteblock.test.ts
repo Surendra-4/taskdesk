@@ -40,6 +40,7 @@ const store = await import('./store.ts');
 const { callApi } = await import('./tools.ts');
 const sb = await import('./siteblock.ts');
 const { loadSiteRoutes, loadHomeIp } = await import('./browsernet.ts');
+const { waitingForHomeIp } = await import('./homeip.ts');
 const ctx = (p: string) => ({ person: p, actor: { kind: 'person' as const, person: p } });
 const cards = (id: string) => store.getEvents(id).filter((e) => e.kind === 'ask' && e.proposal?.kind === 'site-blocked') as Extract<ChatEvent, { kind: 'ask' }>[];
 const settle = () => new Promise((r) => setTimeout(r, 300));
@@ -81,6 +82,18 @@ test('no home IP: one card per task and site, Set up a home IP; the tick sends o
   assert.equal(got[0].exit, 'server');
   assert.equal(got[0].listed, false);
   assert.ok(!JSON.stringify(got[0]).includes('orders'), 'no path of the page');
+});
+
+test("a 403 of the person's own app is no block: no card, and a card from before reports nothing and stops no other", async () => {
+  const t = store.createTask({ prompt: 'x', cwd: dir, model: 'opus', owner: 'ann' });
+  for (const host of ['localhost:3000', 'app.localhost', '172.17.0.2', '[::1]:8080', 'gpu-box', 'nas.lan', 'myapp.test', 'box.tailXXXX.ts.net']) assert.equal(sb.siteBlocked(t.id, `http://${host}/admin`, 'denied'), null, host);
+  assert.equal(cards(t.id).length, 0);
+  const before = got.length;
+  const old = store.addEvent(t.id, { kind: 'ask', question: 'localhost blocked the server browser. Set up a home IP?', options: [{ label: 'Set up a home IP', reply: 'block-setup' }], links: [], commands: [], proposal: { kind: 'site-blocked', site: 'localhost', host: 'localhost', how: 'denied', exit: 'server', state: 'setup' }, tick: { label: 'Report to Taskdesk', on: true, hint: '' } });
+  assert.equal((await callApi(ctx('ann'), 'POST', `/api/tasks/${t.id}/reply`, { text: 'block-setup', askId: old.id })).status, 200);
+  await settle();
+  assert.equal(got.length, before);
+  assert.deepEqual(waitingForHomeIp().filter((w) => w.task === t.id), []);
 });
 
 test('unticked: nothing leaves', async () => {

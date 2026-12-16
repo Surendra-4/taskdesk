@@ -156,7 +156,7 @@ export function waitingForHomeIp(): { task: string; event: string; kind: string;
     for (const e of askEvents(t.id)) {
       if (e.kind !== 'ask') continue;
       const p = (e as { proposal?: { kind: string; host?: string; setup?: boolean; told?: boolean } }).proposal;
-      if (!p || (p.kind !== 'risky-login' && p.kind !== 'hard-site' && p.kind !== 'site-blocked') || p.told) continue;
+      if (!p || (p.kind !== 'risky-login' && p.kind !== 'hard-site' && p.kind !== 'site-blocked') || p.told || (p.kind === 'site-blocked' && !normalSite(p.host ?? ''))) continue;
       const open = !e.answered && !e.closed;
       if (p.setup || (open && p.kind === 'risky-login')) out.push({ task: t.id, event: e.id, kind: p.kind, host: p.host ?? '', open });
     }

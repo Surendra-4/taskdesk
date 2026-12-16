@@ -654,7 +654,7 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
       await applyBrowserNetwork();
     }
     patchEvent(task.id, card.id, { answered: true, proposal: { ...p, choice: pick, setup: pick === 'setup' } });
-    if (sb.reportTicked(card)) {
+    if (sb.reportTicked(card) && !sb.ownHost(p.host)) {
       const { queueSiteReport } = await import('../sitereport.ts');
       queueSiteReport({ site: p.site, how: p.how, exit: p.exit });
       activity(task.id, 'report', `Reported to Taskdesk: ${p.site} blocks the server browser`);
