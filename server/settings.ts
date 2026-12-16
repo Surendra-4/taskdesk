@@ -105,7 +105,10 @@ export type Favorite = { provider: string; model: string };
 export function keybindingsOf(v: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
-  for (const [id, keys] of Object.entries(v as Record<string, unknown>).slice(0, 400)) {
+  for (const [saved, keys] of Object.entries(v as Record<string, unknown>).slice(0, 400)) {
+    // Preview became Local browser (#3658): a key saved under the old id moves along. Goes after 2027-06-30.
+    const id = saved.replace(/^task\.preview(?=$|-)/, 'task.local-browser');
+    if (id !== saved && Object.hasOwn(v, id)) continue;
     if (/^[a-z][a-z0-9-]*\.[a-z0-9-]+$/.test(id) && id.length <= 60 && typeof keys === 'string' && keys.length <= 40) out[id] = keys;
   }
   return out;
