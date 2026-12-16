@@ -3155,7 +3155,11 @@ export async function applyBrowserNetwork(): Promise<boolean> {
 async function applyProxyConfig(): Promise<{ port: number; closed: number } | null> {
   const config = proxyConfig();
   if (!config) {
+    const running = localProxyPort() !== null;
     setLocalProxyPort(null);
+    // The last exit went (Home IP › Remove): the running Chromes keep the local proxy they started with, so it goes direct.
+    const direct = { fallback: null, routes: [], exits: {} };
+    if (running) await (localProxyHost ? hostCall(localProxyHost, { op: 'proxy', config: direct }) : ownProxy?.configure(direct));
     return null;
   }
   if (localProxyHost) {
