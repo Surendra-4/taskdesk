@@ -622,7 +622,7 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
     if (choice === 'bug-github') {
       const s = getStored(p.report);
       if (!s) return { status: 410, body: { error: 'This report is gone (older than 7 days).' } };
-      const g = await startGithubReport(ctx, { ...s.report, text: reportNote.trim().slice(0, 5000) || s.report.text }, task, s.id);
+      const g = await startGithubReport(ctx, { ...s.report, text: mask(reportNote.trim()).slice(0, 5000) || s.report.text }, task, s.id);
       if ('error' in g) return { status: g.status, body: { error: g.error } };
       patchEvent(task.id, card.id, { answered: true });
       activity(task.id, 'report', 'Taken to GitHub', { ref: refOf(g.task) });
@@ -2216,12 +2216,12 @@ async function githubTask(ctx: Ctx, report: Report, from: Task | null | undefine
   const next = createTask({ prompt, cwd: projectsRoot(home), provider: want, model, title, ...(from ? { parentTaskId: from.id } : {}), ...origin(ctx, owner) });
   void sendAs(ctx, next.id, prompt, 'continue');
   if (from) activity(next.id, 'report', 'Started from', { ref: refOf(from.id) });
-  saveStored(stored ? { ...stored, report: { ...stored.report, text: report.text }, status: 'github', githubTask: next.id } : { id: report.report_id, person: owner ?? null, task: from?.id, status: 'github', at: Date.now(), tries: 0, report, githubTask: next.id });
+  saveStored(stored ? { ...stored, report, status: 'github', githubTask: next.id } : { id: report.report_id, person: owner ?? null, task: from?.id, status: 'github', at: Date.now(), tries: 0, report, githubTask: next.id });
   return { task: next.id };
 }
 
-/** The report of a manual "Take it to GitHub" from the report dialog. */
-export const githubReportOf = (input: BuildInput) => buildReport({ ...input, include: { ...input.include, screenshot: false }, screenshot: null });
+/** The report of "Take it to GitHub" from the report dialog: without the screenshot and the email for a reply. */
+export const githubReportOf = (input: BuildInput) => buildReport({ ...input, contact: undefined, include: { ...input.include, screenshot: false }, screenshot: null });
 
 /** Starts a new task from a verified incoming webhook (server/routes/webhooks.ts). */
 export async function startTaskFromWebhook(

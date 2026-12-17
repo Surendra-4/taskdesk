@@ -159,3 +159,25 @@ test('an offered report goes to GitHub once: the report dialog twice at once, a 
   assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/reply`, { text: 'bug-github', askId: card.id })).status, 409);
   assert.equal(posting(), 1, 'one task posts it');
 });
+
+test('an offered report goes to GitHub as its sheet shows it: the state of the error, masked, without what is switched off', async () => {
+  const t = store.createTask({ prompt: 'w', cwd: dir, model: 'opus' });
+  const step = (name: string) => store.addEvent(t.id, { kind: 'tool', name, summary: 'x', input: '' });
+  const offer = async (summary: string) => {
+    await callApi(agentOf(t.id), 'POST', '/api/bug-reports/offer', { task: 'self', summary });
+    const card = store.getEvents(t.id).find((e): e is Ask => e.kind === 'ask' && e.proposal?.kind === 'bug' && !e.answered)!;
+    return { askId: card.id, offer: card.proposal?.kind === 'bug' ? card.proposal.report : '' };
+  };
+  const promptOf = (r: { body: unknown }) => store.getTask(((b) => b.task ?? b.newTaskId)(r.body as { task: string; newTaskId: string }))!.prompt;
+  const sheet = { task: t.id, text: 'It failed again, mail alice@example.com', contact: 'bob@example.com' };
+  step('WebFetch');
+  const first = await offer('The page stays empty.');
+  step('Later');
+  const all = promptOf(await callApi(LOCAL_CTX, 'POST', '/api/bug-reports/github', { ...sheet, offer: first.offer }));
+  assert.match(all, /tool WebFetch/);
+  assert.doesNotMatch(all, /tool Later/, 'the steps up to the error');
+  const less = promptOf(await callApi(LOCAL_CTX, 'POST', '/api/bug-reports/github', { ...sheet, offer: (await offer('The list stays empty.')).offer, include: { steps: false, system: false } }));
+  assert.doesNotMatch(less, /tool WebFetch|claude_code/, 'switched off');
+  const byCard = promptOf(await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/reply`, { text: 'bug-github', askId: (await offer('The menu stays empty.')).askId, note: sheet.text }));
+  for (const p of [all, less, byCard]) assert.doesNotMatch(p, /@example\.com/);
+});

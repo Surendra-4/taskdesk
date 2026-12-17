@@ -408,6 +408,11 @@ export function buildReport(input: BuildInput): Report {
     const service = serviceLinesFor(task?.id).map(m);
     if (client.length || service.length) report.errors = { ...(client.length ? { client } : {}), ...(service.length ? { service } : {}) };
   }
+  // An offered report keeps the state of its error: the versions, steps and service lines of then, not of this click.
+  const was = input.id ? getStored(input.id)?.report : undefined;
+  if (was && include.system) Object.assign(report, { app: was.app, system: was.system });
+  if (was?.task && report.task) report.task = { ...was.task, error: include.errors ? was.task.error : undefined, steps: include.steps ? was.task.steps : undefined };
+  if (was?.errors?.service && include.errors) report.errors = { ...report.errors, service: was.errors.service };
   if (include.screenshot && input.screenshot) {
     const shot = screenshotOf(input.screenshot, input.person ?? null);
     if (shot) report.screenshot = shot;

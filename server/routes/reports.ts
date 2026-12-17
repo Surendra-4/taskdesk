@@ -90,8 +90,10 @@ export function register(router: Router) {
       const offer = typeof body.offer === 'string' ? getStored(body.offer) : null;
       const mine = offer && (offer.person ?? null) === (ctx.person ?? null) ? offer : null;
       if (!input.text?.trim() && !input.task && !mine) return json(res, 400, { error: 'Say in a few words what happened.' });
-      const report = mine ? { ...mine.report, text: (input.text ?? '').trim() || mine.report.text } : githubReportOf(input);
-      const g = await startGithubReport(ctx, report, input.task ?? (mine?.task ? getTask(mine.task) : null), mine?.id);
+      const task = input.task ?? (mine?.task ? getTask(mine.task) : null);
+      // An offered report goes as its preview shows it: masked, and without the parts the person switched off.
+      const report = githubReportOf({ ...input, task, ...(mine ? { source: mine.report.source, summary: mine.report.summary, id: mine.id } : {}) });
+      const g = await startGithubReport(ctx, report, task, mine?.id);
       if ('error' in g) return json(res, g.status, { error: g.error });
       const from = input.task?.id ?? mine?.task;
       if (mine && from) {

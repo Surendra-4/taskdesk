@@ -381,6 +381,7 @@ struct BugReportSheet: View {
             "client": BugReport.client(),
         ]
         if let t = request.task { b["task"] = t }
+        if let o = request.offer { b["offer"] = o }
         if withErrors { b["clientErrors"] = ErrorLog.lines }
         if withErrors && !perf.isEmpty { b["clientPerf"] = perf }
         if let screenshot { b["screenshot"] = screenshot }
@@ -395,9 +396,7 @@ struct BugReportSheet: View {
         error = nil
         defer { busy = false }
         do {
-            var body = payload(screenshot: nil)
-            if let o = request.offer { body["offer"] = o }
-            let data = try await api.send("/api/bug-reports/github", method: "POST", body: body, timeout: 40)
+            let data = try await api.send("/api/bug-reports/github", method: "POST", body: payload(screenshot: nil), timeout: 40)
             let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
             guard let task = obj["task"] as? String else {
                 error = (obj["error"] as? String) ?? tr("The chat that takes it to GitHub did not start.")
@@ -470,7 +469,6 @@ struct BugReportSheet: View {
             var body = payload(screenshot: try await screenshotPath(api))
             let mail = contact.trimmingCharacters(in: .whitespacesAndNewlines)
             if !mail.isEmpty { body["contact"] = mail }
-            if let o = request.offer { body["offer"] = o }
             let data = try await api.send("/api/bug-reports", method: "POST", body: body, timeout: 40)
             let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
             let status = obj["status"] as? String

@@ -102,7 +102,8 @@ the chat's engine, model, place kind, state, the last error and its technical st
 their message, errors, statuses, the orchestrator's reasons; never what the person or the agent wrote), the client's
 and the service's last error lines about the chat (with stacks), and the screenshot. Every text is masked before it is
 stored or sent: keys and tokens, `key=value` secrets, secret flags in commands (`--password x`, `--token x`, `curl -u name:password`), email addresses, phone numbers, IP addresses, home folders, the
-people's names, logins and Linux users, this machine's host name and tailnet names.
+people's names, logins and Linux users, this machine's host name and tailnet names. An offered report keeps the
+versions, steps and service lines of its error, however late it goes. The contact address never goes to GitHub.
 
 ## Where it goes
 
