@@ -29,7 +29,7 @@ import { slugOf } from '../sitelogins.ts';
 import { askOnMac, dismissAllOnMac, macCanAsk } from '../loginsonmac.ts';
 import { setUpComputer, shareToPhone } from '../computerkey.ts';
 import { askItemsOnMac, forgetOnMac, macCanAnswer, macNoteOf, onMacNote, syncItemVaultsNow } from '../itemsonmac.ts';
-import { accountLabel, allAccountsOf, deny as denyVault, getGrant as getVaultGrant, grantsOf as vaultGrantsOf, onGrantChange as onVaultGrantChange, retry as retryVault } from '../vault.ts';
+import { accountLabel, allAccountsOf, deny as denyVault, getGrant as getVaultGrant, grantOfLogin, grantsOf as vaultGrantsOf, onGrantChange as onVaultGrantChange, retry as retryVault } from '../vault.ts';
 import { denyMacGrant, getMacGrant, macGrantCanAsk, macGrantsOf, macScopeText, onMacGrantChange, reaskMacGrant } from '../macguard.ts';
 import { denySms, getSms, onSmsChange, smsView } from '../smscode.ts';
 import { approvalBody, notifyVault } from '../push.ts';
@@ -49,9 +49,11 @@ const macGuards = (p: string) =>
 /** Recently failed approvals that can be tried again from the web card (same window as retryLogin / vault.retry). */
 const failedApprovals = (p: string, now = Date.now()) => {
   const logins = loginGrantsOf(p);
-  const retriedLogin = new Set(logins.map((x) => x.retryOf).filter(Boolean));
   const vaults = vaultGrantsOf(p);
-  const retriedVault = new Set(vaults.map((x) => x.retryOf).filter(Boolean));
+  // Connector access the chat has asked for again since, by the person's tap or by itself (newest first).
+  const again = vaults.filter((g, i) => vaults.slice(0, i).some((x) => x.taskId === g.taskId && x.account === g.account && x.mode === g.mode));
+  const retriedVault = new Set(again.map((x) => x.id));
+  const retriedLogin = new Set([...logins.map((x) => x.retryOf), ...again.map((x) => x.linked)].filter(Boolean));
   return [
     ...logins
       .filter((g) => g.state === 'ended' && g.endedBy === 'error' && g.retry !== false && g.kind !== 'change' && !retriedLogin.has(g.id) && now - (g.decidedAt ?? g.createdAt) <= RETRY_MS)
@@ -235,8 +237,11 @@ export function register(router: Router) {
         return json(res, 200, { ok: sent > 0, sent });
       }
       if (what === 'retry') {
-        // Try again after a failed approval: opens the same request once more with a new pending id.
-        const id = typeof body.id === 'string' ? body.id : '';
+        // Try again after a failed approval: opens the same request once more with a new pending id. A sealed
+        // connector's key request: its access is asked for again with it, as on the phone (mobile.ts), unless a
+        // second try cannot help (retryLogin refuses it).
+        const failed = typeof body.id === 'string' ? body.id : '';
+        const id = getLoginGrant(failed)?.retry === false ? failed : grantOfLogin(p, failed)?.id ?? failed;
         if (getLoginGrant(id)) {
           const copy = retryLogin(p, id);
           changed(p);
@@ -245,7 +250,7 @@ export function register(router: Router) {
         if (getVaultGrant(id)) {
           const copy = retryVault(p, id);
           changed(p);
-          return json(res, 200, { ok: true, id: copy.id });
+          return json(res, 200, { ok: true, id: copy.linked ?? copy.id });
         }
         return json(res, 404, { error: 'No such failed request.' });
       }

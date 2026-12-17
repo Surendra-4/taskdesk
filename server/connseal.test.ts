@@ -48,6 +48,7 @@ const data = fs.mkdtempSync(path.join(os.tmpdir(), 'td-connseal-'));
 process.env.TASKDESK_DATA = data;
 process.env.TASKDESK_SECRETS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'td-connseal-store-'));
 process.env.TASKDESK_KIT_SECRETS = 'file';
+process.env.TASKDESK_MODE = 'server';
 const person = (id: string) => ({ id, name: id, logins: [`${id}@example.com`], linuxUser: `td-${id}`, admin: false, git: { name: id, email: `${id}@example.com` }, gateway: { port }, accountOrder: [], allowAgentWake: 'no' });
 fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify({ people: [person('ann'), person('bea'), person('cid')] }));
 
@@ -122,7 +123,8 @@ const providerFetch = (async (url: string, init: { body: string }) => {
 const cm = createRequire(import.meta.url)('../electron/connmint.cjs');
 const lom = await import('./loginsonmac.ts');
 const mc = await import('./macchannel.ts');
-const { _openRequests } = await import('./routes/sitelogins.ts');
+const { _openRequests, _failedApprovals, register } = await import('./routes/sitelogins.ts');
+const { Router } = await import('./routes/router.ts');
 /** The computer's channel as the service sees it: connected, with its hello's caps. */
 function plugMac(person: string, node: string, caps: string[]) {
   const sent: Record<string, unknown>[] = [];
@@ -362,14 +364,17 @@ test('a refresh that fails on the device ends the request with the reason; nothi
   assert.equal(JSON.stringify(cs.credItem('ann', 'gmail')!.item.fields), was);
 });
 
-/** "Try again" on the phone (mobile.ts): the key request it shows then. */
-async function tryAgain(login: string) {
+const app = new Router();
+register(app);
+/** "Try again" on the phone (mobile.ts) or in the app (routes/sitelogins.ts): the key request it shows then. */
+async function tryAgain(login: string, inApp = false) {
   const { vaultRoute } = await import('./mobile.ts');
-  const srv = http.createServer((req, res) => void vaultRoute({ person: 'ann', actor: { kind: 'person', person: 'ann' } }, req, res, 'POST', ['api', 'vault', 'logins', login, 'retry']));
+  const ctx = { person: 'ann', actor: { kind: 'person' as const, person: 'ann' } };
+  const srv = http.createServer((req, res) => void (inApp ? app.handle(ctx, req, res, new URL('http://app/api/site-logins/retry')) : vaultRoute(ctx, req, res, 'POST', ['api', 'vault', 'logins', login, 'retry'])));
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
-  const r = (await (await fetch(`http://127.0.0.1:${(srv.address() as { port: number }).port}`, { method: 'POST' })).json()) as { grant?: { id: string }; error?: string };
+  const r = (await (await fetch(`http://127.0.0.1:${(srv.address() as { port: number }).port}`, { method: 'POST', body: JSON.stringify({ id: login }) })).json()) as { id?: string; grant?: { id: string }; error?: string };
   srv.close();
-  return sl.getLoginGrant(r.grant?.id ?? assert.fail(r.error))!;
+  return sl.getLoginGrant(r.id ?? r.grant?.id ?? assert.fail(r.error))!;
 }
 
 /** Ann's access in this chat. */
@@ -394,6 +399,34 @@ test('Try again on the phone after a failure asks for the connector again, as of
   const own = ask();
   await approveOn('ann', await tryAgain(first.linked!), 'phone');
   assert.equal(accessIn(t.id)?.id, own.id);
+  v.endTaskGrants(t.id);
+});
+
+test('Try again in the app gives the chat its access too; a failed request leaves the card once the chat asks again', async () => {
+  const t = store.createTask({ prompt: 'p', cwd: '/tmp', model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
+  const gmail = v.kitAccountsOf('ann').find((a) => a.connector === 'gmail')!;
+  const ask = (account = gmail) => v.request({ person: 'ann', taskId: t.id, taskTitle: 'x', account, reason: 'read mail' });
+  const failed = () => _failedApprovals('ann').filter((r) => r.taskId === t.id).map((r) => r.id);
+  const login = ask().linked!;
+  sl.failLogin('ann', login, 'no network', 'phone');
+  assert.deepEqual(failed(), [login]);
+  await approveOn('ann', await tryAgain(login, true), 'phone');
+  assert.ok(accessIn(t.id), 'the chat has its access');
+  assert.deepEqual(failed(), []);
+  v.endTaskGrants(t.id);
+  // The agent asks again by itself before the tap: only that one leaves the card. Also an account only the phone approves.
+  const ms = v._addAccount('ann', 'microsoft', 'ann@example.com');
+  const onPhone = ask(ms);
+  v.fail('ann', onPhone.id, 'no network');
+  sl.failLogin('ann', ask().linked!, 'no network', 'phone');
+  ask();
+  assert.deepEqual(failed(), [onPhone.id]);
+  ask(ms);
+  assert.deepEqual(failed(), []);
+  // A failure that a second try cannot help stays refused, as for a website login (retryLogin).
+  const hopeless = ask().linked!;
+  sl.failLogin('ann', hopeless, 'item not found', 'phone');
+  await assert.rejects(tryAgain(hopeless, true), /cannot be tried again/);
   v.endTaskGrants(t.id);
 });
 
