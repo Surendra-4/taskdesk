@@ -664,9 +664,10 @@ test('live view: a file input asks the viewer; the file it sends goes into the p
   assert.ok(await until(() => view.viewerCount === 0));
 });
 
-// A form with a half-written text: once typed into, the page asks before it is left ("Leave site?"). A button asks
-// for a name (prompt) and shows the answer as the title.
-const UNSAVED = `<!doctype html><title>Form</title><body style="margin:0"><textarea id="t" style="position:absolute;left:10px;top:10px;width:300px;height:60px" oninput="onbeforeunload = (e) => e.preventDefault()"></textarea><button id="b" style="position:absolute;left:10px;top:120px;width:120px;height:40px" onclick="document.title = 'name:' + prompt('Your name?', 'Bob')">Ask</button></body>`;
+// A form with a half-written text: once typed into, the page asks before it is left ("Leave site?"). Its handler is
+// there from the start: Chrome's main process hears of a new one a moment later, and a reload right after the typing
+// would not ask. A button asks for a name (prompt) and shows the answer as the title.
+const UNSAVED = `<!doctype html><title>Form</title><body style="margin:0"><textarea id="t" style="position:absolute;left:10px;top:10px;width:300px;height:60px"></textarea><script>onbeforeunload = (e) => { if (t.value) e.preventDefault(); }</script><button id="b" style="position:absolute;left:10px;top:120px;width:120px;height:40px" onclick="document.title = 'name:' + prompt('Your name?', 'Bob')">Ask</button></body>`;
 
 async function unsavedSite(t: { after: (fn: () => void) => void }) {
   const srv = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(req.url === '/next' ? '<title>Next</title>next page' : UNSAVED));
