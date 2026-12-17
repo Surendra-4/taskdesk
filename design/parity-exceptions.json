@@ -79,7 +79,7 @@
       "Use {sites}?"
     ],
     "decision": "Main interface review 2026-12-16, exc-phone-keys / approval.connector",
-    "review": "2026-12-17 Web shows retryable failed connector approvals on the card, and phone Connectors icon columns only display sealed/unsealing status on rows. Signing an unlinked phone grant still requires the phone vault key; sealed credentials still offer shared approval. Spanish (#4242) and French (#4050) localizations only translates existing connector prompt text in electron/i18n.cjs without changing unlinked phone grants or sealed credential approval."
+    "review": "2026-12-17 Web shows retryable failed connector approvals on the card, and phone Connectors icon columns only display sealed/unsealing status on rows. Signing an unlinked phone grant still requires the phone vault key; sealed credentials still offer shared approval. Spanish (#4242) and French (#4050) localizations only translates existing connector prompt text in electron/i18n.cjs without changing unlinked phone grants or sealed credential approval. The web now also lists and ends a running access of a sealed connector, as the phones do; who may approve has not changed."
   },
   "interface.approval.sms": {
     "on": [

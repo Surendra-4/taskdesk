@@ -62,6 +62,7 @@ const L = await import('./logins.ts');
 const { until } = await import('./testuntil.ts');
 const { handleVaultMcp, _gatewayKey } = await import('./vaultmcp.ts');
 const { getPerson } = await import('./people.ts');
+const { liveAccesses, endLiveAccess } = await import('./liveaccess.ts');
 for (const p of ['ann', 'bea', 'cid']) _gatewayKey(p, `Bearer ${p}-gateway`);
 
 // The person's kit, in memory: each connector's sign-in in the clear (or none), its level, its keys.
@@ -287,8 +288,10 @@ test('approve on the phone: it refreshes the sign-in itself, the server and the 
   assert.equal(later.result?.content[0].text, 'ran');
   assert.equal(v.accessOf(g.id)!.cred!.minted!.accessToken, 'AT-2');
   assert.equal(seen.filter((x) => x.url === '/u/ann/grant').at(-1)!.body.cred!.minted!.accessToken, 'AT-2');
-  // Its end: gone from memory, the gateway drops it, the phone drops what it held.
-  v.end('ann', g.id);
+  // End now in the app (its key request is over, the access itself is in the list): gone from memory, the gateway drops
+  // it, the phone drops what it held.
+  assert.deepEqual(liveAccesses('ann').map((a) => [a.kind, a.id, a.name, a.what]), [['account', g.id, 'gmail', 'read']]);
+  assert.deepEqual(await endLiveAccess('ann', 'account', g.id), []);
   assert.equal(v.accessOf(g.id), null);
   await until('the gateway told to drop it', () => seen.some((x) => x.url === '/u/ann/grant' && x.body.drop === true && x.body.id === g.id), 5000);
   assert.equal(holding.has(lg.id), false);

@@ -36,7 +36,7 @@ const acc = v._addAccount('', 'microsoft', 'someone@example.com');
 const accGrant = v.request({ person: '', taskId: 't-mail', taskTitle: 'Read the mail', account: acc, reason: 'Find the letter', minutes: 15 });
 v.approve('', accGrant.id, TOKEN, 3600, 'Mail.Read');
 const open = v.request({ person: '', taskId: 't-other', taskTitle: 'Other', account: acc, reason: 'Another look', minutes: 15 });
-// A key of a sealed connector the computer approved (the grant object is the store's own: made live here).
+// A key that asks you, approved on the computer (the grant object is the store's own: made live here).
 const key = sl.requestSecret({ person: '', taskId: 't-key', taskTitle: 'Deploy', reason: 'deploy key', item: { vault: 'ops', id: 'item1', name: 'Deploy key' }, site: 'deploy.example.com' });
 Object.assign(key, { state: 'active', until: Date.now() + 3600_000, by: 'mac' });
 

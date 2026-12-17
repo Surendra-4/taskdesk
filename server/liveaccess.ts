@@ -2,8 +2,8 @@
 // Approving stays on the devices that can open the secrets or sign (the phone, the computer's Touch ID or Windows
 // Hello, the signed desktop app). Ending only takes rights away, so the person's own app (web, desktop app) may do it
 // too, besides the phone listener's /end calls (mobile.ts vaultRoute):
-// - account: a protected connector's access (vault.ts `end`): the access token is dropped here, calls stop at once.
-// - login: approved website logins, a card fill, a key of a sealed connector (sitelogins.ts `endLogin`): their
+// - account: a protected or sealed connector's access (vault.ts `end`): the token is dropped here, calls stop at once.
+// - login: approved website logins, a card fill, a key that asks you (sitelogins.ts `endLogin`): their
 //   secrets leave the service's memory.
 // - computer: a Computer guard grant (macguard.ts `endMacGrant`): the server stops attaching it to jobs, and the
 //   computer drops it too (`guard-end`, unsigned: it can only remove; a computer that is away drops it at its hello).
@@ -21,7 +21,7 @@ export type LiveAccess = {
   /** '' for a computer grant that covers every task. */
   taskId: string;
   taskTitle: string;
-  /** What it opens: logins, a card fill, a sealed connector's key, a 1Password change (login); read or read and write
+  /** What it opens: logins, a card fill, a key that asks you, a 1Password change (login); read or read and write
    *  (account); the computer (computer). The app words it. */
   what: 'logins' | 'card' | 'key' | 'change' | 'read' | 'write' | 'computer';
   /** The sites, the account's name or the change, in words (no secret). Empty for the computer. */
@@ -43,9 +43,9 @@ const sitesText = (sites: string[]) => (sites.length > 3 ? `${sites.slice(0, 3).
 export function liveAccesses(person: string): LiveAccess[] {
   const accounts = allAccountsOf(person);
   const out: LiveAccess[] = [];
-  // A sealed connector's grant follows its key request (connseal.ts): that one is listed (as a key), not this one.
+  // A sealed connector's access is here too: its key request is over (`used`) the moment this one starts.
   for (const g of grantsOf(person))
-    if (g.state === 'active' && !g.linked) {
+    if (g.state === 'active') {
       const a = accounts.find((x) => x.id === g.account);
       out.push({ kind: 'account', id: g.id, taskId: g.taskId, taskTitle: g.taskTitle, what: g.mode === 'write' ? 'write' : 'read', name: a ? accountLabel(a) : '', until: g.until });
     }
