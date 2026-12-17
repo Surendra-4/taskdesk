@@ -45,9 +45,9 @@ export function countFor(index: number, total: number, count: number): number {
   return Math.min(total, Math.max(count, total - index + ABOVE));
 }
 
-/** Whether the person scrolled close enough to the top for the next rows. */
-export function wantsMore(scrollTop: number, count: number, total: number): boolean {
-  return count < total && scrollTop < NEAR_TOP;
+/** Whether the person scrolled close enough to the top for the next rows. `older`: the service has more of the chat. */
+export function wantsMore(scrollTop: number, count: number, total: number, older = false): boolean {
+  return (count < total || older) && scrollTop < NEAR_TOP;
 }
 
 type Row = { type: 'event'; ev: { id: string } } | { type: 'tools'; id: string; tools: { id: string }[] } | { type: 'turn'; id: string; items: Row[] };

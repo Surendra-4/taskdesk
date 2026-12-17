@@ -567,11 +567,12 @@ export function App() {
             if (tail && older > 0) partialRef.current.add(next);
             else partialRef.current.delete(next);
             setOlder(next, { older, from });
-            // Live events that came while this load ran are not in its answer yet: keep them. The chat counts as loaded
-            // at once (the store is not React state), so a load asked for meanwhile does not fetch it a second time.
-            updateChat(next, (cur) => {
+            // Live events that came while this load ran are not in its answer yet: keep them. They came after the rows the
+            // load started with; an older page that came meanwhile went in front of those and goes. The chat counts as
+            // loaded at once (the store is not React state), so a load asked for meanwhile does not fetch it a second time.
+            updateChat(next, (cur = []) => {
               const have = new Set(evs.map((e) => e.id));
-              const extra = (cur ?? []).filter((e) => !have.has(e.id) && !before.has(e.id));
+              const extra = cur.slice(cur.findLastIndex((e) => before.has(e.id)) + 1).filter((e) => !have.has(e.id));
               return extra.length ? [...evs, ...extra] : evs;
             });
             const live = versionsRef.current.get(next);

@@ -3331,8 +3331,8 @@ export function Chat(props: {
         ref={scrollRef}
         onScroll={(e) => {
           scroll.onScroll();
-          // A chat loaded in part counts one row more: scrolling up to its top loads the next older page.
-          if (wantsMore(e.currentTarget.scrollTop, drawn, items.length + (older > 0 ? 1 : 0))) showEarlier();
+          // Scrolling up to the top of a chat loaded in part loads the next older page (its own jump to the end does not).
+          if (wantsMore(e.currentTarget.scrollTop, drawn, items.length, older > 0 && !stick.current)) showEarlier();
         }}
       >
         <div className="chat-body-wrap">

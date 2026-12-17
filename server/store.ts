@@ -1333,6 +1333,12 @@ export function eventsPage(taskId: string, o: { limit: number; before?: string }
         break;
       }
     }
+    // A suggestion that still waits ("Split this chat?") can be older than the newest question.
+    const open = list.findLastIndex((e, k) => k <= i && e.kind === 'ask' && !!e.proposal && !e.hidden && !e.answered && !e.closed && !e.deciding);
+    if (open >= 0 && !at.includes(open)) {
+      at.push(open);
+      older--;
+    }
   }
   at.sort((a, b) => a - b);
   const owner = getTask(taskId)?.owner;

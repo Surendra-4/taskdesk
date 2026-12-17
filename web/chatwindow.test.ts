@@ -20,6 +20,8 @@ test('scrolling near the top adds the next rows, never more than there are', () 
   assert.equal(wantsMore(NEAR_TOP - 1, 300, 2657), true);
   assert.equal(wantsMore(NEAR_TOP + 1, 300, 2657), false);
   assert.equal(wantsMore(0, 2657, 2657), false);
+  // A short page of a longer chat: fewer rows than the first frame draws, and more on the service.
+  assert.equal(wantsMore(0, FIRST_PAINT, 5, true), true);
 });
 
 test('a jump to an older row draws down to it and a few above', () => {

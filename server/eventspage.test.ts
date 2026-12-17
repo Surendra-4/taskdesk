@@ -13,6 +13,10 @@ process.env.HOME = dir;
 process.env.TASKDESK_MOBILE = '0';
 
 const store = await import('./store.ts');
+const { callApi } = await import('./tools.ts');
+const { LOCAL_CTX } = await import('./ctx.ts');
+const { foldSteps } = await import('./foldedchat.ts');
+const { slimEvents } = await import('./mobile.ts');
 type ChatEvent = ReturnType<typeof store.getEvents>[number];
 
 const card = { kind: 'ask' as const, question: 'Q?', options: [], links: [], commands: [] };
@@ -64,6 +68,17 @@ test('the end also brings the newest older decision stack along, in chat order',
   assert.equal(p.older, 2);
 });
 
+test('the end also brings a suggestion that still waits, before a newer question', () => {
+  const t = store.createTask({ prompt: 'p', cwd: dir, model: 'm' });
+  const split = { ...card, proposal: { kind: 'split' as const, title: 'Docs', brief: 'b' } };
+  store.addEvent(t.id, split);
+  store.addEvent(t.id, { ...split, answered: true });
+  store.addEvent(t.id, { ...card, answered: true });
+  for (let i = 0; i < 3; i++) say(t.id, `m${i}`);
+  const p = store.eventsPage(t.id, { limit: 1 });
+  assert.deepEqual([p.events.map((e) => store.rawEvents(t.id).findIndex((x) => x.id === e.id)), p.older], [[0, 2, 5], 3]);
+});
+
 test('older pages: the events before an event, until the start', () => {
   const id = chat(10);
   const end = store.eventsPage(id, { limit: 4 });
@@ -74,6 +89,63 @@ test('older pages: the events before an event, until the start', () => {
   assert.deepEqual(texts(first.events), ['m0', 'm1']);
   assert.equal(first.older, 0);
   assert.deepEqual(store.eventsPage(id, { limit: 4, before: 'nope' }).events, []);
+});
+
+const step = { kind: 'tool' as const, name: 'Bash', summary: 's', input: '' };
+const ask = (taskId: string, text: string) => store.addEvent(taskId, { kind: 'user', by: 'person', mode: 'continue', text });
+const get = async (taskId: string, q: string) => (await callApi(LOCAL_CTX, 'GET', `/api/tasks/${taskId}/events?${q}`)).body as ReturnType<typeof store.eventsPage>;
+const rows = (p: { events: ChatEvent[] }) => p.events.map((e) => ('text' in e ? e.text : e.kind));
+const moved = 'Moved from Codex to Claude: Codex is out of quota';
+/** Another provider takes over inside a turn: what Dreamshift tells the agent then shows nowhere and starts no turn. */
+const move = (taskId: string) => {
+  store.addEvent(taskId, { kind: 'activity', act: 'provider', text: moved });
+  store.addEvent(taskId, { kind: 'user', by: 'system', mode: 'continue', text: 'Codex ran out of quota (limit). Dreamshift moved this chat to Claude. Continue where you stopped.' });
+};
+
+test('folded pages hold whole turns, and a short one reads on until it has enough rows', async () => {
+  const id = chat(0);
+  store.updateTask(id, { status: 'input' });
+  for (const n of [1, 2, 3]) {
+    ask(id, `q${n}`);
+    store.addEvent(id, step);
+    if (n === 2) move(id);
+    store.addEvent(id, step);
+    say(id, `a${n}`);
+  }
+  const end = await get(id, 'tail=3&folded=1');
+  assert.deepEqual([rows(end), end.older], [['q3', 'fold', 'a3'], 10]);
+  const before = await get(id, `limit=3&before=${end.from}&folded=1`);
+  assert.deepEqual(rows(before), ['q2', 'fold', moved, 'a2']);
+  assert.deepEqual(rows(await get(id, 'tail=4&folded=1')), ['q1', 'fold', 'a1', 'q2', 'fold', moved, 'a2', 'q3', 'fold', 'a3']);
+  // A fold's id leads on without folding too, and opens its steps, the same on the phones.
+  const fold = before.events[1].id;
+  assert.deepEqual(rows(await get(id, `limit=2&before=${fold}`)), ['a1', 'q2']);
+  assert.deepEqual([await get(id, `fold=${fold}`), foldSteps(store.getTask(id)!, fold, slimEvents)].map((l) => (l as ChatEvent[]).length), [2, 2]);
+});
+
+test('a chat opened inside a running turn: a short page, and the older rows once that turn has ended and folded', async () => {
+  const id = chat(0);
+  ask(id, 'q1');
+  const first = store.addEvent(id, step);
+  say(id, 'a1');
+  ask(id, 'q2');
+  store.addEvent(id, step);
+  store.addEvent(id, step);
+  move(id); // the run that goes on now starts here, inside the turn
+  for (const name of ['Bash', 'TodoWrite', 'Bash']) store.addEvent(id, { ...step, name });
+  ask(id, 'read halfway');
+  store.addEvent(id, step);
+  store.rawEvents(id).forEach((e, i) => ((e as { at: number }).at = i));
+  store.updateTask(id, { status: 'working', busy: true, turnStartedAt: 8 });
+  const open = await get(id, 'tail=8&folded=1');
+  assert.deepEqual(rows(open), ['tool', moved, 'tool', 'tool', 'read halfway', 'tool']);
+  const short = await get(id, 'tail=4&folded=1');
+  assert.deepEqual([rows(short), short.from], [['tool', 'read halfway', 'tool'], short.events[0].id], 'from is no plan step, which shows nowhere');
+  assert.equal(((await get(id, `fold=${first.id}`)) as unknown as ChatEvent[]).length, 1, 'a finished turn opens meanwhile');
+  store.updateTask(id, { status: 'input', busy: false });
+  const up = await get(id, `limit=3&before=${open.from}&folded=1`);
+  assert.deepEqual([rows(up), up.older], [['q1', 'fold', 'a1', 'q2', 'tool'], 0]);
+  assert.deepEqual(rows(await get(id, `limit=2&before=${short.from}&folded=1`)), ['tool']);
 });
 
 test('hidden events are in no page and do not count', () => {

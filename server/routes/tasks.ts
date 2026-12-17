@@ -69,7 +69,8 @@ import { priorityFor, priorityLeft } from '../../web/priority.ts';
 import { claimVoice, joinVoice, voiceOf, voiceResult, voiceTask, type VoiceRef } from '../voice.ts';
 import { claudeCodeReply } from '../movedsignin.ts';
 import { clip } from '../../web/imagerefs.ts';
-import { foldEventsForWire, foldSliceForWire, itemOptsOf, withItems } from '../../shared/items/chatitem.ts';
+import { foldEventsForWire, itemOptsOf, withItems } from '../../shared/items/chatitem.ts';
+import { foldedPage, foldSteps } from '../foldedchat.ts';
 
 /** What a request to /api/tasks/<id>/<action> does, for authz.ts. */
 /** A reminder time for an activity row: "Mon 21 Nov, 09:00", in the time zone of the app that set it (`tz`), else
@@ -1312,40 +1313,12 @@ export function register(router: Router) {
         const fold = q.get('fold');
         const folded = q.get('folded') === '1';
         const limit = tailParam(q.get('limit') ?? q.get('tail'));
-        const before = q.get('before') ?? undefined;
+        const before = q.get('before')?.replace(/^fold-/, ''); // a fold's id (foldEventsForWire) is its first event's
         const stateTag = `${task.busy ? 1 : 0}.${task.status}`;
         const tag = `ev.${eventsVersion(task.id)}.${task.owner ?? ''}.${stateTag}.${limit ?? ''}.${before ?? ''}.${q.get('v') ?? ''}.${folded ? 'f' : ''}.${fold ?? ''}`;
-        if (fold) return jsonVersioned(req, res, tag, () => foldSliceForWire(withItems(getEvents(task.id), opts), fold, opts));
+        if (fold) return jsonVersioned(req, res, tag, () => foldSteps(task, fold));
         if (limit) return jsonVersioned(req, res, tag, () => {
-          if (folded) {
-            const all = foldEventsForWire(withItems(getEvents(task.id), opts), opts);
-            let end = all.length;
-            if (before) {
-              end = all.findIndex((e) => e.id === before);
-              if (end < 0) return { events: [], older: 0, version: eventsVersion(task.id) };
-            }
-            const start = Math.max(0, end - limit);
-            const slice = all.slice(start, end);
-            const from = slice.length ? slice[0].id : undefined;
-            let older = start;
-            if (!before && start > 0) {
-              const extra: number[] = [];
-              for (const kind of ['ask', 'done', 'stack'] as const) {
-                if (slice.some((e) => e.kind === kind)) continue;
-                for (let j = start - 1; j >= 0; j--) {
-                  if (all[j].kind !== kind) continue;
-                  extra.push(j);
-                  older--;
-                  break;
-                }
-              }
-              if (extra.length) {
-                extra.sort((a, b) => a - b);
-                slice.unshift(...extra.map((j) => all[j]));
-              }
-            }
-            return { events: slice, older, version: eventsVersion(task.id), ...(from ? { from } : {}) };
-          }
+          if (folded) return foldedPage(task, { limit, before });
           const page = eventsPage(task.id, { limit, before });
           return { ...page, events: withItems(page.events, opts) };
         });
