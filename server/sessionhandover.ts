@@ -158,11 +158,14 @@ export type TranscriptOpts = {
   maxChars?: number;
   since?: number;
   skip?: Set<string>;
+  /** The job whose scheduled run goes on: the prompt of that run stays whole. */
+  job?: string;
 };
 
 /** Formats a task's chronological conversation for the orchestrator or a new session handover. */
 export function formatTranscript(opts: TranscriptOpts): string {
-  const { task, events, toolCalls, ownerLabel, personName, isPersonMessage, isThinking, maxChars = 14000, since = 0, skip } = opts;
+  const { task, events, toolCalls, ownerLabel, personName, isPersonMessage, isThinking, maxChars = 14000, since = 0, skip, job } = opts;
+  const current = job ? events.findLast((e) => e.kind === 'user' && e.origin?.kind === 'automation' && e.origin.jobId === job) : undefined;
   const lines: string[] = [];
   let goal = -1;
   // Nothing from before the last /clear.
@@ -194,7 +197,7 @@ export function formatTranscript(opts: TranscriptOpts): string {
     if (ev.at < since || ev.hidden || skip?.has(ev.id)) continue;
     quietUntil(ev.at);
     if (ev.kind === 'user') {
-      const routine = routineInfo(ev, task);
+      const routine = ev === current ? null : routineInfo(ev, task);
       if (routine) {
         if (!seenRoutines.has(routine.key)) {
           seenRoutines.add(routine.key);
@@ -203,7 +206,7 @@ export function formatTranscript(opts: TranscriptOpts): string {
           lines.push(`[scheduled run "${routine.label}" (repeat)]`);
         }
       } else {
-        if (goal < 0 && isPersonMessage(ev)) goal = lines.length;
+        if (ev === current || (goal < 0 && isPersonMessage(ev))) goal = lines.length;
         lines.push(`[${isPersonMessage(ev) ? (ev.person ? personName(ev.person) : ownerLabel) : ev.by}] ${ev.text}`);
       }
     }

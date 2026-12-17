@@ -2025,7 +2025,8 @@ test('freshRun: moving to another provider starts a new session instead of resum
   fs.writeFileSync(readStdin, '');
   const task = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'codex-b', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
   const startedAt = Date.now() - 1000;
-  store.addEvent(task.id, { kind: 'user', text: 'original fresh job prompt', by: 'system', mode: 'continue' });
+  store.addEvent(task.id, { kind: 'user', text: `original fresh job prompt ${'and more '.repeat(20)}to its last word`, by: 'system', mode: 'continue', origin: { kind: 'automation', jobId: 'j1' } });
+  store.addEvent(task.id, { kind: 'assistant', text: 'a long run '.repeat(5000) });
   store.updateTask(task.id, { freshRun: { jobId: 'j1', sessionId: 'old-codex-a-session', sessionProvider: 'codex-a', lastUuid: null, startedAt } });
   try {
     await send(task.id, 'Codex A failed, continue', 'continue', 'system');
@@ -2033,7 +2034,7 @@ test('freshRun: moving to another provider starts a new session instead of resum
     const stdin = fs.readFileSync(path.join(log, `${unitForTask(task.id)}.stdin`), 'utf8');
     assert.ok(!args.includes('old-codex-a-session'), 'does not resume the previous provider session id');
     assert.ok(stdin.includes('this chat moved to Codex B'), 'hands over the fresh run to the new provider');
-    assert.ok(stdin.includes('original fresh job prompt'), 'includes the fresh run transcript since startedAt');
+    assert.ok(/original fresh job prompt [a-z ]+ to its last word/.test(stdin), 'includes the fresh run transcript since startedAt, its whole prompt also when the run was long');
   } finally {
     store.deleteTask(task.id);
     fs.rmSync(readStdin, { force: true });
