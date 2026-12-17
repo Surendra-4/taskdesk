@@ -1196,8 +1196,9 @@ export class LiveView {
       if (t?.type !== 'page') return;
       this.tabs.set(t.targetId, { id: t.targetId, url: t.url, title: t.title });
       this.pushState();
-      // A page opened while nobody looks at any tab becomes the viewed one.
-      if (!this.target && this.viewers.size) void this.queue(() => this.view(t.targetId));
+      // A page opened while nobody looks at any tab becomes the viewed one. Checked again when its turn comes: Chrome
+      // names every open tab to the first viewer, whose own tab is shown by then.
+      if (!this.target && this.viewers.size) void this.queue(async () => (this.target ? undefined : this.view(t.targetId)));
       return;
     }
     if (method === 'Target.targetDestroyed') {

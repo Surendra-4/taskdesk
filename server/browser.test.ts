@@ -698,6 +698,22 @@ async function probeTab(m: CdpMux, url: string) {
 
 const lastState = (v: Awaited<ReturnType<typeof viewer>>) => v.got.filter((x) => x.t === 'state').at(-1);
 
+test('live view: the first viewer stays on the tab it asked for while others are open', { skip }, async () => {
+  const m = await start();
+  const probe = await m.caller();
+  for (const p of ['asked', 'other']) await probe.cdp.call('Target.createTarget', { url: pageUrl + p });
+  probe.client.close();
+  const url = `${pageUrl}asked`;
+  const view = new LiveView('default', () => browser!.mux);
+  const v = await viewer(view, url);
+  assert.ok(await until(() => lastState(v)?.url === url));
+  v.send({ t: 'shot' }); // answered after every step that still waits
+  assert.ok(await until(() => v.got.some((x) => x.t === 'shot')));
+  assert.deepEqual([...new Set(v.got.filter((x) => x.t === 'state' && x.url).map((x) => x.url))], [url]);
+  v.close();
+  assert.ok(await until(() => view.viewerCount === 0));
+});
+
 test('live view: "Leave site?" asks the viewer; Leave opens the new address', { skip }, async (t) => {
   await start();
   const url = await unsavedSite(t);
