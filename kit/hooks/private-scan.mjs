@@ -102,6 +102,7 @@ export function published(cmd, cwd = process.cwd()) {
       if (sub === 'commit') {
         publishes = true
         for (let i = 0; i < a.length; i++) {
+          a[i] = a[i].replace(/^-[aeinopqsvz]+(?=[mF])/, '-') // -am "…" is -a -m "…"
           const m = /^(?:-m|--message)(?:=(.*))?$/.exec(a[i])
           const f = /^(?:-F|--file)(?:=(.*))?$/.exec(a[i])
           if (m) texts.push({ where: 'commit message', text: m[1] ?? a[++i] ?? '' })
