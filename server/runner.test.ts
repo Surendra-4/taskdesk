@@ -326,6 +326,19 @@ test('a scheduled run whose provider was removed reads its job on the closest on
   assert.match(fs.readFileSync(path.join(log, `${unitForTask(task.id)}.stdin`), 'utf8'), /DAILY: count the orders/);
 });
 
+test('a scheduled run whose provider was removed takes its own job, not an Inbox round that came after it', async (t) => {
+  fs.writeFileSync(path.join(log, 'read-stdin'), '');
+  t.after(() => fs.rmSync(path.join(log, 'read-stdin'), { force: true }));
+  const task = store.createTask({ prompt: 'p', cwd: work, model: 'x', provider: 'openrouter', owner: 'sam' });
+  store.updateTask(task.id, { freshRun: { jobId: 'j1', sessionId: null, lastUuid: null, startedAt: Date.now() } });
+  store.addEvent(task.id, { kind: 'user', text: 'DAILY: count the orders', by: 'system', mode: 'continue', origin: { kind: 'automation', jobId: 'j1' } });
+  store.addEvent(task.id, { kind: 'user', text: 'INBOX: sort the new mails', by: 'system', mode: 'continue', origin: { kind: 'automation', jobId: 'inbox' } });
+  await send(task.id, 'go on', 'continue', 'system');
+  const stdin = fs.readFileSync(path.join(log, `${unitForTask(task.id)}.stdin`), 'utf8');
+  assert.match(stdin, /DAILY: count the orders/);
+  assert.doesNotMatch(stdin, /INBOX: sort the new mails/);
+});
+
 test('a removed provider waits with a hint instead of an error (#1369)', async () => {
   const task = store.createTask({ prompt: 'p', cwd: work, model: 'x', provider: 'gone-provider', owner: 'sam' });
   await send(task.id, 'hi', 'continue');

@@ -5892,7 +5892,10 @@ async function settleTurn(taskId: string, run: Run) {
       run.keepFresh = true;
       goOn();
       // A scheduled run's prompt goes along: no session read it, and as Taskdesk's own message it does not wait in Task.unread.
-      const job = jobId ? getEvents(taskId).findLast((e): e is UserEv => e.kind === 'user' && e.origin?.kind === 'automation' && e.origin.jobId === jobId) : undefined;
+      // Only this run's own job (its fresh run's, else runJobs): never another automation message in the chat, such as
+      // an Inbox manager round (jobId 'inbox') that came in after the job's prompt.
+      const runJob = scheduled ? (task.freshRun?.jobId ?? jobId) : undefined;
+      const job = runJob ? getEvents(taskId).findLast((e): e is UserEv => e.kind === 'user' && e.origin?.kind === 'automation' && e.origin.jobId === runJob) : undefined;
       await runTurn(getTask(taskId) ?? task, job ? `${job.text}\n\n${text}` : text, 'continue', 'system', undefined, false, undefined, job ? [job.id] : []);
       return;
     }
