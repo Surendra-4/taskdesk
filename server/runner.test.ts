@@ -317,6 +317,15 @@ test('a removed provider moves to the closest ready one of its engine family and
   store.deleteTask(task.id);
 });
 
+test('a scheduled run whose provider was removed reads its job on the closest one', async (t) => {
+  fs.writeFileSync(path.join(log, 'read-stdin'), '');
+  t.after(() => fs.rmSync(path.join(log, 'read-stdin'), { force: true }));
+  const task = store.createTask({ prompt: 'p', cwd: work, model: 'x', provider: 'openrouter', owner: 'sam' });
+  store.updateTask(task.id, { freshRun: { jobId: 'j1', sessionId: null, lastUuid: null, startedAt: Date.now() } });
+  await send(task.id, 'DAILY: count the orders', 'continue', 'system', undefined, { origin: { kind: 'automation', jobId: 'j1' } });
+  assert.match(fs.readFileSync(path.join(log, `${unitForTask(task.id)}.stdin`), 'utf8'), /DAILY: count the orders/);
+});
+
 test('a removed provider waits with a hint instead of an error (#1369)', async () => {
   const task = store.createTask({ prompt: 'p', cwd: work, model: 'x', provider: 'gone-provider', owner: 'sam' });
   await send(task.id, 'hi', 'continue');

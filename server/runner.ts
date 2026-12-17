@@ -5888,8 +5888,12 @@ async function settleTurn(taskId: string, run: Run) {
     if (await replaceRemoved(taskId)) {
       if (turnSuperseded(taskId, run)) return;
       const text = 'Your provider was removed, so Taskdesk moved this chat to the closest one. Continue where you stopped.';
-      addEvent(taskId, { kind: 'user', text, by: 'system', mode: 'continue' });
-      await runTurn(getTask(taskId) ?? task, text, 'continue', 'system');
+      addEvent(taskId, { kind: 'user', text, by: 'system', mode: 'continue', resume: true });
+      run.keepFresh = true;
+      goOn();
+      // A scheduled run's prompt goes along: no session read it, and as Taskdesk's own message it does not wait in Task.unread.
+      const job = jobId ? getEvents(taskId).findLast((e): e is UserEv => e.kind === 'user' && e.origin?.kind === 'automation' && e.origin.jobId === jobId) : undefined;
+      await runTurn(getTask(taskId) ?? task, job ? `${job.text}\n\n${text}` : text, 'continue', 'system', undefined, false, undefined, job ? [job.id] : []);
       return;
     }
     addEvent(taskId, { kind: 'error', text: outcome.error });

@@ -78,12 +78,13 @@ process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 const cases = [
   { how: 'a retry after a lost session', owner: 'sam', went: /Trying again in 2 s/ },
   { how: 'the next account after an account problem', owner: 'kim', went: /Account switched from kim\.org@example\.com to team@example\.com/ },
+  { how: 'a move off a removed provider', owner: 'sam', provider: 'openrouter', went: /Moved from openrouter to Claude/ },
 ];
 for (const c of cases) {
   test(`a scheduled run without fresh that goes on after ${c.how} is still the job's run (#2852)`, async () => {
-    const task = store.createTask({ prompt: 'p', cwd: work, model: 'opus', owner: c.owner });
+    const task = store.createTask({ prompt: 'p', cwd: work, model: 'opus', owner: c.owner, provider: c.provider });
     store.updateTask(task.id, { status: 'input', pending: null, workflow: { jobs: [{ id: 'j1', cron: '30 3 * * *', prompt: 'NIGHTLY: look at the day', nextRunAt: Date.now() + 3_600_000 }] } });
-    if (c.owner === 'sam') fs.writeFileSync(path.join(log, 'lost'), '');
+    if (c.how.includes('lost session')) fs.writeFileSync(path.join(log, 'lost'), '');
     assert.equal(runJobNow(task.id, 'j1'), null);
     const evs = () => store.getEvents(task.id);
     const quiet = () => evs().some((e) => e.kind === 'assistant' && /Quiet: nothing new/.test(e.text));
