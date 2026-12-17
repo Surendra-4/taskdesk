@@ -35,7 +35,6 @@
   "Other providers": "Andere Anbieter",
   "Settings › Accounts on any device": "Einstellungen › Konten auf jedem Gerät",
   "Account added.": "Konto hinzugefügt.",
-  "Taskdesk stops supporting Tailscale with the next release. Join this server's Taskdesk network now: on a device that is in already, make a code in Settings › Environments › Taskdesk network.": "Taskdesk unterstützt Tailscale ab dem nächsten Release nicht mehr. Tritt jetzt dem Taskdesk-Netzwerk dieses Servers bei: Erstelle auf einem Gerät, das schon drin ist, einen Code unter Einstellungen › Umgebungen › Taskdesk-Netzwerk.",
   "The sign-in did not finish. Try again.": "Die Anmeldung wurde nicht abgeschlossen. Versuch es noch einmal.",
   "Sign in to GitHub": "Bei GitHub anmelden",
   "Signed in to GitHub.": "Bei GitHub angemeldet.",
@@ -66,7 +65,6 @@
   "Scan the QR code or paste the link": "Scanne den QR-Code oder füge den Link ein",
   "Taskdesk Cloud": "Taskdesk Cloud",
   "Coming soon": "Kommt bald",
-  "Scan any Taskdesk code: your server's setup code, a computer code or a phone code from Settings › Environments › Taskdesk network. Server in your tailnet instead? Press ⇧I on your computer and scan that code with Tailscale on.": "Scanne einen beliebigen Taskdesk-Code: den Einrichtungscode deines Servers, einen Computer-Code oder einen Telefon-Code aus Einstellungen › Umgebungen › Taskdesk-Netzwerk. Server stattdessen in deinem Tailnet? Drück ⇧I auf deinem Computer und scanne diesen Code mit eingeschaltetem Tailscale.",
   "This can take up to a minute.": "Das kann bis zu einer Minute dauern.",
   "Scan any Taskdesk code: your server's setup code, a computer code or a phone code from Settings › Environments › Taskdesk network.": "Scanne einen beliebigen Taskdesk-Code: den Einrichtungscode deines Servers, einen Computer-Code oder einen Handy-Code aus Einstellungen › Umgebungen › Taskdesk-Netzwerk.",
   "Paste the code instead": "Code stattdessen einfügen",
@@ -406,5 +404,6 @@
   "This server cannot take typed codes yet. Scan the QR code or paste the link.": "Dieser Server nimmt noch keine eingetippten Codes an. Scanne den QR-Code oder füge den Link ein.",
   "This code is wrong, used or expired. Make a new one on the computer.": "Dieser Code ist falsch, schon benutzt oder abgelaufen. Erstelle auf dem Computer einen neuen.",
   "Too many wrong codes. Wait 10 minutes, then try again.": "Zu viele falsche Codes. Warte 10 Minuten und versuch es dann noch einmal.",
-  "The server sent no Taskdesk code.": "Der Server hat keinen Taskdesk-Code geschickt."
+  "The server sent no Taskdesk code.": "Der Server hat keinen Taskdesk-Code geschickt.",
+  "This is an old Tailscale code. Taskdesk now connects through the Taskdesk network: make a phone code in Settings › Environments › Taskdesk network on a device that is in already.": "Das ist ein alter Tailscale-Code. Taskdesk verbindet sich jetzt über das Taskdesk-Netzwerk: Erstelle auf einem Gerät, das schon drin ist, einen Handy-Code unter Einstellungen › Umgebungen › Taskdesk-Netzwerk."
 }

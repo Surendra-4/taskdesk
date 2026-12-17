@@ -2,7 +2,7 @@
 // sites the server browser cannot sign in to by itself (passkeys, Touch ID, the iPhone next to the Mac).
 //   - "Send login to server": the cookies and local storage of ONE chosen site go to the server's browser profile.
 //     Chrome hands out every cookie of the profile; sitefilter.ts keeps only that site's. Values stay in memory, are
-//     never written to disk or logged, and travel over HTTPS on the tailnet (tailscale serve) or through the desktop
+//     never written to disk or logged, and travel over HTTPS to the server's own https name or through the desktop
 //     app's Taskdesk network proxy (sendTarget).
 //   - "Share with the server" (off by default, ends by itself after 2 hours): an SSH reverse tunnel puts this Chrome's
 //     DevTools endpoint on a Unix socket on the server (0600, user taskdesk), so server agents can use it as
@@ -80,8 +80,8 @@ export function ownPasskeyProfile(host: string, conf: Conf = getConf()): string 
   return conf.passkeySites.some((site) => onSite(host, site)) ? conf.passkeyProfile : null;
 }
 
-/** "myserver.tail0000.ts.net" or "https://myserver.tail0000.ts.net/" → "https://myserver.tail0000.ts.net". Only https
- *  (tailscale serve, or the server's own https name). Empty: the server the desktop app shows (sendTarget). */
+/** "td.example.com" or "https://td.example.com/" → "https://td.example.com". Only https (the server's own https
+ *  name). Empty: the server the desktop app shows (sendTarget). */
 export function serverUrl(input: string): string | null {
   const s = input.trim();
   if (!s) return null;

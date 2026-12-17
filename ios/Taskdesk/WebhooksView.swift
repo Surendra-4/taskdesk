@@ -54,7 +54,7 @@ struct WebhooksView: View {
         Form {
             if privateBase {
                 Section {
-                    Text(tr("This address is reachable only on your private network (the Taskdesk network or a tailnet), so CI, Sentry or a form on the internet cannot reach it. Put a reverse proxy with a public name in front of Taskdesk and add that name to TASKDESK_PUBLIC_HOSTS; the URLs then use it.")).foregroundStyle(.orange)
+                    Text(tr("This address is reachable only on your private network (the Taskdesk network), so CI, Sentry or a form on the internet cannot reach it. Put a reverse proxy with a public name in front of Taskdesk and add that name to TASKDESK_PUBLIC_HOSTS; the URLs then use it.")).foregroundStyle(.orange)
                 }
             }
             if let created {

@@ -1,6 +1,6 @@
 /* The agent's steps (web/ToolSteps.tsx): icon + label; opened, key/value arguments, the command, the output. */
 .tstep-ico { display: inline-flex; flex: none; width: 14px; height: 14px; color: var(--ink-faint); }
-.tstep-ico svg { width: 14px; height: 14px; }
+.tstep-ico svg { width: 16px; height: 16px; }
 .tstep .trow-sum { flex: 0 1 auto; }
 .tgroup.live .tgroup-line { color: var(--ink-muted); }
 .tstep.err .tstep-ico { color: var(--danger); }

@@ -7,14 +7,17 @@
 import { isServer } from './mode.ts';
 import { RESERVED_NAMES, cleanName, isMultiplayer, listPeople } from './people.ts';
 import { getSettings, type Language } from './settings.ts';
+// One copy of the German rule ("Max' Server"), shared with the translator, so an activity row names the server the same.
+import { possessive } from '../web/i18n/server.ts';
 
-/** "<name>'s" in English; German "<name>s", or "<name>'" after s, ß, x, z ("Max' Server", never "Maxs"). Also the
- *  devices' names (devicename.ts: "Alex's MacBook Pro"). */
-export const possessive = (name: string, lang: Language = 'en') => (lang === 'de' ? `${name}${/[sßxz]$/i.test(name) ? "'" : 's'}` : `${name}'s`);
+/** French "de <name>", elided before a vowel or h: "d’Alex", "de Sina" ("Serveur d’Alex", "MacBook Pro de Sina"). */
+export const ofFr = (name: string) => `${/^[aeiouyhàâéèêëîïôöùûü]/i.test(name) ? 'd’' : 'de '}${name}`;
 
 const LABEL: Record<Language, { by: (name: string) => string; none: string }> = {
   en: { by: (name) => `${possessive(name, 'en')} server`, none: 'Your server' },
   de: { by: (name) => `${possessive(name, 'de')} Server`, none: 'Dein Server' },
+  es: { by: (name) => `Servidor de ${name}`, none: 'Tu servidor' },
+  fr: { by: (name) => `Serveur ${ofFr(name)}`, none: 'Votre serveur' },
 };
 
 /** A login or service name is no person's name ("root", "taskdesk", "ubuntu"): then the label has none. */

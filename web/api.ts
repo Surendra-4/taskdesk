@@ -28,17 +28,16 @@ import type { AutoDraft, InboxSource, InboxThread } from './inbox-rules.ts';
 import type { CareReports, CareStatus } from './care.ts';
 
 /** A published page (server/publish.ts): one public link, its versions each with their own. */
-/** `mode`: what shows; `sso`: a picture of the sign-in account is known; `from`: whose it is (GitHub, Google; a server
- *  before it leaves it out); `url`: the picture's address, if any. */
-export type ProfilePicture = { mode: 'sso' | 'upload' | 'initials'; sso: boolean; from?: string; url?: string };
+/** `mode`: what shows (an upload or the initial); `url`: the picture's address, if any. */
+export type ProfilePicture = { mode: 'upload' | 'initials'; url?: string };
 export type PublishedPage = { key: string; title: string; at: number; url: string; versions: { n: number; at: number; event: string; url: string }[] };
 
 /** Settings › Team: who is on this server, how they sign in and how far adding the last person got. */
 export type PeopleAdmin = {
-  /** `invited`: added here and not joined yet (no sign-in, no device); `setup`: root is still at it (account, gateway,
-   *  invite link), they are not on the server yet; `invite`: their invite link while it is valid (network servers). */
-  people: { id: string; name: string; admin: boolean; login: string; invited?: boolean; setup?: 'account' | 'gateway' | 'invite'; invite?: { code: string; expires: number } }[];
-  /** A Taskdesk network server: no login to type, the new person joins with a code. */
+  /** `invited`: added here and not joined yet (no device); `setup`: root is still at it (account, gateway, invite
+   *  link), they are not on the server yet; `invite`: their invite link while it is valid. */
+  people: { id: string; name: string; admin: boolean; invited?: boolean; setup?: 'account' | 'gateway' | 'invite'; invite?: { code: string; expires: number } }[];
+  /** The server runs the Taskdesk network: the new person joins it with a code (without it nobody can be added). */
   mesh: boolean;
   /** The admin who looks (their own row has no role change or Remove). */
   me?: string;
@@ -175,7 +174,7 @@ export type Task = {
   /** Multiplayer: the person the task belongs to; absent in single-user mode. */
   owner?: string;
   /** Multiplayer: a task or Bot its owner offered to another person (server/handover.ts). */
-  ownerOffer?: { to: string; from: string; at: number; taken?: boolean; bot?: boolean } | null;
+  ownerOffer?: { to: string; from: string; at: number; taken?: boolean; bot?: boolean; routeQuestions?: 'owner' | 'keep' } | null;
   /** Multiplayer: people who follow a task a Bot started (its manager and team; server store.ts). */
   followers?: string[];
   /** Multiplayer: who started the task. */
@@ -220,9 +219,13 @@ export type SiteLoginRequest = { id: string; taskId: string; taskTitle: string; 
 export type LiveAccess = { kind: 'account' | 'login' | 'computer'; id: string; taskId: string; taskTitle: string; what: 'logins' | 'card' | 'key' | 'change' | 'read' | 'write' | 'computer'; name: string; scopes?: string[]; once?: boolean; amount?: string; until?: number; by?: 'phone' | 'mac' };
 /** An open approval only the iPhone can give (a protected account, an SMS code). */
 export type PhoneOnlyRequest = { id: string; kind: 'protected' | 'connector' | 'sms'; taskId: string; taskTitle: string; reason: string; what: string; createdAt: number };
+/** An open Computer guard request (server/macguard.ts), shown on the chat's and global approval card. */
+export type MacGuardRequest = { id: string; kind: 'mac'; taskId: string; taskTitle: string; reason: string; what: string; createdAt: number; onMac?: boolean };
+/** A recently failed approval that can be tried again (POST /api/site-logins/retry). */
+export type FailedApproval = { id: string; kind: 'login' | 'card' | 'secret' | 'connector' | 'protected'; taskId: string; taskTitle: string; reason: string; what: string; error: string; createdAt: number };
 export type SiteLoginsPage =
   | { available: false }
-  | { available: true; minutes: number; key: { code: string } | null; mac: { code: string; host: string; at: number | null; publicKey?: string } | null; macToAdd: { host: string } | null; vaults: { slug: string; name: string; tier: 'free' | 'request'; items: number | null; sealedMac: boolean; manager?: 'onepassword' | 'bitwarden' | 'keepassxc' | 'taskdesk' }[]; requests: SiteLoginRequest[]; phoneOnly?: PhoneOnlyRequest[] };
+  | { available: true; minutes: number; key: { code: string } | null; mac: { code: string; host: string; at: number | null; publicKey?: string } | null; macToAdd: { host: string } | null; vaults: { slug: string; name: string; tier: 'free' | 'request'; items: number | null; sealedMac: boolean; manager?: 'onepassword' | 'bitwarden' | 'keepassxc' | 'taskdesk' }[]; requests: SiteLoginRequest[]; phoneOnly?: PhoneOnlyRequest[]; macGuards?: MacGuardRequest[]; failed?: FailedApproval[] };
 /** Taskdesk's own password manager (server/routes/passwords.ts). */
 export type PwLevel = 'free' | 'approval' | 'never';
 export type PwVault = { slug: string; name: string; level: PwLevel; logins: number; cards: number; notes: number; passkeys?: number; secrets?: number; archived: number; onPhone: boolean; onComputer?: boolean; from: { vault: string; sync: boolean; at?: number; error?: string; count?: number } | null; createdAt: number };
@@ -255,7 +258,7 @@ export type MacGuardState = { on: boolean; paired: boolean; live?: boolean; setO
 export type MacAuto = { on: boolean };
 /** One of several paired Macs (server mode). */
 /** `info`: the Mac's own CPU, memory and disk (sent every minute while it is connected), null while offline. */
-export type PairedMacRow = MacNode & { pairedAt: number; primary: boolean; online: boolean; host: string | null; since: number | null; info?: { memTotalMb?: number; memAvailableMb?: number; cpus?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; caps?: string[]; /** Its own install's update channel (a Mac's service, the desktop app on Windows and Linux). */ channel?: UpdateChannel; /** An update of its own install that runs or just ended (server/computerupdate.ts). */ update?: UpdateFeed | null; /** A newer version of its channel is out; missing when it cannot say. */ available?: boolean } | null };
+export type PairedMacRow = MacNode & { pairedAt: number; primary: boolean; online: boolean; host: string | null; since: number | null; info?: { /** when its numbers last came (server macchannel.ts) */ statsAt?: number; memTotalMb?: number; memAvailableMb?: number; cpus?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; caps?: string[]; /** Its own install's update channel (a Mac's service, the desktop app on Windows and Linux). */ channel?: UpdateChannel; /** An update of its own install that runs or just ended (server/computerupdate.ts). */ update?: UpdateFeed | null; /** A newer version of its channel is out; missing when it cannot say. */ available?: boolean } | null };
 export type MacPage =
   | { side: 'server'; paired: (MacNode & { pairedAt: number }) | null; online: boolean; host: string | null; label?: string | null; since: number | null; pending: (MacNode & { at: number }) | null; guard?: MacGuardState | null; auto: MacAuto; log: MacLogEntry[]; macs?: PairedMacRow[]; pendingList?: (MacNode & { at: number })[]; refused?: (MacNode & { at: number })[]; primaryId?: string | null; actions: { name: string; about: string; args: string[]; writes: boolean }[] }
   | { side: 'mac'; agent: { state: string; server: string | null; error: string | null; since: number | null; runs: number } };
@@ -299,6 +302,8 @@ export type InboxAuto = AutoDraft & { resolved?: { provider: string; model: stri
 export type ProviderAccountGrant = { id: string; source: string; owner: string; sharedWith: string[]; email?: string };
 
 export type ProviderStatus = {
+  /** When the displayed usage was read, including a cached fallback. */
+  checkedAt?: number;
   accountGrants?: ProviderAccountGrant[];
   accountOrder?: string[];
   /** One provider per agent (server/routes/accounts.ts foldAccounts): an agent with more than one sign-in (Codex,
@@ -424,7 +429,7 @@ export type TodoFields = { text?: string; notes?: string; group?: string | null;
 export type UserBy = 'person' | 'orchestrator' | 'system' | 'coordinator';
 /** Where a user message sits in the Claude Code session (server/store.ts): set once it went in; `queued` while the agent has not read it. */
 export type SessionRef = { uuid?: string; parentUuid?: string | null; sessionId?: string; queued?: boolean; /** Send now was pressed: the agent's step is stopping, it reads this at once */ sendingNow?: boolean; /** web only: shown at once, the service does not have it yet */ local?: true; /** web only, with `local`: `sent` the service answered OK (its copy is on the way), `failed` it did not get through (Retry) (unsent.ts) */ sendState?: 'sent' | 'failed' };
-export type Act = 'split' | 'kept' | 'merge' | 'closed' | 'account' | 'provider' | 'place' | 'schedule' | 'unschedule' | 'remind' | 'unremind' | 'reminded' | 'archive' | 'unarchive' | 'reply' | 'stop' | 'resume' | 'rename' | 'access' | 'report' | 'priority' | 'page' | 'widget' | 'import' | 'clipboard' | 'overlap';
+export type Act = 'split' | 'kept' | 'merge' | 'closed' | 'account' | 'provider' | 'clear' | 'place' | 'schedule' | 'unschedule' | 'remind' | 'unremind' | 'reminded' | 'archive' | 'unarchive' | 'reply' | 'stop' | 'resume' | 'rename' | 'access' | 'report' | 'priority' | 'page' | 'widget' | 'import' | 'clipboard' | 'overlap';
 /** One field of a card's form (ask_user `fields`). */
 export type CardField = { label: string; placeholder?: string; value?: string; kind?: 'long' | 'code' };
 
@@ -435,7 +440,7 @@ export type ChatEvent = { id: string; at: number; hidden?: 'rewound' | 'cancelle
   | ({ kind: 'tool'; name: string; summary: string; input: string; result?: string; isError?: boolean; file?: string; added?: number; removed?: number; /** a subagent's step: its progress (web/stepsub.ts) */ sub?: StepSub } & Partial<ToolItem>)
   /** A decision stack (server/stack.ts, web/stack.ts): many prepared decisions, one after the other. */
   | ({ kind: 'stack' } & StackData)
-  | { kind: 'ask'; question: string; context?: string; options: Option[]; /** the person may tick several options (else one choice) */ multi?: boolean; /** more questions on the same card, one page each (multiask.ts) */ more?: { question: string; options: Option[]; multi?: boolean }[]; /** a small next-step box: one action and Not now (ask_user `offer`) */ offer?: boolean; /** the card asks for a written answer: a text field first, options below */ input?: { placeholder?: string }; /** a small form in the card: values only the person has (ask_user `fields`) */ fields?: CardField[]; links: Link[]; commands: Command[]; media?: string[]; /** questions on the options and their answers (server/cardqa.ts) */ qa?: CardQuestion[]; answered?: boolean; /** the orchestrator answered it, not the person: shows "Answered by Taskdesk" */ byOrchestrator?: boolean; /** server mode: a sign-in page for the server browser */ browser?: string; /** a passkey OK on a page of another site (server/approval.ts): opens in-app, closes by itself */ approval?: { url: string; label?: string; check?: string; done?: number; /** when the site's request ends (ms) */ expires?: number; /** when Taskdesk saw it end: the page has nothing to approve any more */ expired?: number }; /** a merge or split card: only its buttons answer it */ proposal?: { kind: 'merge' | 'split' | 'move' | 'mac' | 'budget' | 'bug' | 'takeover' | 'risky-login' | 'hard-site' | 'site-blocked'; report?: string; /** split: the new task's title and brief */ title?: string; brief?: string; /** takeover: the person the Bot is offered to, and its owner (web/takeover.ts) */ to?: string; from?: string }; /** a tickbox under the options (a blocked-site card's Report to Taskdesk, server/siteblock.ts) */ tick?: { label: string; on: boolean; hint?: string }; /** the agent closed it (close_question, a done report): why */ closed?: string; /** Mac commands approved but not done yet (by index) */ mac?: Record<number, { state: 'queued' | 'running'; by: string }> }
+  | { kind: 'ask'; question: string; context?: string; options: Option[]; /** the person may tick several options (else one choice) */ multi?: boolean; /** more questions on the same card, one page each (multiask.ts) */ more?: { question: string; options: Option[]; multi?: boolean }[]; /** a small next-step box: one action and Not now (ask_user `offer`) */ offer?: boolean; /** the card asks for a written answer: a text field first, options below */ input?: { placeholder?: string }; /** a small form in the card: values only the person has (ask_user `fields`) */ fields?: CardField[]; links: Link[]; commands: Command[]; media?: string[]; /** questions on the options and their answers (server/cardqa.ts) */ qa?: CardQuestion[]; answered?: boolean; /** the orchestrator answered it, not the person: shows "Answered by Taskdesk" */ byOrchestrator?: boolean; /** server mode: a sign-in page for the server browser */ browser?: string; /** a passkey OK on a page of another site (server/approval.ts): opens in-app, closes by itself */ approval?: { url: string; label?: string; check?: string; done?: number; /** when the site's request ends (ms) */ expires?: number; /** when Taskdesk saw it end: the page has nothing to approve any more */ expired?: number }; /** a merge or split card: only its buttons answer it */ proposal?: { kind: 'merge' | 'split' | 'move' | 'mac' | 'budget' | 'level' | 'bug' | 'takeover' | 'risky-login' | 'hard-site' | 'site-blocked'; report?: string; /** split: the new task's title and brief */ title?: string; brief?: string; /** takeover: the person the Bot is offered to, and its owner (web/takeover.ts) */ to?: string; from?: string }; /** a tickbox under the options (a blocked-site card's Report to Taskdesk, server/siteblock.ts) */ tick?: { label: string; on: boolean; hint?: string }; /** the agent closed it (close_question, a done report): why */ closed?: string; /** Mac commands approved but not done yet (by index) */ mac?: Record<number, { state: 'queued' | 'running'; by: string }> }
   | { kind: 'done'; summary: string; links: Link[]; media?: string[]; qa?: CardQuestion[]; nextSteps?: NextStep[]; todos?: Todo[]; chosen?: number; reminded?: number[]; chosenMany?: number[]; newTaskIds?: string[]; newTaskId?: string }
   | ({ kind: 'orchestrator'; action: 'continue' | 'answer' | 'escalate'; text: string; reason?: string } & Partial<StepNote>)
   | ({ kind: 'command'; label: string; command: string; exitCode: number | null; secret?: boolean; output?: string; askId?: string; index?: number; where?: 'mac'; approvedBy?: string } & Partial<StepNote>)
@@ -484,6 +489,25 @@ export const sendKey = () => `web-${Array.from(crypto.getRandomValues(new Uint8A
 /** A new task's key: from its id, the same on every try (the phone apps' `new-task:<id>`, #2973). */
 export const newTaskKey = (id: string) => `new-task:${id}`;
 
+/** Structured HTTP error carrying status and JSON body (e.g. 409 conflict with authoritative `card`/`stack`). */
+export class ApiError extends Error {
+  status: number;
+  data: Record<string, unknown>;
+  constructor(status: number, message: string, data: Record<string, unknown> = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.data = data;
+  }
+}
+
+export type StackSnapshot = StackData & { id: string };
+export type StackPickReply = { ok: true; card: StackCard; stack?: StackSnapshot };
+export type StackUndoReply = { ok: true; kind: 'silent' | 'reopened' | 'ask'; card?: StackCard; stack?: StackSnapshot };
+export type StackFlushReply = { ok: true; flushed: number; stack?: StackSnapshot };
+export type StackCloseReply = { ok: true; already?: boolean; reopened?: boolean; stack?: StackSnapshot };
+export type StackAskReply = { ok: true; question?: CardQuestion; stack?: StackSnapshot };
+
 async function call<T>(method: string, url: string, body?: unknown, timeoutMs?: number, key?: string): Promise<T> {
   if (method !== 'GET' && viewOnly) throw new Error(VIEW_ONLY);
   // Coalesce identical concurrent GET requests (e.g. startup calls to /api/settings, /api/setup, /api/account)
@@ -500,7 +524,10 @@ async function call<T>(method: string, url: string, body?: unknown, timeoutMs?: 
       ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((data as { error?: string }).error ?? `HTTP ${res.status}`);
+    if (!res.ok) {
+      const payload = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+      throw new ApiError(res.status, typeof payload.error === 'string' ? payload.error : `HTTP ${res.status}`, payload);
+    }
     return data as T;
   })();
   if (method === 'GET' && !body && !timeoutMs) {
@@ -548,7 +575,7 @@ function list<T>(url: string, what: string): Promise<T[]> {
 }
 
 export type PlaceStatus = { ok: boolean; error?: string; claude?: string; account?: string | null; memTotalMb?: number; memAvailableMb?: number; cpus?: number; load?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; git?: boolean; checkedAt: number };
-export type Place = { id: string; name: string; ssh?: string; home?: string; /** the person's own Mac, through Taskdesk there */ mac?: boolean; default: boolean; tasks: number; status: PlaceStatus };
+export type Place = { id: string; name: string; ssh?: string; home?: string; /** custom Claude Code binary path on an SSH place */ claude?: string; /** the person's own Mac, through Taskdesk there */ mac?: boolean; default: boolean; tasks: number; status: PlaceStatus };
 
 export type Upload = { path: string; name: string; size: number };
 export type VoiceMeta = { id: string; seconds: number; state: 'pending' | 'done' | 'empty' | 'failed'; text?: string; error?: string; /** dictated text sent before it was ready: a plain message, no audio */ asText?: boolean };
@@ -680,9 +707,10 @@ export type SetupItemView = {
 };
 /** A Bot's settings (server/bots.ts). `level`: 0 watch and tell, 1 propose, 2 merge on green, 3 deploy. */
 /** `budget`: USD a month of real company spend (domains, mailboxes, tools), not AI use; `spends`: what it paid. */
-export type Bot = { goal?: import('../server/botgoal.ts').Goal; moreGoals?: import('../server/botgoal.ts').Goal[]; name: string; face: string; job: string; budget: number; level: 0 | 1 | 2 | 3; dir: string; /** The company it works for; All Bots and the sidebar group by it. */ company?: string; /** Its team in the org, "Engineering / Platform" for a subteam; All Bots shows a company as a tree of teams. */ unit?: string; since: number; metric?: { text: string; at: number } | null; spends?: { at: number; usd: number; what: string }[]; /** Multiplayer: the other people on its team, who it asks (default the owner), and whether it asks everyone on the team. */ team?: string[]; manager?: string | null; notify?: 'manager' | 'team' };
+export type AiLimit = { mode: 'subscription'; pct: number } | { mode: 'spend'; usd: number };
+export type Bot = { goal?: import('../server/botgoal.ts').Goal; moreGoals?: import('../server/botgoal.ts').Goal[]; name: string; face: string; job: string; budget: number; level: 0 | 1 | 2 | 3; dir: string; /** The company it works for; All Bots and the sidebar group by it. */ company?: string; /** Its team in the org, "Engineering / Platform" for a subteam; All Bots shows a company as a tree of teams. */ unit?: string; since: number; metric?: { text: string; at: number } | null; spends?: { at: number; usd: number; what: string }[]; /** Multiplayer: the other people on its team, who it asks (default the owner), and whether it asks everyone on the team. */ team?: string[]; manager?: string | null; notify?: 'manager' | 'team'; /** Optional AI usage limit (% of subscription or $ actual spend; off by default). */ aiLimit?: AiLimit | null };
 /** One row of GET /api/bots. */
-export type BotStats = { pending?: Pending; id: string; title: string; bot: Bot; spent: number; budget: number; budgetState: 'ok' | 'near' | 'over'; /** AI use this week, information only */ aiCost: number; shipped: number; tally?: { checks: number; runs: number; quiet: number }; lastWake: number | null; nextWake: number | null; needsYou: boolean; stuck: { why: string; since: number } | null; working: boolean; status: Status; /** Taskdesk's fixed Bots: the personal assistant (`whatsapp`, the messenger chat) and the Inbox manager (`inbox`). */ channel?: 'whatsapp' | 'inbox'; wa?: AssistantInfo; ib?: ManagerInfo };
+export type BotStats = { pending?: Pending; id: string; title: string; bot: Bot; spent: number; budget: number; budgetState: 'ok' | 'near' | 'over'; /** AI use this week, information only */ aiCost: number; /** Percentage of weekly subscription capacity used by this Bot across subscription providers */ aiSubPct?: number; /** Actual pay-per-use AI dollar spend this calendar month */ aiPaid?: number; /** AI usage limit state */ aiLimitState?: 'ok' | 'near' | 'over'; shipped: number; tally?: { checks: number; runs: number; quiet: number }; lastWake: number | null; nextWake: number | null; needsYou: boolean; stuck: { why: string; since: number } | null; working: boolean; status: Status; /** Taskdesk's fixed Bots: the personal assistant (`whatsapp`, the messenger chat) and the Inbox manager (`inbox`). */ channel?: 'whatsapp' | 'inbox'; wa?: AssistantInfo; ib?: ManagerInfo };
 /** `via`: the messengers the chat is linked on ("WhatsApp", "Telegram"); `state` and `number` are WhatsApp's. */
 export type ManagerInfo = { on: boolean; looked: number; archived: number; drafts: number; needs: number; waiting: number; lastAt: number | null };
 export type AssistantInfo = { linked: boolean; via?: string[]; state: string; number: string | null; allowed: number; guests: number; fromYou: number; fromAssistant: number; lastAt: number | null; routines: { cron: string; what: string; nextRunAt: number | null; paused: boolean }[] };
@@ -743,6 +771,8 @@ const rawApi = {
   changeProjectFiles: (id: string, change: { name: string; text: string } | { remove: string }) =>
     call<ProjectFile[]>('POST', `/api/projects/${encodeURIComponent(id)}/files`, change),
   projectTasks: (id: string) => call<Task[]>('GET', `/api/tasks?project=${encodeURIComponent(id)}`),
+  // The limit keeps replies from older servers small. They have no scoped counts.
+  archiveCounts: () => call<{ total?: number; mine?: number; chats?: number; myChats?: number }>('GET', '/api/tasks/archive?counts=1&limit=1'),
   /** One page of the archive, newest first: `before` is the last page's `next`, `q` a search. */
   archive: (before?: string | null, q?: string) => {
     const p = new URLSearchParams();
@@ -864,7 +894,7 @@ const rawApi = {
   install: (only?: InstallItem['id'][]) => call<InstallStatus>('POST', '/api/install', only ? { only } : {}),
   models: () => list<Model>('/api/models', 'model list'),
   places: (fresh = false) => list<Place>(`/api/places${fresh ? '?fresh=1' : ''}`, 'place list'),
-  addPlace: (body: { name: string; ssh: string }) => call<Place>('POST', '/api/places', body),
+  addPlace: (body: { id?: string; name: string; ssh: string; home?: string; claude?: string }) => call<Place>('POST', '/api/places', body),
   removePlace: (id: string) => call('POST', `/api/places/${id}/remove`, {}),
   defaultPlace: (place: string) => call('POST', '/api/places/default', { place }),
   setPlace: (taskId: string, place: string) => call('POST', `/api/tasks/${taskId}/place`, { place }),
@@ -943,16 +973,23 @@ const rawApi = {
    *  nothing is picked and the card keeps its buttons. */
   explain: (id: string, cardId: string, index: number, text?: string) => call('POST', `/api/tasks/${id}/explain`, { cardId, index, ...(text?.trim() ? { text: text.trim() } : {}) }),
   /** A question on a decision stack's card (or one of its options): the agent answers into the card. */
-  stackAsk: (id: string, stack: string, card: string, text: string, index?: number) => call('POST', `/api/tasks/${id}/stack-ask`, { stack, card, text, ...(index !== undefined ? { index } : {}) }),
+  stackAsk: (id: string, stack: string, card: string, text: string, index?: number) =>
+    call<StackAskReply>('POST', `/api/tasks/${id}/stack-ask`, { stack, card, text, ...(index !== undefined ? { index } : {}) }),
   /** A decision stack: the person's pick of an option on a card (`rev`: the version they saw), and its undo. */
-  stackPick: (id: string, stack: string, card: string, option: number, rev: number, opts: { note?: string; skip?: number[] } = {}) => call('POST', `/api/tasks/${id}/stack-pick`, { stack, card, option, rev, ...opts }),
-  stackUndo: (id: string, stack: string, card: string) => call('POST', `/api/tasks/${id}/stack-undo`, { stack, card }),
-  stackClose: (id: string, stack: string, reopen?: boolean) => call('POST', `/api/tasks/${id}/stack-close`, { stack, ...(reopen ? { reopen: true } : {}) }),
+  stackPick: (id: string, stack: string, card: string, option: number, rev: number, opts: { note?: string; skip?: number[] } = {}, key?: string) =>
+    call<StackPickReply>('POST', `/api/tasks/${id}/stack-pick`, { stack, card, option, rev, ...opts }, undefined, key),
+  stackUndo: (id: string, stack: string, card: string) =>
+    call<StackUndoReply>('POST', `/api/tasks/${id}/stack-undo`, { stack, card }),
+  stackFlush: (id: string, stack: string) =>
+    call<StackFlushReply>('POST', `/api/tasks/${id}/stack-flush`, { stack }),
+  stackClose: (id: string, stack: string, reopen?: boolean) =>
+    call<StackCloseReply>('POST', `/api/tasks/${id}/stack-close`, { stack, ...(reopen ? { reopen: true } : {}) }),
   account: () => call<AccountInfo>('GET', '/api/account'),
   // `tz`: the activity row names the time in the zone the person saw it in (routes/tasks.ts remindLabel).
   remind: (id: string, until: number, from?: RemindFrom) => call('POST', `/api/tasks/${id}/remind`, { until, ...from, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
-  restore: (id: string, s: { status: Status; pending: Pending; remindAt?: number | null; resume?: boolean }) =>
+  restore: (id: string, s: { status: Status; pending: Pending; remindAt?: number | null; remindThen?: { reply: string; askId?: string } | null; resume?: boolean; jobs?: boolean }) =>
     call('POST', `/api/tasks/${id}/restore`, s),
+  archiveBot: (id: string) => call('POST', `/api/tasks/${id}/archive`, { endJobs: true }),
   action: (id: string, action: 'archive' | 'unarchive' | 'stop' | 'resume' | 'delete' | 'unremind' | 'unschedule') => call('POST', `/api/tasks/${id}/${action}`, {}),
   /** What going back to a message would change: files (dry run) and whether the conversation can go back. */
   rewindPreview: (id: string, eventId: string) => call<RewindPreview>('POST', `/api/tasks/${id}/rewind-preview`, { eventId }),
@@ -968,7 +1005,7 @@ const rawApi = {
   bot: (id: string) => call<{ bot: Bot | null }>('GET', `/api/tasks/${id}/bot`),
   /** Make a task a Bot or change it (only the fields given): name, face (emoji), job, budget (USD a month of company spend, 0 = every payment is a card),
    *  level (0 watch and tell, 1 propose, 2 merge on green, 3 deploy), metric (the Bot's own status line). */
-  setBot: (id: string, bot: { goal?: { action: string; id: string; chart?: string; chartOverride?: import('../server/goaltypes.ts').Chart | null; description?: string; target?: number; direction?: string; firstCheck?: number }; name?: string; face?: string; job?: string; company?: string; unit?: string; budget?: number; level?: number; metric?: string; team?: string[]; manager?: string | null; notify?: 'manager' | 'team'; owner?: string }) => call<{ ok: boolean; bot: Bot }>('POST', `/api/tasks/${id}/bot`, bot),
+  setBot: (id: string, bot: { goal?: { action: string; id: string; chart?: string; chartOverride?: import('../server/goaltypes.ts').Chart | null; description?: string; target?: number; direction?: string; firstCheck?: number }; name?: string; face?: string; job?: string; company?: string; unit?: string; budget?: number; aiLimit?: AiLimit | null; level?: number; metric?: string; team?: string[]; manager?: string | null; notify?: 'manager' | 'team'; owner?: string; routeQuestions?: 'owner' | 'keep' }) => call<{ ok: boolean; bot: Bot }>('POST', `/api/tasks/${id}/bot`, bot),
   previewGoalTracking: (id: string, goalId: string) => call<{ firstCheck: number; timeZone: string }>('POST', `/api/tasks/${id}/bot`, { goal: { action: 'preview-track', id: goalId } }),
   /** Offer a task or Bot to another person, or take an outstanding offer back by choosing its current owner. */
   handoverTask: (id: string, to: string) => call<{ ok: boolean; offered: string | null }>('POST', `/api/tasks/${id}/handover`, { to }),
@@ -1178,6 +1215,7 @@ const rawApi = {
   siteLoginsSync: (vault?: string) => call<{ asked: string[]; mac: boolean }>('POST', '/api/site-logins/sync', vault ? { vault } : {}),
   siteLoginsDeny: (id: string) => call<{ ok: boolean }>('POST', '/api/site-logins/deny', { id }),
   siteLoginsAskPhone: (id: string) => call<{ ok: boolean; sent: number }>('POST', '/api/site-logins/ask-phone', { id }),
+  siteLoginsRetry: (id: string) => call<{ ok: boolean; id: string }>('POST', '/api/site-logins/retry', { id }),
   /** What the person approved that still runs (server/liveaccess.ts): protected accounts, website logins, the computer. */
   approvalsLive: () => call<{ live: LiveAccess[] }>('GET', '/api/approvals/live'),
   /** End now: ends one live access (only the person's own click; agents are refused). */
@@ -1186,6 +1224,7 @@ const rawApi = {
   macUnpair: (mac?: string) => call<MacPage>('POST', '/api/mac/unpair', mac ? { mac } : {}),
   macForgetRefused: (mac: string) => call<MacPage>('POST', '/api/mac/refused/forget', { mac }),
   macPrimary: (mac: string) => call<MacPage>('POST', '/api/mac/primary', { mac }),
+  macRename: (mac: string, name: string) => call<MacPage>('POST', '/api/mac/rename', { mac, name }),
   macAuto: (on: boolean) => call<MacAuto>('POST', '/api/mac/auto', { on }),
   /** "I'm closing my computer": every task there moves to the server (server/closing.ts). */
   macClosing: () => call<{ moving: number; working: number }>('POST', '/api/mac/closing', {}),
@@ -1269,7 +1308,7 @@ const rawApi = {
   browserRoutes: () => call<{ defaultExit: string; exits: string[]; sites: Record<string, string>; careful: string[] }>('GET', '/api/browser/routes'),
   /** Server mode: move a site to a named exit ("careful": residential IP and paced agents), or back with exit "default". Restarts the caller's server browser (tabs come back). */
   browserRoute: (site: string, exit: string) => call<{ defaultExit: string; exits: string[]; sites: Record<string, string>; careful: string[]; applied: boolean; note: string }>('POST', '/api/browser/routes', { site, exit }),
-  /** Server mode: the home IP (server/homeip.ts): a residential proxy as the careful exit, the recommended sites on it. */
+  /** Server mode: the residential IP (server/homeip.ts): a residential proxy as the careful exit, the recommended sites on it. */
   homeIp: () => call<HomeIpStatus>('GET', '/api/browser/home-ip'),
   /** Server mode, admins: set it up (the proxy with its login, the person's own hand), remove it, Every site, one site on or off. */
   setHomeIp: (body: { upstream: string } | { remove: true } | { always: boolean } | { site: string; on: boolean }) => call<HomeIpStatus & { ip?: string; added?: number }>('POST', '/api/browser/home-ip', body),
@@ -1312,7 +1351,7 @@ const rawApi = {
   me: () => call<import('./team.ts').Me>('GET', '/api/me'),
   /** The person's own profile picture on a shared server (server/avatars.ts). */
   profilePicture: () => call<ProfilePicture>('GET', '/api/profile-picture'),
-  setProfilePicture: (body: { data: string } | { mode: 'sso' }) => call<ProfilePicture>('POST', '/api/profile-picture', body),
+  setProfilePicture: (body: { data: string }) => call<ProfilePicture>('POST', '/api/profile-picture', body),
   // Multiplayer: my own connectors and keys (my taskdesk on the server).
   kitConnectors: () => call<{ connectors: KitConnector[] }>('GET', '/api/connectors/list'),
   kitSearch: (q: string) => call<{ results: KitSearchHit[] }>('GET', `/api/connectors/search?q=${encodeURIComponent(q)}`),
@@ -1322,9 +1361,10 @@ const rawApi = {
   keys: () => call<KitKeys>('GET', '/api/connectors/keys'),
   setKey: (name: string, value: string) => call<KitKeys & { ok: boolean }>('POST', '/api/connectors/keys', { name, value }),
   deleteKey: (name: string) => call<KitKeys & { ok: boolean }>('DELETE', `/api/connectors/keys/${encodeURIComponent(name)}`),
-  // The phone app's pairing link (iPhone and Android) for me (my own token): a QR code in ⇧I. Never stored or logged.
-  // `mesh`: the server runs the Taskdesk network; then `url` is there only when Tailscale runs too (PairPhone.tsx).
-  mobilePair: () => call<{ url?: string; host?: string; port?: number; mesh?: boolean }>('GET', '/api/mobile/pair'),
+  // Whether the phone app (iPhone and Android) can pair here: ⇧I.
+  // `mesh`: the server runs the Taskdesk network, so ⇧I shows its phone invite link (PairPhone.tsx). A computer without
+  // a server, or a server without the network, answers 409 with why.
+  mobilePair: () => call<{ mesh?: boolean }>('GET', '/api/mobile/pair'),
   // The Taskdesk network (server/mesh.ts): my devices, and a one-time invite link for a new one (the person only).
   mesh: () => call<{ on: boolean; control: string | null; devices: MeshDevice[] }>('GET', '/api/mesh'),
   meshJoin: (kind: 'desktop' | 'phone') => call<{ code: string; control: string; target: string; expires: string; short?: { address: string; code: string }; shortPort?: number }>('POST', '/api/mesh/join', { kind }),
@@ -1332,12 +1372,13 @@ const rawApi = {
   meshJoinDrop: () => call<{ ok: boolean }>('DELETE', '/api/mesh/join'),
   // Adding people to a shared server (server/addperson.ts): an admin's own click; root does it (scripts/server/people-request.sh).
   peopleAdmin: () => call<PeopleAdmin>('GET', '/api/people-admin'),
-  addPerson: (body: { name: string; login?: string; admin?: boolean }) => call<{ rid: string; id: string }>('POST', '/api/people-admin', body),
+  addPerson: (body: { name: string; admin?: boolean }) => call<{ rid: string; id: string }>('POST', '/api/people-admin', body),
   setPersonAdmin: (id: string, admin: boolean) => call<{ id: string; admin: boolean }>('POST', `/api/people-admin/${encodeURIComponent(id)}`, { admin }),
   removePerson: (id: string) => call<PersonRemoved>('DELETE', `/api/people-admin/${encodeURIComponent(id)}`),
-  /** A new invite link for a person who has not joined yet (Taskdesk network servers). */
+  /** A new invite link for a person who has not joined yet. */
   newInvite: (id: string) => call<{ code: string; expires: number }>('POST', `/api/people-admin/${encodeURIComponent(id)}/invite`),
   meshRemove: (id: string) => call<{ ok: boolean }>('DELETE', `/api/mesh/devices/${encodeURIComponent(id)}`),
+  meshRename: (id: string, name: string) => call<{ ok: boolean; name: string }>('POST', `/api/mesh/devices/${encodeURIComponent(id)}/rename`, { name }),
   meshShares: () => call<{ shares: MeshShare[] }>('GET', '/api/mesh/shares'),
   createMeshShare: (body: { port: number; label?: string; people?: string[] }) => call<{ share: MeshShare; path: string; link: string }>('POST', '/api/mesh/shares', body),
   deleteMeshShare: (id: string) => call<{ ok: boolean }>('DELETE', `/api/mesh/shares/${encodeURIComponent(id)}`),
@@ -1507,6 +1548,9 @@ export type UsageSummary = UsageBreakdown & {
   providers: UsageProvider[];
   actual?: UsageBreakdown;
   plansPending?: boolean;
+  /** The vendors whose plans are still being read (server/routes/usage.ts plansLoading): their subscriptions are
+   *  missing from this answer, so the page shows their costs, the totals and the paid splits as loading. */
+  plansLoading?: UsageVendor[];
   /** ACP agents (Kiro, Cursor, …) tasks ran on in the period: they report no usage, so they are not counted. */
   otherAgents: string[];
 };
@@ -1584,7 +1628,7 @@ export type MemoryNote = MemoryNoteMeta & { body: string; text: string };
 export type MemoryHit = { name: string; description: string; type: string | null; updated: string | null; score: number; excerpt: string };
 export type MemoryLint = { notes: number; bytes: number; indexBytes: number; indexOver: boolean; duplicates: { a: string; b: string; score: number }[]; noType: string[]; noDescription: string[]; tooLong: string[]; notInIndex: string[]; indexWithoutNote: string[]; gonePaths: { name: string; path: string }[]; secrets?: string[] };
 export type MemoryState = { mode: MemoryMode; setting: MemoryMode; dir: string; notes: MemoryNoteMeta[]; lint: MemoryLint; trash: { name: string; at: number }[] };
-export type Language = 'en' | 'de';
+export type Language = 'en' | 'de' | 'es' | 'fr';
 /** The order of the person's providers (subscriptions and API keys alike) for Automatic and when one runs out (server/fallback.ts). */
 /** `modes`: the person's own switch per provider (missing = the default: subscriptions auto, everything paid per use or local ask first). */
 export type SwitchMode = 'auto' | 'ask';
@@ -1602,7 +1646,7 @@ export type SidebarProject = { id: string; name: string; cwd?: string; instructi
 export type Sidebar = { sort: 'list' | 'groups' | 'folders'; projects: SidebarProject[]; taskProjects: Record<string, string> };
 /** How Automatic picks (server/modelroute.ts). */
 export type RouteMode = 'economy' | 'balanced' | 'quality';
-/** Keep awake (⇧W): on = the Mac does not sleep while a task works; ready = the pmset sudoers rule exists, else command sets it up. */
+/** Keep awake (⇧W): on = the computer does not sleep while a task works; ready = allowed now (pmset sudoers on macOS, systemd-inhibit on Linux, PowerShell on Windows), else command sets it up; lid = closed lid stays awake too (macOS/Linux). */
 /** This Mac's health (server/system.ts). Disk: free/total bytes, low = below 5% or 20 GB, saveError = Taskdesk cannot save.
  *  CPU: busy percent now and over the last minute, cpuHigh = 90% or more for a minute. Memory: used/total bytes, memLow = under pressure. */
 export type SystemStatus = {
@@ -1619,7 +1663,7 @@ export type LoadHistory = {
   /** Server mode: the person's paired computer (its history with `machine=computer`), null without one. */
   computer?: { name: string } | null;
 };
-export type AwakeStatus = { on: boolean; working: number; holding: boolean; ready: boolean; command: string | null };
+export type AwakeStatus = { on: boolean; working: number; holding: boolean; ready: boolean; command: string | null; lid?: boolean };
 export type CuaPermissions = { installed: boolean; accessibility: boolean; screenRecording: boolean };
 /** Import from your computer: the paired computer, what a scan found there, and the last import's results. */
 export type ImportPartId = 'claude' | 'connectors' | 'memory' | 'claudeMd' | 'git' | 'github' | 'passwords';
@@ -1683,7 +1727,7 @@ export type LinearIssue = { identifier: string; title: string; url: string; stat
 export type FilesPreview = { canRewind: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number };
 export type RewindPreview = { files: FilesPreview; conversation: { ok: boolean; error?: string; later: number } };
 
-/** The home IP (server/homeip.ts): never its login, only host:port. */
+/** The residential IP (server/homeip.ts): never its login, only host:port. */
 export type HomeIpStatus = {
   set: boolean;
   source: 'app' | 'server' | null;

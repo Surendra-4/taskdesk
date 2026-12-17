@@ -1,0 +1,4 @@
+/* A sidebar row's hover actions (Archive, Remind, ⋯; App.tsx .srow-acts) are one strip on the row's own colour, with a
+   short fade on its left, so the title under them never shows between the buttons. --acts-bg follows the row:
+   hovered, selected (sidebar-sections.css), priority (styles.css), handover offer (handover-offer.css). */
+.srow-acts::before { content: ""; position: absolute; top: 0; bottom: 0; right: 100%; width: 20px; background: linear-gradient(to right, transparent, var(--acts-bg, var(--sidebar-hover))); pointer-events: none; }

@@ -20,7 +20,7 @@ import { keyAway } from './surface.tsx';
 import { isTyping, inOverlay } from './typing.ts';
 import { serverText, useT } from './i18n.ts';
 import { refreshModels } from './Models.tsx';
-import { Badge, Button, Card, Chip, Dialog, Highlight, Icon, Kbd, Notice, SearchEmpty, SearchField, Segmented, Shimmer, SkeletonRows } from './ui.tsx';
+import { StepNumber, Badge, Button, Card, Chip, Dialog, Highlight, Icon, Kbd, Notice, SearchEmpty, SearchField, Segmented, Shimmer, SkeletonRows } from './ui.tsx';
 import { buttonClass } from './ui/classes.ts';
 import { Button as UiButton } from './components/ui/button.tsx';
 import { Input } from './components/ui/input.tsx';
@@ -91,6 +91,7 @@ export function ProviderWizard({ initialKind, existing, onClose, onAdded }: { in
   const [created, setCreated] = useState<ProviderStatus | null>(null);
   const [checkingAfterLogin, setCheckingAfterLogin] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
 
   const closeWizard = useCallback(() => {
     onClose(prov ? { provider: prov, checking: checkingAfterLogin && !prov.ready } : undefined);
@@ -203,7 +204,7 @@ export function ProviderWizard({ initialKind, existing, onClose, onAdded }: { in
   // Keys: ↵ next, esc back, / search, M show more, 1–9 pick, ↑↓ move; the sign-in step has its own (SignInStep).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (keyAway() || inOverlay(e) || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      if (keyAway(boxRef.current) || inOverlay(e) || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
       const inField = isTyping(e);
       if (e.key === 'Escape') {
         // In the sign-in step a field or the terminal keeps its own Esc.
@@ -229,13 +230,13 @@ export function ProviderWizard({ initialKind, existing, onClose, onAdded }: { in
   const steps = entry ? stepsOf(entry) : (['provider', 'identity', 'config', 'signin'] as WizardStep[]);
   const added = (e: CatalogEntry) => reuses(e, providers);
   return (
-    <Dialog onClose={closeWizard} className="acct-dialog wiz" aria-label={tr('Add a provider')}>
+    <Dialog ref={boxRef} onClose={closeWizard} className="acct-dialog wiz" aria-label={tr('Add a provider')}>
       <div className="wiz-head">
         <h2>{tr('Add a provider')}</h2>
         <ol className="wiz-steps" aria-label={tr('Steps')}>
           {steps.map((s, i) => (
             <li key={s} className={s === step ? 'on' : steps.indexOf(step) > i ? 'done' : ''} aria-current={s === step ? 'step' : undefined}>
-              <span className="wiz-n">{steps.indexOf(step) > i ? <Icon name="check" /> : i + 1}</span> {tr(STEP_LABEL[s])}
+              <StepNumber n={i + 1} current={s === step} done={steps.indexOf(step) > i} /> {tr(STEP_LABEL[s])}
             </li>
           ))}
         </ol>
@@ -409,6 +410,7 @@ function SignInStep({
   const loginMessage = useRef<string | undefined>(undefined);
   const success = useRef(onSuccess);
   success.current = onSuccess;
+  const bodyRef = useRef<HTMLDivElement>(null);
   const checkSeq = useRef(0);
   const inFlight = useRef(false);
 
@@ -534,7 +536,7 @@ function SignInStep({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (keyAway() || inOverlay(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (keyAway(bodyRef.current) || inOverlay(e) || e.metaKey || e.ctrlKey || e.altKey) return;
       const inField = isTyping(e);
       if (e.key === 'Enter' && !e.shiftKey) {
         if (inField && m?.kind === 'key') void saveKey();
@@ -565,7 +567,7 @@ function SignInStep({
   };
   return (
     <>
-      <div className="wiz-body wiz-signin">
+      <div className="wiz-body wiz-signin" ref={bodyRef}>
         <div className="wiz-account">
           <Logo kind={logoKey({ kind: entry.kind, agent: entry.agent })} size={32} />
           <div>

@@ -9,7 +9,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -53,9 +52,8 @@ class PhoneConnectionTest {
     @Test
     fun pairingAndTasksLoadWithBearerTokenAndEtag() = runBlocking {
         val token = "a".repeat(32)
-        assertNotNull(Pairing.parse("taskdesk://pair?host=100.64.0.10&port=5272&token=$token"))
-        assertNotNull(Pairing.parse("taskdesk://pair?host=box.tailXXXX.ts.net&token=$token"))
-        assertNull(Pairing.parse("taskdesk://pair?host=example.com&token=$token"))
+        assertNull(Pairing.parseJoin("taskdesk://pair?host=100.64.0.10&port=5272&token=$token"))
+        assertTrue(Pairing.isOldCode("taskdesk://pair?host=100.64.0.10&port=5272&token=$token"))
 
         val seenAuth = AtomicReference<String?>(null)
         val port = startServer { req ->

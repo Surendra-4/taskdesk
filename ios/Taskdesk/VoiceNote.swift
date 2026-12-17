@@ -113,7 +113,7 @@ struct VoiceMicButton: View {
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
                 } else if recording {
                     Circle().fill(Palette.danger.opacity(0.14)).frame(width: Composer.knob, height: Composer.knob)
-                    Image(systemName: "stop.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.danger)
+                    Image(systemName: "stop.fill").iconSize(.small, weight: .bold).foregroundStyle(Palette.danger)
                         .frame(width: Composer.knob - 4, height: Composer.knob - 4)
                         .overlay(Circle().strokeBorder(Palette.danger, lineWidth: 2))
                 } else {
@@ -232,7 +232,7 @@ struct VoiceRecordingBar: View {
                 dictation.cancel()
                 withAnimation { voice.reset() }
             } label: {
-                Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.inkMuted)
+                Image(systemName: "xmark").iconSize(.regular, weight: .semibold).foregroundStyle(Palette.inkMuted)
                     .frame(width: 34, height: 34)
             }
             .buttonStyle(.plain)
@@ -244,7 +244,7 @@ struct VoiceRecordingBar: View {
                     Haptics.light()
                     done()
                 } label: {
-                    Image(systemName: "checkmark").font(.system(size: 15, weight: .bold)).foregroundStyle(Palette.onInk)
+                    Image(systemName: "checkmark").iconSize(.regular, weight: .bold).foregroundStyle(Palette.onInk)
                         .frame(width: Composer.knob - 6, height: Composer.knob - 6)
                         .background(Palette.ink, in: Circle())
                 }
@@ -267,7 +267,7 @@ private struct SlideToCancel: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold))
+            Image(systemName: "chevron.left").iconSize(.small, weight: .bold)
                 .offset(x: shimmer ? -3 : 1)
             Text(tr("Slide to cancel")).font(.subheadline)
         }
@@ -292,7 +292,7 @@ struct RecordClock: View {
             let s = max(0, Int(ctx.date.timeIntervalSince(started)))
             let on = Int(ctx.date.timeIntervalSince(started) * 2) % 2 == 0
             HStack(spacing: 6) {
-                Circle().fill(Color.red).frame(width: 9, height: 9).opacity(on ? 1 : 0.25)
+                Dot(tone: .bad).opacity(on ? 1 : 0.25)
                 Text(String(format: "%d:%02d", s / 60, s % 60)).font(.subheadline.monospacedDigit()).foregroundStyle(Palette.ink)
             }
         }
@@ -421,11 +421,8 @@ struct VoiceBubble: View {
             }
             if let action = look.action, let run = action == .cancel ? cancel : retry {
                 Button(action: run) {
-                    Label(action == .cancel ? tr("Cancel") : tr("Transcribe again"), systemImage: action == .cancel ? "xmark" : "arrow.clockwise")
+                    CapsuleLabel(action == .cancel ? tr("Cancel") : tr("Transcribe again"), small: true, icon: action == .cancel ? "xmark" : "arrow.clockwise")
                 }
-                .font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(Palette.surfaceStrong, in: Capsule())
                 .buttonStyle(.plain)
                 .disabled(busy)
                 .opacity(busy ? 0.5 : 1)
@@ -686,10 +683,7 @@ struct VoiceNotSent: View {
                         .accessibilityHint(tr("Deletes the recording"))
                 }
                 if let retry {
-                    Button(action: retry) { Label(tr("Retry"), systemImage: "arrow.clockwise") }
-                        .font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Palette.surfaceStrong, in: Capsule())
+                    Button(action: retry) { CapsuleLabel(tr("Retry"), small: true, icon: "arrow.clockwise") }
                         .accessibilityHint(tr("Sends the voice message again"))
                 }
             }

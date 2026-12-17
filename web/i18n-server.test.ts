@@ -1,14 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DE_SERVER } from './i18n/de/server.ts';
+import { ES_SERVER } from './i18n/es/server.ts';
+import { FR_SERVER } from './i18n/fr/server.ts';
 import { serverTextIn, templateOf } from './i18n/server.ts';
 
 const marks = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort().join(',');
 
-test('every server text has German that keeps its placeholders', () => {
+test('every server text has German, Spanish and French that keep their placeholders', () => {
   for (const [en, de] of Object.entries(DE_SERVER)) {
     assert.ok(de.trim(), en);
     assert.equal(marks(de), marks(en), en);
+    const es = ES_SERVER[en];
+    assert.ok(es && es.trim(), `missing Spanish server text: ${en}`);
+    assert.equal(marks(es), marks(en), `Spanish placeholder mismatch: ${en}`);
+    const fr = FR_SERVER[en];
+    assert.ok(fr && fr.trim(), `missing French server text: ${en}`);
+    assert.equal(marks(fr), marks(en), `French placeholder mismatch: ${en}`);
   }
 });
 
@@ -73,4 +81,30 @@ test('German: exact texts, templates and translated parts', () => {
     serverTextIn('de', 'Claude Code cannot run the model gemma4:e4b on Claude: it runs Claude models only. Pick a Claude model, or the same model on Ollama: ⌘⇧M (⌘K → Model…).'),
     'Claude Code kann das Modell gemma4:e4b nicht mit Claude ausführen: Claude führt nur Claude-Modelle aus. Wähle ein Claude-Modell oder dasselbe Modell bei Ollama: ⌘⇧M (⌘K → Modell…).',
   );
+});
+
+test('Spanish owned device names keep their brand casing: iPhone stays iPhone, not IPhone', () => {
+  assert.equal(serverTextIn('es', "Moved to Alex's iPhone 17"), 'Movido a iPhone 17 de Alex');
+  assert.equal(serverTextIn('es', "Moved to Bea's iPhone 17 (2)"), 'Movido a iPhone 17 de Bea (2)');
+  assert.equal(serverTextIn('es', "Moved to Alex's iPhone"), 'Movido a iPhone de Alex');
+  assert.equal(serverTextIn('es', "Moved to Bea's Android phone"), 'Movido a Móvil Android de Bea');
+  assert.equal(serverTextIn('es', "Moved to Alice's server"), 'Movido a Servidor de Alice');
+  assert.equal(serverTextIn('es', "Moved to Anna's computer"), 'Movido a Ordenador de Anna');
+});
+
+test('the server\'s and a device\'s default name in a server text is German as the server names them: "Max\' Server" after s, ß, x, z', () => {
+  assert.equal(serverTextIn('de', "Max's server"), "Max' Server");
+  assert.equal(serverTextIn('de', "Moved to Felix's server"), "Verschoben nach Felix' Server");
+  assert.equal(serverTextIn('de', "Moved to Anna's server"), 'Verschoben nach Annas Server');
+  assert.equal(serverTextIn('de', "New tasks run on Strauß's server"), "Neue Chats laufen auf Strauß' Server");
+  // The devices are named with the same rule (server/devicename.ts).
+  assert.equal(serverTextIn('de', "Moved to Alex's MacBook Pro"), "Verschoben nach Alex' MacBook Pro");
+  assert.equal(serverTextIn('de', "Moved to Bea's Windows PC (2)"), 'Verschoben nach Beas Windows-PC (2)');
+});
+
+test('French: server texts translate and unknown text stays English', () => {
+  assert.equal(serverTextIn('fr', 'Done'), 'Terminé');
+  assert.equal(serverTextIn('fr', 'Archived'), 'Archivé');
+  assert.equal(serverTextIn('fr', 'Moved to server-1'), 'Déplacé vers server-1');
+  assert.equal(serverTextIn('fr', 'Something an agent wrote'), 'Something an agent wrote');
 });

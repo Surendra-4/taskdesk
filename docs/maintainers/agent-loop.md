@@ -42,7 +42,8 @@ and its caps, so the UI hides what the engine cannot do.
   OpenAI-compatible endpoint). Key as `Authorization: Bearer`; custom endpoints also get `x-api-key`. Only OpenRouter
   gets `usage: {include: true}` (`extraBody`; other servers may refuse a field they do not know). Network errors (also a
   connection that drops while the answer streams) and 5xx are tried 3 times; an error the API sends inside the stream is
-  not.
+  not. An SSE stream that ends without a `finish_reason` or `[DONE]` is also retried as an interrupted response.
+  Its partial text, usage and tool calls never reach the turn or the saved session.
 - An answer without text and tool calls is not saved (APIs refuse an assistant message without content; `repair`
   drops such messages from older sessions). An answer cut at the output limit (`finish_reason: length`) says so in the
   chat. OpenRouter's `reasoning_details` (thought signatures; streamed pieces merged, `mergeDetail`) go back with the

@@ -65,6 +65,7 @@ import dev.taskdesk.mobile.tr
 import dev.taskdesk.mobile.ui.StatusKind
 import dev.taskdesk.mobile.ui.StatusMark
 import dev.taskdesk.mobile.ui.IconLabel
+import dev.taskdesk.mobile.ui.NumberedStep
 import dev.taskdesk.mobile.ui.LocalPalette
 import dev.taskdesk.mobile.ui.QrScanner
 import dev.taskdesk.mobile.ui.cameraAllowed
@@ -328,7 +329,7 @@ private fun HostKeyScreen(flow: SetupFlow.Flow, who: String?, company: String, m
         tr("Taskdesk rents the server in your {company} account. For that it needs an API key: a password that only lets Taskdesk manage servers there.", "company" to company),
     )
     val steps = listOf(tr("Open {company} and sign in, or create a free account.", "company" to company)) + (KEY_STEPS[who.orEmpty()] ?: listOf(KEY_STEP_ANY)).map { tr(it) } + tr("Paste it here:")
-    steps.forEachIndexed { i, s -> Text("${i + 1}. $s", color = p.ink) }
+    steps.forEachIndexed { i, s -> NumberedStep(i + 1, s) }
     model?.str("tokenUrl")?.takeIf { it.isNotEmpty() }?.let { url -> OutlinedButton(onClick = { openUrl(ctx, url) }) { Text(tr("Open {company}", "company" to company)) } }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
@@ -471,7 +472,7 @@ private fun ManualScreen(flow: SetupFlow.Flow, who: String?, company: String, pr
         if (!loaded) Busy(tr("One moment…"))
         return
     }
-    prov.arr("steps").mapNotNull { (it as? JsonPrimitive)?.content }.forEachIndexed { i, s -> Text("${i + 1}. ${tr(s)}", color = p.ink) }
+    prov.arr("steps").mapNotNull { (it as? JsonPrimitive)?.content }.forEachIndexed { i, s -> NumberedStep(i + 1, tr(s)) }
     val data = prov.str("userData")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { clip.setText(AnnotatedString(data)); copied = true }) { Text(if (copied) tr("Copied") else tr("Copy setup text")) }

@@ -371,9 +371,103 @@ export function statusText(s) {
   out.push(`open bugs since the last beta: ${s.bugs?.length ?? 0}`)
   for (const b of s.bugs ?? []) out.push(`  - #${b.number} ${b.title}`)
   if (s.versionBump) out.push(`version bump missing: ${s.versionBump.reason}${s.versionBump.pr ? ` Open pull request: #${s.versionBump.pr.number} ${s.versionBump.pr.url}` : ' No pull request is open for it yet.'}`)
+  if (s.canary) out.push(`chat canary: ${canarySummary(s.canary)}`)
   out.push(`open regressions (block the train): ${s.regressions?.length ?? 0}`)
   for (const b of s.regressions ?? []) out.push(`  - #${b.number} ${b.title}`)
   return out.join('\n')
+}
+
+/**
+ * Whether the nightly chat canary allows a beta or stable promotion (docs/RELEASING.md, "Release test strategy"):
+ * needs a green run with at least one passing scenario within `maxAgeHours` (default 24 h) and no open `chat-canary`
+ * issue. Compares the local report (`~/.taskdesk/chat-canary/latest/result.json`) and GitHub's `chat-canary` commit
+ * status on recent commits of the branch, taking whichever is newer.
+ */
+export function canaryGate({ report = null, commitStatus = null, openIssues = [], now = Date.now(), maxAgeHours = 24 } = {}) {
+  const obs = []
+  if (report && typeof report === 'object') {
+    const ts = Number(report.ended ?? report.started ?? 0)
+    if (Number.isFinite(ts) && ts > 0) {
+      const v = report.verdict ?? {}
+      const pass = Number(v.pass ?? 0)
+      const fail = Number(v.fail ?? 0)
+      const skip = Number(v.skip ?? 0)
+      obs.push({
+        source: 'local',
+        ts,
+        date: new Date(ts).toISOString(),
+        commit: report.fullCommit || report.commit || null,
+        ok: Boolean(v.ok) && pass > 0,
+        empty: Boolean(v.ok) && pass === 0 && fail === 0,
+        description: `${v.ok ? 'Green' : 'Red'}: ${pass} passed, ${fail} failed, ${skip} skipped`,
+      })
+    }
+  }
+  if (commitStatus && typeof commitStatus === 'object') {
+    const ts = Date.parse(commitStatus.updated_at || commitStatus.created_at || '')
+    if (Number.isFinite(ts) && ts > 0) {
+      obs.push({
+        source: 'github',
+        ts,
+        date: new Date(ts).toISOString(),
+        commit: commitStatus.sha || null,
+        ok: commitStatus.state === 'success',
+        empty: false,
+        description: String(commitStatus.description || ''),
+      })
+    }
+  }
+  obs.sort((a, b) => b.ts - a.ts || (a.source === 'local' ? -1 : 1))
+  const latest = obs[0] ?? null
+  const issues = (openIssues ?? []).map((i) => ({ number: i.number, title: i.title, url: i.url }))
+  const issueList = issues.map((i) => `#${i.number}`).join(', ')
+
+  if (!latest) {
+    if (issues.length) {
+      return { ok: false, state: 'issue', source: null, commit: null, date: null, ageHours: null, description: '', issues, reason: `Open chat-canary issue(s) block the release: ${issueList}.` }
+    }
+    return {
+      ok: false,
+      state: 'missing',
+      source: null,
+      commit: null,
+      date: null,
+      ageHours: null,
+      description: '',
+      issues: [],
+      reason: `No chat canary run found within the last ${maxAgeHours} h (no GitHub chat-canary status and no local ~/.taskdesk/chat-canary/latest/result.json).`,
+    }
+  }
+
+  const ageHours = Math.max(0, Math.round((now - latest.ts) / 36e5))
+  const stale = now - latest.ts > maxAgeHours * 36e5
+  const shortSha = latest.commit ? latest.commit.slice(0, 8) : 'unknown'
+  const desc = latest.description ? ` (${latest.description})` : ''
+  const base = { source: latest.source, commit: latest.commit, date: latest.date, ageHours, description: latest.description, issues }
+
+  if (latest.empty) {
+    return { ok: false, state: 'skipped', ...base, reason: `Latest chat canary (${shortSha}, ${ageHours} h ago) skipped every scenario (0 passed): no live model was verified.` }
+  }
+  if (!latest.ok) {
+    return { ok: false, state: 'red', ...base, reason: `Latest chat canary (${shortSha}, ${ageHours} h ago) failed${desc}${issues.length ? `; open issue(s): ${issueList}` : ''}.` }
+  }
+  if (stale) {
+    return { ok: false, state: 'stale', ...base, reason: `Latest chat canary (${shortSha}) is ${ageHours} h old (must be within ${maxAgeHours} h).` }
+  }
+  if (issues.length) {
+    return { ok: false, state: 'issue', ...base, reason: `Open chat-canary issue(s) block the release: ${issueList}.` }
+  }
+  return { ok: true, state: 'green', ...base, reason: null }
+}
+
+/** One-line summary of `canaryGate()` for statusText and planText. */
+export function canarySummary(c) {
+  if (!c) return 'unknown'
+  if (c.ok) {
+    const shortSha = c.commit ? c.commit.slice(0, 8) : 'unknown'
+    return `green (${shortSha}, ${c.ageHours} h ago${c.description ? `, ${c.description}` : ''}, via ${c.source})`
+  }
+  return `${c.state} — ${c.reason}`
 }
 
 /**

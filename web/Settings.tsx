@@ -3,7 +3,7 @@ import { PHONE_QUERY, useMedia } from "./useMedia.ts";
 // iPhone's Settings. Left the sections, right the open one. The heavy sections are the existing dialogs
 // (accounts, connectors, Your Mac, places, iPhone pairing, Taskdesk Chrome), drawn inside <Embedded> so they keep
 // their own state and calls; App passes them in `panes`. The small switches live here and call App's toggles.
-import { ariaKeys, keyText } from "./keys.ts";
+import { ariaKeys, keyText, onlyModKey } from "./keys.ts";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { t as tt, useT } from "./i18n.ts";
 import { api, type ProfilePicture } from "./api.ts";
@@ -53,8 +53,7 @@ export type SettingsId =
   | "email"
   | "chats"
   | "browser"
-  | "browser-sites"
-  | "home-ip"
+  | "residential-ip"
   | "browser-signout"
   | "reports"
   | "care"
@@ -111,8 +110,7 @@ const ICON: Record<SettingsId, keyof typeof I> = {
   secrets: "key",
   webhooks: "external",
   browser: "globe",
-  "browser-sites": "globe",
-  "home-ip": "home",
+  "residential-ip": "globe",
   "browser-signout": "lock",
   mac: "laptop",
   import: "download",
@@ -308,7 +306,8 @@ export function Settings({
         setQ("");
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+      // ⌘F (Ctrl+F), never ⌃⌘F: that one is the Mac's full screen (`onlyModKey`).
+      if (onlyModKey(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
         if (outside()) return;
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -866,20 +865,18 @@ export async function squarePicture(file: File, size = 256): Promise<string> {
 /** The line under "Profile picture": where the picture shown comes from (the phones show the same, `pictureSource` in
  *  ios/Taskdesk/SettingsRows.swift and android/…/ui/SettingsRows.kt). */
 function pictureSource(pic: ProfilePicture, tr: ReturnType<typeof useT>): string {
-  if (pic.mode === "upload") return tr("Your own picture");
-  if (pic.mode === "sso") return pic.from ? tr("From {provider}", { provider: pic.from }) : tr("From your sign-in account");
-  return tr("Your initial");
+  return pic.mode === "upload" ? tr("Your own picture") : tr("Your initial");
 }
 
-/** Shared server: the person's profile picture (server/avatars.ts): the sign-in account's picture, one of their own,
- *  or the initial. Everyone sees it next to the person's tasks and messages. */
+/** Shared server: the person's profile picture (server/avatars.ts): one of their own, or the initial. Everyone sees it
+ *  next to the person's chats and messages. */
 export function ProfilePictureField({ onSaved }: { onSaved: (m: string) => void }) {
   const tr = useT();
   const [pic, setPic] = useState<ProfilePicture | null>(null);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    api.profilePicture().then(setPic).catch(() => setPic({ mode: "initials", sso: false }));
+    api.profilePicture().then(setPic).catch(() => setPic({ mode: "initials" }));
   }, []);
   const save = async (body: Parameters<typeof api.setProfilePicture>[0], done: string) => {
     setBusy(true);
@@ -909,17 +906,6 @@ export function ProfilePictureField({ onSaved }: { onSaved: (m: string) => void 
       <Button size="sm" variant="outline" disabled={busy || !pic} onClick={() => fileRef.current?.click()} tip={tr("Choose a picture from this device")}>
         {tr("Upload…")}
       </Button>
-      {pic?.sso && pic.mode !== "sso" && (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => void save({ mode: "sso" }, pic.from ? tr("Using your {provider} picture", { provider: pic.from }) : tr("Using the picture of your sign-in account"))}
-          tip={pic.from ? tr("The picture of your {provider} account, the one you sign in to this server with", { provider: pic.from }) : tr("The picture of the account you sign in to this server with")}
-        >
-          {pic.from ? tr("Use your {provider} picture", { provider: pic.from }) : tr("Use sign-in picture")}
-        </Button>
-      )}
     </SetRow>
   );
 }

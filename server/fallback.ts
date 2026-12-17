@@ -256,3 +256,23 @@ export class LimitBook {
     return this.until(person, provider, now) !== null;
   }
 }
+
+/** What a removed provider was, from its id alone (it is not in the list any more): `codex`, `codex-2` → `codex`. */
+export function kindOfRemoved(id: string, kinds: readonly string[]): string | null {
+  return kinds.find((k) => id === k || new RegExp(`^${k}-\\d+$`).test(id)) ?? null;
+}
+
+export type ReplacementCandidate = { id: string; kind: string; engine: string; usable: boolean; auto: boolean };
+
+/**
+ * The providers a task whose provider was removed may move to, closest first: another provider of the same kind (its
+ * agent: Codex → another Codex account), then, only where the person lets Taskdesk switch by itself (`auto`), one of the
+ * same engine. Never another engine family: that is the person's pick. `candidates` come in the person's own order.
+ */
+export function replacementsFor(removedId: string, kinds: Record<string, { engine: string }>, candidates: ReplacementCandidate[]): string[] {
+  const kind = kindOfRemoved(removedId, Object.keys(kinds));
+  if (!kind) return [];
+  const same = candidates.filter((c) => c.usable && c.kind === kind);
+  const near = candidates.filter((c) => c.usable && c.auto && c.kind !== kind && c.engine === kinds[kind].engine);
+  return [...same, ...near].map((c) => c.id);
+}

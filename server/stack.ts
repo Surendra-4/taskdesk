@@ -18,6 +18,9 @@ export type StackDecision = {
   label: string;
   /** What the agent reads: the option's reply, else its label. */
   reply: string;
+  /** The option's description at the pick (bots put the approved text there, e.g. a Slack draft): the agent reads it
+   *  with the decision and when it reads the stack back, also in a new session. */
+  description?: string;
   /** The person's own words with the pick. */
   note?: string;
   /** Items of a group card the person left out (indexes into `items`). */
@@ -235,10 +238,10 @@ export function pick(stack: Stack, p: PickInput, now = Date.now(), nameOf: (pers
   const note = p.note?.trim();
   // SKIP (-1): no option. Without a note the person skipped the card (it is done for them, Undo opens it again); with a
   // note the note is the whole answer ("open a new task for this"), so the card does not come back like a question.
-  const o: { label: string; reply?: string } | undefined = p.option === SKIP ? { label: note ? 'Instructions only' : 'Skipped', reply: note ? 'No option picked: follow the note.' : 'Skipped: the person wants nothing done on this card.' } : c.options[p.option];
+  const o: { label: string; reply?: string; description?: string } | undefined = p.option === SKIP ? { label: note ? 'Instructions only' : 'Skipped', reply: note ? 'No option picked: follow the note.' : 'Skipped: the person wants nothing done on this card.' } : c.options[p.option];
   if (!o) return { error: 'No such option.', status: 400 };
   const skip = (p.skip ?? []).filter((i) => Number.isInteger(i) && i >= 0 && i < (c.items?.length ?? 0));
-  const decision: StackDecision = { option: p.option, label: o.label, reply: o.reply ?? o.label, ...(note ? { note: note.slice(0, 2000) } : {}), ...(skip.length ? { skip } : {}), ...(p.by ? { by: p.by } : {}), at: now };
+  const decision: StackDecision = { option: p.option, label: o.label, reply: o.reply ?? o.label, ...(o.description ? { description: o.description } : {}), ...(note ? { note: note.slice(0, 2000) } : {}), ...(skip.length ? { skip } : {}), ...(p.by ? { by: p.by } : {}), at: now };
   const card: StackCard = { ...c, state: 'decided', decision };
   return { stack: { ...stack, cards: stack.cards.map((x) => (x.id === c.id ? card : x)) }, card };
 }
@@ -254,19 +257,21 @@ export type UndoResult =
 
 /** Undo (or "change my answer") on a decided card. */
 export function undo(stack: Stack, cardId: string): UndoResult {
+  if (stack.closed) return { error: 'This stack is closed.', status: 409 };
   const c = stack.cards.find((x) => x.id === cardId);
   if (!c) return { error: 'No such card on the stack.', status: 404 };
+  if (c.state === 'withdrawn') return { error: 'This card was withdrawn.', status: 409 };
   if (!c.decision) return { error: 'This card is not decided.', status: 409 };
   const was = c.decision;
   if (c.state !== 'decided') return { stack, kind: 'ask', was };
   const { decision: _d, ...rest } = c;
-  const card: StackCard = { ...rest, state: 'open' };
+  const card: StackCard = { ...rest, state: 'open', rev: c.rev + 1 };
   const next = { ...stack, cards: stack.cards.map((x) => (x.id === c.id ? card : x)) };
   return was.sent ? { stack: next, kind: 'reopened', was } : { stack: next, kind: 'silent' };
 }
 
-/** Picks not handed to the agent yet. */
-export const unsent = (s: Stack) => s.cards.filter((c) => c.state === 'decided' && c.decision && !c.decision.sent);
+/** Picks not handed to the agent yet (a closed stack never flushes picks). */
+export const unsent = (s: Stack) => (s.closed ? [] : s.cards.filter((c) => c.state === 'decided' && c.decision && !c.decision.sent));
 
 /** When the picks waiting now go to the agent: GRACE_MS after the newest, but no later than BUNDLE_MAX_MS after the
  *  oldest (a person who clicks on and on still gets the work started). null: nothing waits. */
@@ -291,7 +296,7 @@ function decidedText(s: Stack, cards: StackCard[], who: string): string {
     const d = c.decision!;
     const left = d.skip?.length && c.items ? `\n  Left out: ${d.skip.map((i) => c.items![i]?.label).filter(Boolean).join('; ')}` : '';
     const note = d.note ? `\n  ${who}'s note: ${d.note.replace(/\n/g, '\n  ')}` : '';
-    return `- [${c.id}] ${c.question}\n  → ${d.reply}${d.reply !== d.label ? ` (${d.label})` : ''}${left}${note}`;
+    return `- [${c.id}] ${c.question}\n  → ${d.label}${chosenText(c, d, '  ')}${left}${note}`;
   });
   return `[Decision stack "${s.title}"] ${who} decided ${cards.length === 1 ? 'a card' : `${cards.length} cards`}:\n${lines.join('\n')}`;
 }
@@ -300,6 +305,15 @@ function actText(s: Stack, who: string): string {
   const left = openCards(s).length;
   const tail = left ? `${left} card${left === 1 ? '' : 's'} still wait${left === 1 ? 's' : ''} for ${who}.` : `Every card of the stack is decided now.`;
   return `Act on them now (start workers for independent ones), and report each card's progress with the decisions tool (status running, then done or failed; back when it needs ${who} again). ${tail}`;
+}
+
+/** The chosen option's description and reply, word for word, each when it says more than the label: the text the
+ *  person approved (a mail or Slack draft) often stands there, and the agent must act on exactly that. Decisions from
+ *  before `description` was kept read it from the card's option. */
+function chosenText(c: StackCard, d: StackDecision, indent: string): string {
+  const description = d.description ?? (d.option >= 0 ? c.options[d.option]?.description : undefined);
+  const block = (name: string, v: string | undefined) => (v?.trim() && v.trim() !== d.label.trim() ? `\n${indent}${name}: ${v.trim().replace(/\n/g, `\n${indent}  `)}` : '');
+  return block('Option text', description) + block('Reply', d.reply);
 }
 
 /** One line for the chat (what the person sees of the message to the agent). */
@@ -312,8 +326,11 @@ export function stackSummary(s: Stack): string {
   if (!s.cards.length) return `Stack "${s.title}" has no cards.`;
   const rows = s.cards.map((c) => {
     const d = c.decision ? ` → ${c.decision.label}${c.decision.sent ? '' : ' (not sent yet)'}${c.decision.note ? ` + note: ${c.decision.note}` : ''}` : '';
+    // A decision still to act on (decided, running, failed) shows the chosen option in full (description, reply): after a
+    // restart, a compaction or a switch of model the agent has nothing else to go on. Done and withdrawn cards stay one line.
+    const full = c.decision && (c.state === 'decided' || c.state === 'running' || c.state === 'failed') ? chosenText(c, c.decision, '    ') : '';
     const asked = (c.qa ?? []).filter((q) => !q.a).map((q) => ` · open question "${q.id}": ${q.q.slice(0, 120)} (answer with card_answer)`).join('');
-    return `- [${c.id}] ${c.state}${d}${c.note ? ` · ${c.note}` : ''} · ${c.question}${asked}`;
+    return `- [${c.id}] ${c.state}${d}${c.note ? ` · ${c.note}` : ''} · ${c.question}${asked}${full}`;
   });
   const counts = countStates(s);
   const head = `Stack "${s.title}"${s.closed ? ` (closed: ${s.closed})` : ''}: ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}`;

@@ -1,6 +1,6 @@
 // A Windows PC and a Linux desktop on the computer channel: the desktop app's agent (electron/computeragent.cjs)
-// against the server's end (macchannel.ts) over a unix socket like the one `tailscale serve` forwards to, with a fake
-// `tailscale whois`. They pair like a Mac (pending, then the person's OK); the job carries the task and `auto` for the
+// against the server's end (macchannel.ts) over a unix socket like the one the network node's serve forwards to, with a fake
+// whois. They pair like a Mac (pending, then the person's OK); the job carries the task and `auto` for the
 // app's own question; a Windows PC runs commands only (no task sessions, no "my computer" place); the server itself
 // and a phone are refused; only the person (never an agent) trusts a computer or turns on "without asking".
 import { test, after } from 'node:test';
@@ -34,10 +34,10 @@ const { macPlace } = await import('./macplace.ts');
 const computer = createRequire(import.meta.url)('../electron/computeragent.cjs');
 
 const devices: Record<string, { node: { id: string; name: string }; os: string; login: string }> = {
-  '100.64.0.211': { node: { id: 'nPC', name: 'anns-pc' }, os: 'windows', login: 'ann@example.com' },
-  '100.64.0.212': { node: { id: 'nLinux', name: 'anns-linux' }, os: 'linux', login: 'ann@example.com' },
-  '100.64.0.213': { node: { id: 'nBox', name: 'theserver' }, os: 'linux', login: 'ann@example.com' },
-  '100.64.0.214': { node: { id: 'nPhone', name: 'anns-phone' }, os: 'android', login: 'ann@example.com' },
+  '100.64.0.211': { node: { id: 'nPC', name: 'anns-pc' }, os: 'windows', login: 'ann@taskdesk.invalid' },
+  '100.64.0.212': { node: { id: 'nLinux', name: 'anns-linux' }, os: 'linux', login: 'ann@taskdesk.invalid' },
+  '100.64.0.213': { node: { id: 'nBox', name: 'theserver' }, os: 'linux', login: 'ann@taskdesk.invalid' },
+  '100.64.0.214': { node: { id: 'nPhone', name: 'anns-phone' }, os: 'android', login: 'ann@taskdesk.invalid' },
   '100.64.0.215': { node: { id: 'nTagged', name: 'prod' }, os: 'linux', login: 'tagged-devices' },
 };
 mc.setWhois(async (ip) => devices[ip] ?? null);

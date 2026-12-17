@@ -41,6 +41,11 @@ test('slug: accented letters lose the mark and keep the letter (#1157)', () => {
   assert.equal(slug('José Müller'), 'jose-muller')
 })
 
+test('slug: ß becomes ss, like the server\'s slug (server/folderpick.ts)', () => {
+  assert.equal(slug('Größe Über Ärger'), 'grosse-uber-arger')
+  assert.equal(slug('STRASSE ẞ'), 'strasse-ss')
+})
+
 test('fill: ${HOME} and ${TASKDESK_KIT_HOME} are paths, other names come from the lookup', () => {
   const keys = { API_KEY: 'k-123' }
   const lookup = name => keys[name] ?? ''

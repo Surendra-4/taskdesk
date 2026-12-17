@@ -22,8 +22,10 @@ export type UiCaps = {
   logins: boolean;
   /** Protected connectors (TASKDESK_VAULT_*_CLIENT_ID) are configured on this server. */
   vault: boolean;
-  /** Mac mode: keep awake may switch pmset (the sudoers rule is there). */
+  /** Local computer mode: keep awake can prevent sleep right now (pmset sudoers on macOS, systemd-inhibit on Linux, PowerShell on Windows). */
   awakeReady: boolean;
+  /** Local computer mode: keep awake also prevents sleep when the lid closes (macOS and Linux; Windows follows the power plan). */
+  awakeLid: boolean;
   /** Incognito tasks (the incognito box). */
   incognito: boolean;
   /** Bots (docs/bots.md) for this person: a feature flag while they are new (`TASKDESK_BOTS`, botsOn in bots.ts). */
@@ -46,8 +48,10 @@ export type CapsInput = {
   voice: boolean;
   loginVaults: boolean;
   vaultProviders: number;
-  /** Asked only in Mac mode (it runs `sudo -n -l`). */
+  /** Asked only in local computer mode (runs `sudo -n -l` on macOS, `systemd-inhibit` on Linux, PowerShell path on Windows). */
   sudoersReady: () => boolean;
+  /** Whether lid-close sleep is held on this OS (defaults to true when omitted). */
+  awakeLid?: boolean;
   incognito: boolean;
   bots: boolean;
   mesh?: boolean;
@@ -67,6 +71,7 @@ export function uiCaps(i: CapsInput): UiCaps {
     logins: !mac && i.loginVaults,
     vault: !mac && i.vaultProviders > 0,
     awakeReady: mac && i.sudoersReady(),
+    awakeLid: i.awakeLid !== false,
     incognito: !mac && i.incognito,
     bots: i.bots,
     mesh: !mac && i.mesh === true,

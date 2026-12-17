@@ -91,6 +91,14 @@ test('the name memory is refused: on a case-insensitive disk (a Mac) memory.md i
   assert.throws(() => store.forget('memory'), /Not a note name/)
 })
 
+test('save: a new description of a note reaches its index line, so agents do not get the old one; its title stays', () => {
+  const { store } = fresh()
+  store.save({ name: 'staging-db', title: 'Staging database', type: 'reference', description: 'Staging database runs on port 5432 of db1', body: 'db1:5432' })
+  store.save({ name: 'staging-db', type: 'reference', description: 'Staging database moved to port 6543 of db2', body: 'db2:6543' })
+  assert.equal(store.indexText(), '- [Staging database](staging-db.md) — Staging database moved to port 6543 of db2\n')
+  assert.match(store.brief().text, /port 6543 of db2/)
+})
+
 test('save: a description or name with no Latin letters (Bengali, Japanese) gets a stable note- name', () => {
   const { store } = fresh()
   const bn = { type: 'user', description: 'ছোট উত্তর পছন্দ করে', body: 'Short replies.' }
@@ -133,6 +141,24 @@ test('save: text in another script with Latin words or digits never replaces a d
   assert.match(k, /^2-[0-9a-f]{8}$/)
   assert.ok(store.notes().every((n) => n.name.length <= 60))
   assert.match(store.indexText(), /^- \[東京 office\]\(office-[0-9a-f]{8}\.md\)/m, 'the index keeps the words')
+})
+
+test('save: a description that starts like another note\'s (the same first 60 characters) never replaces that note', () => {
+  const { store } = fresh()
+  const ctx = 'When working in the taskdesk repository on anything under server/routes, '
+  const a = { type: 'user', description: `${ctx}run pnpm typecheck before every commit`, body: 'Run pnpm typecheck.' }
+  const b = { type: 'user', description: `${ctx}add a test for every new endpoint`, body: 'Every endpoint gets a test.' }
+  const ra = store.save(a)
+  const rb = store.save(b)
+  assert.equal(ra.name, slugOf(a.description), 'the first note keeps the plain name')
+  assert.equal(rb.created, true)
+  assert.match(rb.name, /^when-working-.*-[0-9a-f]{8}$/)
+  assert.ok(rb.name.length <= 60)
+  assert.equal(store.get(ra.name).body, a.body, 'the first note is still there')
+  assert.ok(store.indexText().includes(`[${[...b.description].slice(0, 80).join('')}](${rb.name}.md)`), 'the index shows the words, not the hash')
+  for (const [note, name] of [[a, ra.name], [b, rb.name]]) assert.deepEqual(store.save({ ...note, body: 'New text.' }), { name, created: false, updated: true }, 'the same description updates its own note')
+  store.forget(ra.name)
+  assert.equal(store.save(b).name, rb.name, 'also when the plain name is free again')
 })
 
 test('similarity reads words of every script, so near duplicates in Bengali or Japanese are found', () => {

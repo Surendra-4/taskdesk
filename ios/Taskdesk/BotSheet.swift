@@ -23,6 +23,7 @@ struct BotSheet: View {
     @State private var manager = ""
     @State private var notify = "manager"
     @State private var owner = ""
+    @State private var routeQuestions = "owner"
     @State private var loaded = false
     @State private var busy: String?
     @State private var confirmEnd = false
@@ -83,10 +84,10 @@ struct BotSheet: View {
                         ForEach(jobRows, id: \.key) { r in routine(r.job) }
                     } header: { Text(tr("Routines")) } footer: { Text(tr("Run now starts a wake-up at once. A paused routine does not run and costs nothing.")) }
                     Section("Bot") {
-                        HStack {
-                            Button { pickFace = true } label: { BotFaceView(face: face.isEmpty ? "g:ghost" : face, size: 22) }
+                        HStack(spacing: 10) {
+                            Button { pickFace = true } label: { BotFaceView(face: face.isEmpty ? BotGlyph.defaultFace : face, size: 30) }
                                 .buttonStyle(.plain).accessibilityLabel(tr("Change the icon"))
-                                .popover(isPresented: $pickFace) { BotFacePicker(face: $face).padding(18).frame(minWidth: 320).presentationCompactAdaptation(.popover) }
+                                .popover(isPresented: $pickFace) { BotFacePicker(face: $face).padding(18).presentationCompactAdaptation(.popover) }
                             Divider()
                             TextField(tr("Name"), text: $name).textInputAutocapitalization(.words)
                         }
@@ -126,9 +127,11 @@ struct BotSheet: View {
                     }
                     if iOwnIt { ownerSection }
                     if store.multiplayer { teamSection }
-                    Section {
-                        Button(tr("End Bot…"), role: .destructive) { confirmEnd = true }.disabled(busy != nil)
-                    } footer: { Text(tr("The chat and its routines stay; it is a normal chat again.")) }
+                    if !b.isFixed {
+                        Section {
+                            Button(tr("End Bot…"), role: .destructive) { confirmEnd = true }.disabled(busy != nil)
+                        } footer: { Text(tr("The chat and its routines stay; it is a normal chat again.")) }
+                    }
                 } else {
                     Text(tr("This is no longer a Bot.")).foregroundStyle(Palette.inkMuted)
                 }
@@ -186,6 +189,12 @@ struct BotSheet: View {
         return Section {
             Picker(tr("Owner"), selection: $owner) {
                 ForEach(choices) { p in Text(p.name).tag(p.id) }
+            }
+            if offer && owner != taskOwner {
+                Picker(tr("Also change where questions go to?"), selection: $routeQuestions) {
+                    Text(tr("Send to {name}", ["name": personName(owner)])).tag("owner")
+                    Text(tr("Keep current")).tag("keep")
+                }
             }
         } footer: {
             Text(owner != taskOwner
@@ -252,7 +261,7 @@ struct BotSheet: View {
             if let a = j.about, !a.isEmpty { Text(a).font(.caption).foregroundStyle(Palette.ink) }
             if let l = j.last {
                 Label(l.text.isEmpty ? (l.end == "quiet" ? tr("Nothing new") : l.end == "failed" ? tr("Failed") : tr("Reported")) : l.text, systemImage: "circle.fill")
-                    .labelStyle(LastRunStyle(color: l.end == "failed" ? Palette.danger : l.end == "quiet" ? Palette.live : Palette.info, when: BotStats.when(l.at)))
+                    .labelStyle(LastRunStyle(color: l.end == "failed" ? Palette.danger : l.end == "quiet" ? Palette.inkFaint : Palette.info, when: BotStats.when(l.at)))
                     .font(.caption).foregroundStyle(l.end == "failed" ? Palette.danger : Palette.inkMuted).lineLimit(2)
             }
             HStack(spacing: 10) {
@@ -363,7 +372,10 @@ struct BotSheet: View {
             body["team"] = team
             body["manager"] = managerSent ?? NSNull()
             body["notify"] = notify
-            if offer { body["owner"] = owner }
+            if offer {
+                body["owner"] = owner
+                if owner != taskOwner { body["routeQuestions"] = routeQuestions }
+            }
         }
         guard await store.run(taskId, "bot", body: body) else { return }
         // The title follows the name while it is still the Bot's own ("🤖 Name"), like when the Bot was made.
@@ -409,8 +421,9 @@ private struct LastRunStyle: LabelStyle {
     let color: Color
     let when: String
     func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            configuration.icon.font(.system(size: 6)).foregroundStyle(color)
+        IconLabel(style: .caption, spacing: 6) {
+            Dot(tone: .muted, size: .sm, color: color)
+        } title: {
             configuration.title
             Text("· \(when)").foregroundStyle(Palette.inkMuted)
         }
@@ -424,10 +437,16 @@ enum CronText {
         guard p.count == 5 else { return cron }
         let (m, h, dom, mon, dow) = (p[0], p[1], p[2], p[3], p[4])
         guard dom == "*", mon == "*" else { return cron }
-        if h == "*", let n = m.split(separator: "/").last.flatMap({ Int($0) }), m.hasPrefix("*/") { return tr("Every {n} min", ["n": n]) }
-        if h == "*", let mm = Int(m) { return tr("Every hour at :{min}", ["min": String(format: "%02d", mm)]) }
+        // Every few minutes or hours only on every day: the words have no room for the days ("0 */2 * * 1-5" is not
+        // "Every 2 h"), so such a line shows as it is.
+        if h == "*", dow == "*", let n = m.split(separator: "/").last.flatMap({ Int($0) }), m.hasPrefix("*/") { return tr("Every {n} min", ["n": n]) }
+        if h == "*", dow == "*", let mm = Int(m) { return tr("Every hour at :{min}", ["min": String(format: "%02d", mm)]) }
         if m.allSatisfy(\.isNumber), let mm = Int(m) {
-            if h.hasPrefix("*/"), let n = Int(h.dropFirst(2)) { return tr("Every {n} h at :{min}", ["n": n, "min": String(format: "%02d", mm)]) }
+            if h.hasPrefix("*/"), let n = Int(h.dropFirst(2)) {
+                guard dow == "*" else { return cron }
+                if n == 1 { return tr("Every hour at :{min}", ["min": String(format: "%02d", mm)]) }
+                return tr("Every {n} h at :{min}", ["n": n, "min": String(format: "%02d", mm)])
+            }
             let hours = h.split(separator: ",").compactMap { Int($0) }
             guard !hours.isEmpty, hours.count == h.split(separator: ",").count else { return cron }
             let times = hours.map { String(format: "%02d:%02d", $0, mm) }.joined(separator: ", ")

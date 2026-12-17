@@ -35,7 +35,7 @@ const guard = await import('./macguard.ts');
 const mac = await import('./macguardmac.ts');
 const sig = await import('./macguardsig.ts');
 
-mc.setWhois(async () => ({ node: { id: 'nMac', name: 'anns-mac' }, os: 'macOS', login: 'ann@example.com' }));
+mc.setWhois(async () => ({ node: { id: 'nMac', name: 'anns-mac' }, os: 'macOS', login: 'ann@taskdesk.invalid' }));
 const { markSocketConn } = await import('./routes/router.ts');
 const server = http.createServer((_q, r) => r.end());
 server.on('connection', markSocketConn);

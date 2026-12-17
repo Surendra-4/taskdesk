@@ -7,9 +7,8 @@
 //   - A deletion is never copied: a file that was on both sides at the last sync and is now gone on one side is
 //     logged once and left alone on the other (delete it there by hand, or copy it back). A file changed on the other
 //     side after the last sync is copied back, so no edit is lost.
-//   - The server not reachable (no network, Tailscale off, the desktop app not running on the Taskdesk network):
-//     skipped quietly. On the Taskdesk network the host is the server's name on it, reached through the desktop app's
-//     loopback SSH forward (lib/meshlive.mjs), so no Tailscale is needed.
+//   - The server not reachable (no network, the desktop app not running): skipped quietly. The host is the server's
+//     name on the Taskdesk network, reached through the desktop app's loopback SSH forward (lib/meshlive.mjs).
 // The server side runs lib/memory-io.mjs's own text through `node -e` as that user, so it needs no kit update.
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'

@@ -29,6 +29,23 @@ test('needing: the badge rule (quiet care task, the person in a shared server)',
   assert.deepEqual(W.needing('nope', null), []);
 });
 
+test('needing: a teammate’s chat offered to the person counts, like the server’s badge (web/view.ts viewFor)', () => {
+  const offer = (o) => ({ to: 'td-alice', from: 'td-bob', at: 1, ...o });
+  const tasks = [
+    // Bob hands Alice a chat that works on, or one he has nothing to do in: it waits for Alice's Take it over.
+    { id: 'a', status: 'working', busy: true, pending: null, owner: 'td-bob', ownerOffer: offer() },
+    { id: 'b', status: 'input', busy: false, pending: 'reply', owner: 'td-bob', ownerOffer: offer() },
+    // Taken already (it moves at the end of its turn), offered to someone else, or Alice's own: nothing new for her.
+    { id: 'c', status: 'working', busy: true, pending: null, owner: 'td-bob', ownerOffer: offer({ taken: true }) },
+    { id: 'd', status: 'working', busy: true, pending: null, owner: 'td-bob', ownerOffer: offer({ to: 'td-carol' }) },
+    { id: 'e', status: 'working', busy: true, pending: null, owner: 'td-alice', ownerOffer: offer() },
+  ];
+  assert.deepEqual(W.needing(tasks, 'td-alice', NOW).map((t) => t.id), ['a', 'b']);
+  assert.deepEqual(W.needing(tasks, 'td-bob', NOW).map((t) => t.id), ['b']);
+  // A single-person server has no offers.
+  assert.deepEqual(W.needing(tasks, null, NOW).map((t) => t.id), ['b']);
+});
+
 test('freshOf: the first read only remembers', () => {
   const one = W.freshOf(null, [{ id: 'a' }]);
   assert.deepEqual(one.fresh, []);

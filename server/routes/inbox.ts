@@ -45,7 +45,7 @@
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
 import { composeInCode, composeTooLong, fetchInCode, gmailInCode, gmailLabels, searchInCode, type GmailOp, mirrorActions, mirrorInCode, type MirrorState, readableConnectors, readMailInCode, readSlackInCode, sendInCode, slackMembersInCode, slackReactInCode, sendInput, type SendHow, sendsInCode, startInboxSync, syncPerson, syncSoon } from '../inboxsync.ts';
-import { briefThread as brief, threadOfTask, addSource, autoOf, rulesOf, setRules, findThread, linkThreadTask, markResearching, markSent, markStudying, readInbox, recordSent, setAuto, removeSource, removeThread, requestSend, setStyle, updateSource, updateThread, upsertThread, wakeSnoozed, type InboxSource, type InboxThread } from '../inbox.ts';
+import { briefThread as brief, threadOfTask, addSource, autoOf, rulesOf, setRules, findThread, linkThreadTask, markResearching, markSent, markStudying, readInbox, recordSent, setAuto, removeSource, removeThread, requestSend, setStyle, updateSource, updateThread, upsertThread, snoozeSession, wakeSnoozed, type InboxSource, type InboxThread } from '../inbox.ts';
 import { channelName, slackReplyTarget, styleStudyPrompt } from '../../web/inbox-rules.ts';
 import { gmailQuery, parseSearch, searchThreads, slackQuery } from '../../web/inboxsearch.ts';
 import { contactsOf } from '../../web/mailcompose.ts';
@@ -110,7 +110,7 @@ async function chatMessage(person: string | null, t: InboxThread, text: string):
     return cur.id;
   }
   const m = await draftModel(person);
-  const title = (t.subject || t.people.join(', ') || 'Conversation').slice(0, 90);
+  const title = clip(t.subject || t.people.join(', ') || 'Conversation', 90);
   const task = createTask({ prompt: text, cwd: homeFor(person), provider: m.provider, model: m.model, channel: 'inbox', title, ...(person ? { owner: person } : {}) });
   linkThreadTask(person, t.id, task.id);
   const context = `[Taskdesk Inbox: ${userName(person) || 'the person'} writes about thread ${t.id}${t.subject ? ` "${t.subject}"` : ''}. Read it first (GET /api/inbox/threads/${t.id}), then answer their message below.]`;
@@ -307,6 +307,8 @@ export async function sendNow(person: string | null, id: string, body: Record<st
     // Attachments too big to go along: the app names them.
     return { status: 200, body: (r.skipped?.length ? { ...sent, skipped: r.skipped } : sent) as unknown as Record<string, unknown> };
   }
+  // As createSend refuses it, for a send that already waited: never back to the sender the person took out of To.
+  if (typeof how.to === 'string' && !how.to.trim()) return { status: 400, body: { error: 'Name who it goes to.' } };
   const { thread, source } = requestSend(person, id, body.text);
   if (sendsInCode(source)) {
     // Gmail and Slack: Taskdesk sends the exact text itself (Slack always as a thread reply), then records it.
@@ -564,16 +566,6 @@ export function register(router: Router) {
     }
     return json(res, 404, { error: 'Not found' });
   });
-}
-
-/** The conversation's snooze, set on its session as the same reminder (or removed with it). */
-export function snoozeSession(t: Pick<InboxThread, 'task' | 'snoozeUntil' | 'state'>) {
-  const task = t.task ? getTask(t.task) : undefined;
-  if (!task) return;
-  const until = t.snoozeUntil && t.snoozeUntil > Date.now() ? t.snoozeUntil : null;
-  if ((task.remindAt ?? null) === until) return;
-  if (until) updateTask(task.id, { remindAt: until, status: task.status === 'archived' ? 'input' : task.status });
-  else if (task.remindAt) updateTask(task.id, { remindAt: null });
 }
 
 /**

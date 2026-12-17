@@ -7,17 +7,17 @@ import { afterPrevious } from "./sendorder.ts";
 import { isMultiplayer, myId } from "./team.ts";
 import { isEcho, isLost, settle, type PendingMsg, type SendState } from "./unsent.ts";
 
-export type TaskPatch = Partial<Pick<Task, "status" | "pending" | "remindAt" | "busy" | "title" | "workflow" | "archivedAt" | "bot">> & { deleted?: true };
+export type TaskPatch = Partial<Pick<Task, "status" | "pending" | "remindAt" | "remindThen" | "busy" | "title" | "workflow" | "archivedAt" | "bot">> & { deleted?: true };
 type Local = { patch: TaskPatch; at: number; seq: number };
 
 const KEEP_MS = 15_000;
 
 /** The local change and what an action does on the service (server/index.ts), in one place. */
 export const patches = {
-  archive: (): TaskPatch => ({ status: "archived", pending: null, remindAt: null, archivedAt: Date.now() }),
+  archive: (): TaskPatch => ({ status: "archived", pending: null, remindAt: null, remindThen: null, archivedAt: Date.now() }),
   unarchive: (): TaskPatch => ({ status: "input", pending: "reply", remindAt: null }),
   remind: (t: Task, until: number): TaskPatch => ({ remindAt: until, ...(t.status === "archived" ? { status: "input" } : {}) }),
-  unremind: (): TaskPatch => ({ remindAt: null }),
+  unremind: (): TaskPatch => ({ remindAt: null, remindThen: null }),
   stop: (): TaskPatch => ({ busy: false, status: "input", pending: "stopped" }),
   resume: (): TaskPatch => ({ status: "working", pending: null }),
   unschedule: (): TaskPatch => ({ workflow: null }),
@@ -135,6 +135,10 @@ export function useOptimisticTasks(server: Task[]) {
   return { tasks, mutate, add, pending };
 }
 
+/** A task the agent is working on or waiting to run: Stop (X) ends it. */
+export const canStop = (t: Pick<Task, "busy" | "status">): boolean =>
+  t.busy || t.status === "working";
+
 /** A task the agent stopped on (the person's Stop, or an error it could not get past): Resume (X) lets it go on. */
 export const canResume = (t: Pick<Task, "busy" | "status" | "pending">): boolean =>
   !t.busy && t.status === "input" && (t.pending === "error" || t.pending === "stopped");
@@ -162,7 +166,7 @@ export class KeptUnsent extends Error {
 const empty = (l: LocalChat) => !l.msgs.length && !Object.keys(l.patches).length;
 
 /** A chat with my changes on top: changed cards and my messages not in the service's copy yet. */
-function withLocal(evs: ChatEvent[], l: LocalChat): ChatEvent[] {
+export function withLocal(evs: ChatEvent[], l: { msgs: PendingMsg[]; patches: Record<string, Pick<LocalPatch, "patch" | "at">> }): ChatEvent[] {
   const patched = Object.keys(l.patches).length
     ? evs.map((e) => {
         const p = l.patches[e.id];

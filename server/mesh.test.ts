@@ -12,10 +12,9 @@ process.env.TASKDESK_DATA = data;
 const { joinCode, joinedWithOwnCode, meshConfig, meshDevices, removeDevice, removePersonDevices, personOfMeshLogin, setHeadscaleForTest, meshLogin, notAPersonText, deviceKind, selfDeviceId, deviceOnline, PHONE_ONLINE_MS } = await import('./mesh.ts');
 const { reloadPeople, personByLogin } = await import('./people.ts');
 
-const person = (id: string, logins: string[], port: number) => ({
+const person = (id: string, port: number) => ({
   id,
   name: id,
-  logins,
   linuxUser: `td-${id}`,
   admin: false,
   git: { name: id, email: `${id}@example.com` },
@@ -63,7 +62,7 @@ function fakeHeadscale() {
 beforeEach(() => {
   process.env.TASKDESK_MESH_CONTROL = 'https://mesh.example.com';
   process.env.TASKDESK_MESH_NAME = 'taskdesk.mesh.internal';
-  setPeople([person('alice', ['alice@example.com'], 7400), person('bob', ['bob@example.com'], 7401)]);
+  setPeople([person('alice', 7400), person('bob', 7401)]);
 });
 after(() => setHeadscaleForTest(null));
 
@@ -86,13 +85,11 @@ test('mesh logins: only <id>@taskdesk.invalid', () => {
   assert.equal(personOfMeshLogin('alice@github'), null);
 });
 
-test('personByLogin: a mesh login is its person while the network is on, nobody else', () => {
+test('personByLogin: a mesh login is its person, nobody else', () => {
   assert.equal(personByLogin('alice@taskdesk.invalid')?.id, 'alice');
   assert.equal(personByLogin('bob@taskdesk.invalid')?.id, 'bob');
   assert.equal(personByLogin('carol@taskdesk.invalid'), undefined);
-  assert.equal(personByLogin('alice@example.com')?.id, 'alice');
-  delete process.env.TASKDESK_MESH_CONTROL;
-  assert.equal(personByLogin('alice@taskdesk.invalid'), undefined);
+  assert.equal(personByLogin('alice@example.com'), undefined, 'an old Tailscale login is nobody');
 });
 
 test('joinCode: makes the person\'s user once, a 30-minute key, a taskdesk://join link', async () => {
@@ -209,7 +206,7 @@ test('a computer that joined with the person\'s own desktop code is known as the
   assert.ok(!JSON.stringify(JSON.parse(fs.readFileSync(path.join(data, 'mesh-keys.json'), 'utf8'))).includes('hskey'), 'the key itself is never kept');
   assert.equal(await joinedWithOwnCode('alice', '2'), true);
   assert.equal(await joinedWithOwnCode('bob', '2'), false, 'another person');
-  assert.equal(await joinedWithOwnCode('alice', 'nTailscale'), false, 'not a mesh node');
+  assert.equal(await joinedWithOwnCode('alice', 'nOther'), false, 'not a mesh node');
   assert.equal(await joinedWithOwnCode('alice', '3'), false, 'another person\'s node');
   // A phone code never pairs a computer (the node's key 42 is a phone code this time).
   fs.rmSync(path.join(data, 'mesh-keys.json'), { force: true });
@@ -290,14 +287,13 @@ test('sshHostKeys: the server\'s public host keys (type + key, no comment), noth
   }
 });
 
-test('notAPersonText: on the Taskdesk network the way in is an invite link, Tailscale only as the other way', () => {
+test('notAPersonText: the way in is an invite link to the Taskdesk network, nothing else', () => {
   for (const api of [true, false]) {
     assert.match(notAPersonText(api, true), /Taskdesk network/);
     assert.match(notAPersonText(api, true), /^Forbidden: /);
-    assert.doesNotMatch(notAPersonText(api, false), /Taskdesk network/);
+    assert.doesNotMatch(notAPersonText(api, true), /Tailscale/);
+    assert.match(notAPersonText(api, false), /no Taskdesk network yet/);
   }
-  assert.equal(notAPersonText(true, false), 'Forbidden: sign in with a Tailscale login of this server.');
-  assert.equal(notAPersonText(false, false), 'Forbidden: open Taskdesk through its Tailscale name with a login of this server.');
 });
 
 test('keyUsed: true once a node registered with the key, and when Headscale does not answer', async () => {
@@ -360,4 +356,29 @@ test('POST /api/mesh/join (phone): the typed code only once the sign-in address 
     S.setSigninReturn(null);
     P.resetPairCodes();
   }
+});
+
+test('renameDevice: person can rename their own mesh device; removing clears the saved name', async () => {
+  fakeHeadscale();
+  const bob = { person: 'bob', actor: { kind: 'person' as const, person: 'bob' } };
+  const { customDeviceName, renameDevice, removeDevice } = await import('./mesh.ts');
+  assert.equal(customDeviceName(alice, '2'), null);
+  assert.deepEqual(await renameDevice(alice, '2', '   '), { ok: false, status: 400, error: 'The name is empty.' });
+  assert.equal((await renameDevice(bob, '2', 'Not Bob')).ok, false, 'cannot rename another person’s device');
+  assert.equal((await renameDevice(aliceAgent, '2', 'By agent')).ok, false, 'an agent cannot rename a device');
+  assert.equal(customDeviceName(alice, '2'), null);
+  assert.deepEqual(await renameDevice(alice, '2', '  Work MacBook  '), { ok: true, name: 'Work MacBook' });
+  assert.equal(customDeviceName(alice, '2'), 'Work MacBook');
+  assert.equal(customDeviceName(bob, '2'), null);
+  assert.equal(await removeDevice(alice, '2'), true);
+  assert.equal(customDeviceName(alice, '2'), null, 'removing the device forgets its custom name');
+});
+
+test('DELETE /api/mesh/devices/:id also forgets a paired computer', async () => {
+  fakeHeadscale();
+  const paired = { id: '2', name: 'alice-mac', pairedAt: 1 };
+  fs.writeFileSync(path.join(data, 'mac.json'), JSON.stringify({ macs: { alice: paired }, all: { alice: [paired] }, primary: { alice: '2' }, pending: {}, pendingAll: {} }));
+  const { callApi } = await import('./tools.ts');
+  assert.equal((await callApi(alice, 'DELETE', '/api/mesh/devices/2')).status, 200);
+  assert.deepEqual((await import('./macchannel.ts')).macStatus('alice').macs, []);
 });

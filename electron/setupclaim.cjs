@@ -138,8 +138,8 @@
    * Follows one setup's reports, for the desktop app's watcher and the website's page alike. Anyone with the token can
    * write a report (the server, but also whoever read the user data), so it trusts as little as it can:
    * - seq must grow: an older report sent again is ignored;
-   * - the server's network host and IP are pinned from the report that first names them; a later report that names
-   *   another one ends the watch ('tampered');
+   * - the server's network host and IP are pinned from the report that first names them; only the installer's default
+   *   sslip.io to nip.io fallback for the same IP may change the host; another change ends the watch ('tampered');
    * - an invite link counts only when its control host is the pinned network host (viewOf);
    * - a 404 after any report means the setup is over (the server deleted it after the join, or it expired): 'gone',
    *   and nothing that comes after it is shown or joined;
@@ -175,6 +175,10 @@
           if (!v) continue;
           if (!pin[k]) pin[k] = v;
           else if (pin[k] !== v) {
+            if (k === 'meshHost' && pin.ip && pin.meshHost === `${pin.ip.replace(/\./g, '-')}.sslip.io` && v === `${pin.ip}.nip.io` && String(srv.ip || '').toLowerCase() === pin.ip) {
+              pin.meshHost = v;
+              continue;
+            }
             ended = 'tampered';
             return false;
           }

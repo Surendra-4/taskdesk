@@ -14,7 +14,7 @@ go on Taskdesk's list of hard sites (`server/hardsites.json`). The whole process
 | --- | --- |
 | `site` | the registrable domain (`example.com`), never an address with a path |
 | `how` | whose check it showed: `cloudflare`, `akamai`, `human`, `imperva`, `datadome`, `kasada`, `denied` (a plain block page), `agent` (the agent saw it) |
-| `exit` | the address it came through: `server` (the server's own), `proxy` (a VPN or proxy exit), `home` (the home IP) |
+| `exit` | the address it came through: `server` (the server's own), `proxy` (a VPN or proxy exit), `home` (the residential IP) |
 | `listed` | whether the site was on Taskdesk's list already |
 | `version` | the Taskdesk version |
 | `server` | 32 hex characters: an HMAC of the site with the install's own random key, so the Worker counts different servers per site but cannot link one server's reports of different sites |

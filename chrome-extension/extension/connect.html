@@ -5,7 +5,9 @@
 h1 { font-size: 18px; margin: 0 0 6px; } .row { display: flex; gap: 10px; } .row button { margin-top: 16px; }
 .origin { margin: 10px 0 2px; padding: 9px 12px; border-radius: 8px; background: var(--soft); font: 600 15px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
 .warn { margin-top: 12px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--err); color: var(--err); font-size: 13px; }
-ul { margin: 10px 0 0; padding-left: 18px; color: var(--mut); font-size: 13px; }</style></head>
+ul { margin: 10px 0 0; padding-left: 18px; color: var(--mut); font-size: 13px; }
+.spin { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--fg); border-radius: 50%; display: inline-block; margin-right: 8px; vertical-align: -2px; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } } @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }</style></head>
 <body>
   <div class="card" id="card">
     <div class="hd"><img src="icons/icon32.png" alt="">Taskdesk</div>
@@ -20,6 +22,7 @@ ul { margin: 10px 0 0; padding-left: 18px; color: var(--mut); font-size: 13px; }
         <li>You can disconnect at any time with the Taskdesk button in the toolbar.</li>
       </ul>
       <div class="err" id="err" hidden></div>
+      <button id="perm" hidden>Open Chrome's settings for Taskdesk</button>
       <div class="row"><button id="cancel">Cancel</button><button class="p" id="ok" disabled>Connect</button></div>
     </div>
     <div class="bd" id="replace" hidden>
@@ -29,6 +32,7 @@ ul { margin: 10px 0 0; padding-left: 18px; color: var(--mut); font-size: 13px; }
       <div>Connect it to this server instead? Agents on the old server lose access to your tabs.</div>
       <div class="origin" id="newHost2"></div>
       <div class="err" id="err2" hidden></div>
+      <button id="perm2" hidden>Open Chrome's settings for Taskdesk</button>
       <div class="row"><button id="cancel2">Cancel</button><button class="p" id="ok2" disabled>Replace connection</button></div>
     </div>
     <div class="bd" id="bad" hidden>
@@ -38,6 +42,17 @@ ul { margin: 10px 0 0; padding-left: 18px; color: var(--mut); font-size: 13px; }
     <div class="bd" id="notab" hidden>
       <h1>Open this page in its own tab</h1>
       <p class="mut">For your safety this page works only in a tab of its own. Open Taskdesk › Settings › Agent browser › Your Chrome and click <b>Connect</b> again.</p>
+    </div>
+    <div class="bd" id="wait" hidden>
+      <h1><span class="spin"></span>Connecting…</h1>
+      <p class="mut">Taskdesk accepted this Chrome. Waiting until <b id="waitHost"></b> confirms the connection.</p>
+    </div>
+    <div class="bd" id="fail" hidden>
+      <h1><span class="dot off"></span>Not connected yet</h1>
+      <div class="err" id="failText"></div>
+      <p class="mut" id="failKeep">This Chrome keeps the connection and tries again by itself.</p>
+      <button id="perm3" hidden>Open Chrome's settings for Taskdesk</button>
+      <div class="row"><button id="close2">Close tab</button><button class="p" id="retry">Try again</button></div>
     </div>
     <div class="bd" id="done" hidden>
       <h1><span class="dot"></span>Connected</h1>

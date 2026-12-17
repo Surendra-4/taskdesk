@@ -119,7 +119,8 @@ export function parseSlash(text: string): { name: string; args: string } | null 
 export function slashAction(text: string, list: Slash[]): { slash: Slash; args: string } | null {
   const p = parseSlash(text);
   if (!p) return null;
-  const slash = list.find((s) => s.name === p.name || s.aliases?.includes(p.name));
+  const name = p.name.toLowerCase();
+  const slash = list.find((s) => s.name.toLowerCase() === name || s.aliases?.some((a) => a.toLowerCase() === name));
   if (!slash || slash.run.kind === "agent") return null;
   // /compact with instructions: Claude Code compacts with them (the message goes to the agent).
   if (slash.name === "compact" && p.args) return null;
@@ -131,5 +132,6 @@ export function slashAction(text: string, list: Slash[]): { slash: Slash; args: 
 export function isAgentCommand(text: string, session: SessionCommand[] | null | undefined): boolean {
   const p = parseSlash(text);
   if (!p) return false;
-  return (session?.length ? session : AGENT_DEFAULTS).some((c) => c.name === p.name || c.aliases?.includes(p.name)) || p.name === "compact";
+  const name = p.name.toLowerCase();
+  return (session?.length ? session : AGENT_DEFAULTS).some((c) => c.name.toLowerCase() === name || c.aliases?.some((a) => a.toLowerCase() === name)) || name === "compact";
 }

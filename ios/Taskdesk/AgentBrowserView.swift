@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Settings › Agent browser on a server, as the web's (web/AgentBrowser.tsx): the Chrome on the server that agents use
-/// for websites. Its live view (the phone's own `LiveBrowserView`), one row that opens Network exit per site (its own page,
-/// `BrowserSitesView`, like the web's `browser-sites`: GET/POST /api/browser/routes, server/browsernet.ts; an admin
+/// for websites. Its live view (the phone's own `LiveBrowserView`), one row that opens Residential IP (its own page,
+/// `ResidentialIpView`, like the web's `residential-ip`: the residential proxy that is the careful exit, GET/POST
+/// /api/browser/home-ip, and the sites that go through it, GET/POST /api/browser/routes, server/browsernet.ts; an admin
 /// changes it) and the sites whose sign-ins are wiped after each task (GET/POST /api/browser/sensitive,
 /// server/sensitive.ts; only who may edit that list changes it), then Your Chrome (the person's own Chrome on the paired
 /// computer and the retry there, `YourChromeSection`). A single computer has no server browser (its agents use the
@@ -67,9 +68,9 @@ enum BrowserSites {
         return h.range(of: "^[a-z0-9-]+(\\.[a-z0-9-]+)+$", options: .regularExpression) != nil ? h : ""
     }
 
-    /// An exit's name as people read it (the web's useExitName); `short` in a sentence ("3 sites through Careful").
+    /// An exit's name as people read it (the web's useExitName); `short` in a sentence ("3 sites through Residential IP").
     static func exitName(_ x: String, short: Bool = false) -> String {
-        x == "careful" ? (short ? tr("Careful") : tr("Careful: home internet address, paced like a person")) : x == "default" ? tr("Default") : x // i18n-ignore: ids
+        x == "careful" ? (short ? tr("Residential IP") : tr("Residential IP, paced like a person")) : x == "default" ? tr("Default") : x // i18n-ignore: ids
     }
 }
 
@@ -77,26 +78,24 @@ struct AgentBrowserView: View {
     @EnvironmentObject var store: Store
     @State private var routes: BrowserRoutes?
     @State private var homeIp: HomeIpStatus?
+    @State private var loaded = false
     @State private var sensitive: SensitiveSites?
     @State private var error: String?
     @State private var live = false
     private typealias B = SettingsTree.Browser
 
-    /// One line for the home IP row (the web's status).
-    private var homeIpSummary: String {
-        guard let homeIp else { return "" }
-        if !homeIp.set { return tr("Not set up") }
-        if homeIp.always { return tr("On for every site") }
-        return tr("On for {n} sites", ["n": homeIp.sites.filter(\.on).count])
-    }
-
-    /// One line for the sites page's row: how many sites go out another way, by exit (the web's summary).
-    private var summary: String {
-        guard let routes else { return "" }
+    /// One line for the Residential IP row (the web's status): whether it is set up and how many sites go through it,
+    /// then the sites of the server's other exits of its own, if any.
+    private var residentialSummary: String {
         var counts: [String: Int] = [:]
-        for x in routes.sites.values { counts[x, default: 0] += 1 }
-        if counts.isEmpty { return tr("Every site uses the default exit") }
-        return counts.sorted { $0.key < $1.key }.map { tr("{n} sites through {exit}", ["n": $0.value, "exit": BrowserSites.exitName($0.key, short: true)]) }.joined(separator: " · ")
+        for x in (routes?.sites ?? [:]).values { counts[x, default: 0] += 1 }
+        var parts: [String] = []
+        if let homeIp {
+            parts.append(!homeIp.set ? tr("Not set up") : homeIp.always ? tr("On for every site") : tr("On for {n} sites", ["n": counts["careful"] ?? 0]))
+        }
+        parts += counts.filter { $0.key != "careful" }.sorted { $0.key < $1.key } // i18n-ignore: id
+            .map { tr("{n} sites through {exit}", ["n": $0.value, "exit": BrowserSites.exitName($0.key, short: true)]) }
+        return parts.joined(separator: " · ")
     }
 
     /// One line for the sign-out row: how many sites are signed out after each task.
@@ -129,19 +128,17 @@ struct AgentBrowserView: View {
                     Button(tr("Open")) { live = true }.buttonStyle(InkButtonStyle(small: true))
                 }
                 NavigationLink {
-                    HomeIpView(initial: homeIp) { homeIp = $0 }
+                    ResidentialIpView(initial: homeIp, initialRoutes: routes, onChange: { homeIp = $0 }, onRoutes: { routes = $0 })
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(tr(B.homeIp))
-                        if homeIp == nil && error == nil { Skeleton(width: 110, height: 11) } else { Text(homeIpSummary).font(.caption).foregroundStyle(.secondary) }
-                    }
-                }
-                NavigationLink {
-                    BrowserSitesView(routes: $routes)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(tr(B.exits))
-                        if routes == nil && error == nil { Skeleton(width: 140, height: 11) } else { Text(summary).font(.caption).foregroundStyle(.secondary) }
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tr(B.residentialIp))
+                            if !loaded && error == nil { Skeleton(width: 140, height: 11) } else { Text(residentialSummary).font(.caption).foregroundStyle(.secondary) }
+                        }
+                        if homeIp?.set == false {
+                            Spacer()
+                            Text(tr("Set up")).font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+                        }
                     }
                 }
             } footer: {
@@ -173,25 +170,46 @@ struct AgentBrowserView: View {
         error = nil
         do { routes = try await api.browserRoutes() } catch { self.error = error.localizedDescription }
         homeIp = try? await api.homeIp()
+        loaded = true
         sensitive = (try? await api.sensitiveSites()) ?? SensitiveSites(sites: [], canEditSites: false)
     }
 }
 
-/// Settings › Agent browser › Home IP (the web's `HomeIpPage`, GET/POST /api/browser/home-ip): a residential proxy as
-/// the careful exit. Admin permissions match the server route (`canEdit` for proxy login/removal, `admin` for toggles).
-struct HomeIpView: View {
+/// Settings › Agent browser › Residential IP (the web's `ResidentialIpPage`; until 2026-12 two pages, one for the proxy
+/// and one for the exit of each site): the residential proxy that is the careful exit (GET/POST /api/browser/home-ip,
+/// server/homeip.ts) and the sites that go through it (GET/POST /api/browser/routes, server/browsernet.ts). Not set up:
+/// the recommended provider and one field for its address with the login. Set up: where it comes from, Every site, then
+/// the sites, one block per exit (a recommended site says why), the recommended ones taken off (Add puts one back) and
+/// Add a site; where the server has more than one exit of its own a menu moves a site to another, a swipe puts it back
+/// on the default exit. Admin permissions match the server routes (`canEdit` for the proxy login and removal, `admin`
+/// for the rest).
+struct ResidentialIpView: View {
     @EnvironmentObject var store: Store
     @Environment(\.openURL) private var openURL
     var initial: HomeIpStatus? = nil
+    var initialRoutes: BrowserRoutes? = nil
     var onChange: ((HomeIpStatus) -> Void)? = nil
+    var onRoutes: ((BrowserRoutes) -> Void)? = nil
     @State private var status: HomeIpStatus?
+    @State private var routes: BrowserRoutes?
     @State private var error: String?
     @State private var address = ""
+    @State private var newSite = ""
+    @State private var newExit = "careful" // i18n-ignore: id
+    @State private var query = ""
     @State private var busy = ""
     private typealias B = SettingsTree.Browser
+
     private var admin: Bool { !store.multiplayer || store.me?.admin == true }
+    /// The server's exits besides the default.
+    private var own: [String] { (routes?.exits ?? []).filter { $0 != "default" } } // i18n-ignore: id
 
     var body: some View {
+        let all = (routes?.sites ?? [:]).sorted { $0.key < $1.key }
+        let searching = !SearchMatch.terms(query).isEmpty
+        let shown = SearchMatch.filter(all, query) { [$0.key] }
+        let exits = Set(all.map(\.value)).sorted { a, b in a == "careful" ? true : b == "careful" ? false : a < b } // i18n-ignore: id
+        let offHard = takenOff
         Form {
             if let error {
                 Section {
@@ -200,92 +218,182 @@ struct HomeIpView: View {
                 }
             }
             if let st = status {
-                if !st.set {
-                    Section {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(tr("Recommended provider"))
-                                Text("\(st.provider.name) · \(tr(st.provider.product))").font(.caption).foregroundStyle(.secondary) // i18n-ignore: product goes through tr()
-                            }
-                            Spacer()
-                            if let url = URL(string: st.provider.url) {
-                                Button(tr("Open {name}", ["name": st.provider.name])) { openURL(url) }
-                                    .buttonStyle(.bordered).controlSize(.small)
-                            }
-                        }
-                        if st.canEdit {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(tr("Proxy address")).font(.subheadline)
-                                SecureField("http://user:password@host:port", text: $address) // i18n-ignore: format example
-                                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                                    .accessibilityLabel(tr("Proxy address"))
-                                    .onSubmit { Task { await setUp() } }
-                                HStack {
-                                    Spacer()
-                                    Button(tr("Check and save")) { Task { await setUp() } }
-                                        .buttonStyle(InkButtonStyle(small: true))
-                                        .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty || !busy.isEmpty || store.offline)
-                                }
-                            }
-                        }
-                    } header: { Text(tr("Set up")) } footer: {
-                        Text(st.canEdit
-                             ? tr("Buy one static residential (ISP) proxy, best in your own country, and paste its address with the login. Taskdesk checks it, then puts the recommended sites on it. The login stays on this server and never shows again.")
-                             : tr("Only an admin of this server sets up the home IP."))
-                    }
-                } else {
-                    Section {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(tr(B.homeIp))
-                                Text("\(st.host ?? "") · \(st.source == "server" ? tr("set up by this server's settings") : tr("set up here"))").font(.caption).foregroundStyle(.secondary) // i18n-ignore: source goes through tr()
-                            }
-                            Spacer()
-                            if st.source == "app" && st.canEdit {
-                                Button(tr("Remove")) {
-                                    Task { _ = await save(["remove": true], key: "remove", done: { _ in tr("Home IP removed: sites use the server's own address again") }) }
-                                }
-                                .buttonStyle(.bordered).controlSize(.small).disabled(!busy.isEmpty || store.offline)
-                            }
-                        }
-                        Toggle(isOn: Binding(get: { st.always }, set: { v in Task { _ = await save(["always": v], key: "always") } })) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(tr("Every site through the home IP"))
-                                Text(tr("Off: only the sites below. On: every site, and the switches below no longer matter.")).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .disabled(!admin || !busy.isEmpty || store.offline)
-                    }
-                    let onCount = st.sites.filter(\.on).count
-                    Section {
-                        ForEach(st.sites) { x in
-                            Toggle(isOn: Binding(get: { x.on }, set: { v in Task { _ = await save(["site": x.site, "on": v], key: x.site) } })) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(x.site)
-                                    Text("\(x.who) · \(x.why == "locks" ? tr("may lock accounts signed in from a server") : tr("often blocks servers"))").font(.caption).foregroundStyle(.secondary) // i18n-ignore: reason goes through tr()
-                                }
-                            }
-                            .disabled(!admin || st.always || busy == x.site || store.offline)
-                        }
-                    } header: {
-                        Text("\(tr("Recommended sites")) · \(onCount)/\(st.sites.count)") // i18n-ignore: title goes through tr()
-                    } footer: {
-                        Text(admin
-                             ? tr("A site you turn off goes out the server's own way, and Taskdesk does not warn about it again.")
-                             : tr("Only an admin changes this list."))
-                    }
-                }
+                if !st.set { setUpSection(st) } else { proxySection(st) }
             } else if error == nil {
                 Section { SkeletonRows(count: 3) }
             }
+            Section {
+                LabeledContent(tr(B.otherSites)) {
+                    Text(defaultText).foregroundStyle(.secondary).multilineTextAlignment(.trailing).shimmer(routes == nil)
+                }
+                if admin, routes != nil, !own.isEmpty, !newExit.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(tr(B.addSite)).font(.subheadline)
+                        TextField("example.com", text: $newSite) // i18n-ignore: an example address
+                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .accessibilityLabel(tr("Site address"))
+                            .onSubmit { Task { await addRoute() } }
+                        if own.count > 1 {
+                            Picker(tr("Exit"), selection: $newExit) {
+                                ForEach(own, id: \.self) { x in Text(BrowserSites.exitName(x)).tag(x) }
+                            }
+                        }
+                        Button(tr("Add")) { Task { await addRoute() } }.disabled(newSite.trimmingCharacters(in: .whitespaces).isEmpty || !busy.isEmpty || store.offline)
+                    }
+                }
+            } header: { Text(tr("Sites")) } footer: {
+                Text(admin
+                     ? tr("A site with a hard bot check (Cloudflare and similar) works better through the residential IP. Agents may move a site there themselves when they hit a check.")
+                     : tr("Only an admin changes this list."))
+            }
+            ForEach(exits, id: \.self) { exit in
+                let sites = shown.filter { $0.value == exit }
+                if !sites.isEmpty {
+                    Section {
+                        ForEach(sites, id: \.key) { site, _ in siteRow(site, exit) }
+                    } header: { Text("\(BrowserSites.exitName(exit)) · \(sites.count)") } // i18n-ignore: its parts go through tr()
+                }
+            }
+            if !offHard.isEmpty {
+                Section {
+                    ForEach(offHard) { x in
+                        HStack {
+                            siteLabel(x.site, why: why(x.site))
+                            Spacer()
+                            if admin {
+                                Button(tr("Add")) { Task { await route(x.site, "careful") } } // i18n-ignore: id
+                                    .buttonStyle(.bordered).controlSize(.small).disabled(busy == x.site || store.offline)
+                            }
+                        }
+                    }
+                } header: { Text("\(tr("Recommended, taken off")) · \(offHard.count)") } footer: { // i18n-ignore: its parts go through tr()
+                    Text(tr("These go out the server's own way, and Taskdesk does not warn about them again."))
+                }
+            }
+            if searching && shown.isEmpty && offHard.isEmpty {
+                Section { SearchEmptyView(query: query, things: tr("sites")) { query = "" } }
+            }
         }
-        .navigationTitle(tr(B.homeIp))
+        .navigationTitle(tr(B.residentialIp))
         .navigationBarTitleDisplayMode(.inline)
+        .pinnedSearch($query, prompt: tr("Search {n} sites", ["n": all.count]), shows: all.count > 12 || !query.isEmpty)
         .task {
             if status == nil, let initial { status = initial }
+            if routes == nil, let initialRoutes { routes = initialRoutes }
             await load()
         }
         .refreshable { await load() }
+    }
+
+    /// Not set up: the recommended provider and, for who may set it up, the proxy address with Check and save.
+    @ViewBuilder private func setUpSection(_ st: HomeIpStatus) -> some View {
+        Section {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tr("Recommended provider"))
+                    Text("\(st.provider.name) · \(tr(st.provider.product))").font(.caption).foregroundStyle(.secondary) // i18n-ignore: product goes through tr()
+                }
+                Spacer()
+                if let url = URL(string: st.provider.url) {
+                    Button(tr("Open {name}", ["name": st.provider.name])) { openURL(url) }
+                        .buttonStyle(.bordered).controlSize(.small)
+                }
+            }
+            if st.canEdit {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(tr("Proxy address")).font(.subheadline)
+                    SecureField("http://user:password@host:port", text: $address) // i18n-ignore: format example
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityLabel(tr("Proxy address"))
+                        .onSubmit { Task { await setUp() } }
+                    HStack {
+                        Spacer()
+                        Button(tr("Check and save")) { Task { await setUp() } }
+                            .buttonStyle(InkButtonStyle(small: true))
+                            .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty || !busy.isEmpty || store.offline)
+                    }
+                }
+            }
+        } header: { Text(tr("Set up")) } footer: {
+            Text(st.canEdit
+                 ? tr("Buy one static residential (ISP) proxy, best in your own country, and paste its address with the login. Taskdesk checks it, then puts the recommended sites on it. The login stays on this server and never shows again.")
+                 : tr("Only an admin of this server sets up the residential IP."))
+        }
+    }
+
+    /// Set up: where the proxy comes from (Remove when it was set up here) and Every site.
+    @ViewBuilder private func proxySection(_ st: HomeIpStatus) -> some View {
+        Section {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tr("Proxy"))
+                    Text("\(st.host ?? "") · \(st.source == "server" ? tr("set up by this server's settings") : tr("set up here"))").font(.caption).foregroundStyle(.secondary) // i18n-ignore: source goes through tr()
+                }
+                Spacer()
+                if st.source == "app" && st.canEdit {
+                    Button(tr("Remove")) {
+                        Task { _ = await save(["remove": true], key: "remove", done: { _ in tr("Residential IP removed: sites use the server's own address again") }) }
+                    }
+                    .buttonStyle(.bordered).controlSize(.small).disabled(!busy.isEmpty || store.offline)
+                }
+            }
+            Toggle(isOn: Binding(get: { st.always }, set: { v in Task { _ = await save(["always": v], key: "always") } })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tr("Every site through the residential IP"))
+                    Text(tr("Off: only the sites below. On: every site, and the list below no longer matters.")).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!admin || !busy.isEmpty || store.offline)
+        }
+    }
+
+    /// What All other sites does: through the residential IP when Every site is on, else the server's default exit.
+    private var defaultText: String {
+        guard let routes else { return tr("Loading…") }
+        if status?.always == true { return tr("Through the residential IP") }
+        return routes.defaultExit.hasPrefix("direct") ? tr("The server's own internet address") : tr("The server's default proxy")
+    }
+
+    /// Recommended sites the admin took off (or routed elsewhere): one Add each puts it back on the residential IP.
+    private var takenOff: [HomeIpStatus.Site] {
+        guard let st = status, st.set, !st.always else { return [] }
+        return SearchMatch.filter(st.sites.filter { !$0.on && routes?.sites[$0.site] == nil }, query) { [$0.site] }
+    }
+
+    /// Why a recommended site is on the list ("Google · often blocks servers"), nil for any other site.
+    private func why(_ site: String) -> String? {
+        guard let h = status?.sites.first(where: { $0.site == site }) else { return nil }
+        return "\(h.who) · \(h.why == "locks" ? tr("may lock accounts signed in from a server") : tr("often blocks servers"))" // i18n-ignore: reason goes through tr()
+    }
+
+    private func siteLabel(_ site: String, why: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(site, highlighting: query)
+            if let why { Text(why).font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+
+    @ViewBuilder private func siteRow(_ site: String, _ exit: String) -> some View {
+        let reason = exit == "careful" ? why(site) : nil // i18n-ignore: id
+        if admin {
+            HStack {
+                if own.count > 1 {
+                    Picker(selection: Binding(get: { exit }, set: { x in Task { await route(site, x) } })) {
+                        ForEach(own.contains(exit) ? own : own + [exit], id: \.self) { x in Text(BrowserSites.exitName(x)).tag(x) }
+                    } label: {
+                        siteLabel(site, why: reason)
+                    }
+                    .accessibilityLabel(tr("Exit for {site}", ["site": site]))
+                    .disabled(busy == site)
+                } else {
+                    siteLabel(site, why: reason)
+                }
+            }
+            .swipeActions { Button(tr("Remove"), role: .destructive) { Task { await route(site, "default") } } } // i18n-ignore: id
+            .contextMenu { Button(tr("Back to the default exit"), systemImage: "arrow.uturn.backward") { Task { await route(site, "default") } } } // i18n-ignore: id
+        } else {
+            siteLabel(site, why: reason)
+        }
     }
 
     private func load() async {
@@ -295,6 +403,21 @@ struct HomeIpView: View {
             let st = try await api.homeIp()
             status = st
             onChange?(st)
+        } catch {
+            self.error = error.localizedDescription
+        }
+        await loadRoutes()
+    }
+
+    private func loadRoutes() async {
+        guard let api = store.api else { return }
+        do {
+            let r = try await api.browserRoutes()
+            routes = r
+            onRoutes?(r)
+            // The exit a new site goes to: careful (the residential IP) where the server has it, else its first own exit.
+            let mine = r.exits.filter { $0 != "default" } // i18n-ignore: id
+            if !mine.contains(newExit) { newExit = mine.contains("careful") ? "careful" : mine.first ?? "" } // i18n-ignore: id
         } catch {
             self.error = error.localizedDescription
         }
@@ -309,6 +432,7 @@ struct HomeIpView: View {
             status = st
             onChange?(st)
             if let done { store.show(done(st), undo: nil, reopen: nil) }
+            await loadRoutes() // setting it up puts the recommended sites on it
             return true
         } catch {
             store.show(error.localizedDescription, undo: nil, reopen: nil, icon: "exclamationmark.triangle")
@@ -319,13 +443,40 @@ struct HomeIpView: View {
     private func setUp() async {
         let trimmed = address.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
-        if await save(["upstream": trimmed], key: "setup", done: { r in tr("The home IP works: sites now see {ip}", ["ip": r.ip ?? "?"]) }) {
+        if await save(["upstream": trimmed], key: "setup", done: { r in tr("The residential IP works: sites now see {ip}", ["ip": r.ip ?? "?"]) }) {
             address = ""
         }
     }
+
+    @discardableResult private func route(_ site: String, _ exit: String) async -> Bool {
+        guard let api = store.api else { return false }
+        busy = site
+        defer { busy = "" }
+        do {
+            let r = try await api.browserRoute(site, exit)
+            routes = r
+            onRoutes?(r)
+            store.show(exit == "default" ? tr("{site} uses the default exit again", ["site": site]) : tr("{site} goes out through {exit}", ["site": site, "exit": BrowserSites.exitName(exit, short: true)]), undo: nil, reopen: nil)
+            // A recommended site's state follows its route.
+            if let st = try? await api.homeIp() {
+                status = st
+                onChange?(st)
+            }
+            return true
+        } catch {
+            store.show(error.localizedDescription, undo: nil, reopen: nil, icon: "exclamationmark.circle")
+            return false
+        }
+    }
+
+    private func addRoute() async {
+        let site = BrowserSites.site(newSite)
+        guard !site.isEmpty else { store.show(tr("Type a site such as example.com"), undo: nil, reopen: nil, icon: "exclamationmark.circle"); return }
+        if await route(site, newExit) { newSite = "" }
+    }
 }
 
-/// Settings › Agent browser › Sign out after each task (its own page, like Network exit per site): the sites whose
+/// Settings › Agent browser › Sign out after each task (its own page, like Residential IP): the sites whose
 /// sign-ins are deleted when a task's turn ends; Remove and Add a site only for who may edit the list.
 struct SignOutSitesView: View {
     @EnvironmentObject var store: Store
@@ -739,130 +890,5 @@ struct YourChromeSection: View {
             note = (true, tr("Disconnected and rotated the token. Click Connect to link again."))
         } catch { note = (false, error.localizedDescription) }
         chrome = try? await api.chromeBridge()
-    }
-}
-
-/// Settings › Agent browser › Network exit per site (the web's `browser-sites` page): All other sites, Add a site (an
-/// admin), a search once the list is long, then one block per exit with its sites; a swipe puts a site back on the
-/// default exit, and where the server has more than one exit of its own a menu moves it to another.
-struct BrowserSitesView: View {
-    @EnvironmentObject var store: Store
-    @Binding var routes: BrowserRoutes?
-    @State private var error: String?
-    @State private var newSite = ""
-    @State private var newExit = "careful" // i18n-ignore: id
-    @State private var query = ""
-    @State private var busy = ""
-    private typealias B = SettingsTree.Browser
-
-    private var admin: Bool { !store.multiplayer || store.me?.admin == true }
-    /// The server's exits besides the default.
-    private var own: [String] { (routes?.exits ?? []).filter { $0 != "default" } } // i18n-ignore: id
-
-    var body: some View {
-        let all = (routes?.sites ?? [:]).sorted { $0.key < $1.key }
-        let searching = !SearchMatch.terms(query).isEmpty
-        let shown = SearchMatch.filter(all, query) { [$0.key] }
-        let exits = Set(all.map(\.value)).sorted { a, b in a == "careful" ? true : b == "careful" ? false : a < b } // i18n-ignore: id
-        Form {
-            if let error {
-                Section {
-                    Text(error).foregroundStyle(.red)
-                    Button(tr("Try again")) { Task { await load() } }
-                }
-            }
-            Section {
-                LabeledContent(tr(B.otherSites)) {
-                    Text(routes.map { $0.defaultExit.hasPrefix("direct") ? tr("The server's own internet address") : tr("The server's default proxy") } ?? tr("Loading…")).foregroundStyle(.secondary).multilineTextAlignment(.trailing).shimmer(routes == nil)
-                }
-                if admin, routes != nil, !own.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(tr(B.addSite)).font(.subheadline)
-                        TextField("example.com", text: $newSite) // i18n-ignore: an example address
-                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .accessibilityLabel(tr("Site address"))
-                        if own.count > 1 {
-                            Picker(tr("Exit"), selection: $newExit) {
-                                ForEach(own, id: \.self) { x in Text(BrowserSites.exitName(x)).tag(x) }
-                            }
-                        }
-                        Button(tr("Add")) { Task { await addRoute() } }.disabled(newSite.trimmingCharacters(in: .whitespaces).isEmpty || !busy.isEmpty)
-                    }
-                }
-            } footer: {
-                Text(tr("A site with a hard bot check (Cloudflare and similar) works better through the careful exit. Agents may move a site there themselves when they hit a check.") + (admin ? "" : " " + tr("Only an admin changes this list.")))
-            }
-            ForEach(exits, id: \.self) { exit in
-                let sites = shown.filter { $0.value == exit }
-                if !sites.isEmpty {
-                    Section {
-                        ForEach(sites, id: \.key) { site, _ in siteRow(site, exit) }
-                    } header: { Text("\(BrowserSites.exitName(exit)) · \(sites.count)") } // i18n-ignore: its parts go through tr()
-                }
-            }
-            if searching && shown.isEmpty {
-                Section { SearchEmptyView(query: query, things: tr("sites")) { query = "" } }
-            }
-        }
-        .navigationTitle(tr(B.exits))
-        .navigationBarTitleDisplayMode(.inline)
-        .pinnedSearch($query, prompt: tr("Search {n} sites", ["n": all.count]), shows: all.count > 12)
-        .task { await load() }
-        .refreshable { await load() }
-    }
-
-    @ViewBuilder private func siteRow(_ site: String, _ exit: String) -> some View {
-        if admin {
-            HStack {
-                if own.count > 1 {
-                    Picker(selection: Binding(get: { exit }, set: { x in Task { await route(site, x) } })) {
-                        ForEach(own.contains(exit) ? own : own + [exit], id: \.self) { x in Text(BrowserSites.exitName(x)).tag(x) }
-                    } label: {
-                        Text(site, highlighting: query)
-                    }
-                    .accessibilityLabel(tr("Exit for {site}", ["site": site]))
-                    .disabled(busy == site)
-                } else {
-                    Text(site, highlighting: query)
-                }
-            }
-            .swipeActions { Button(tr("Remove"), role: .destructive) { Task { await route(site, "default") } } } // i18n-ignore: id
-            .contextMenu { Button(tr("Back to the default exit"), systemImage: "arrow.uturn.backward") { Task { await route(site, "default") } } } // i18n-ignore: id
-        } else {
-            Text(site)
-        }
-    }
-
-    private func load() async {
-        guard let api = store.api else { return }
-        error = nil
-        do {
-            let r = try await api.browserRoutes()
-            routes = r
-            let mine = r.exits.filter { $0 != "default" } // i18n-ignore: id
-            if !mine.contains(newExit) { newExit = mine.contains("careful") ? "careful" : mine.first ?? "" } // i18n-ignore: id
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    @discardableResult private func route(_ site: String, _ exit: String) async -> Bool {
-        guard let api = store.api else { return false }
-        busy = site
-        defer { busy = "" }
-        do {
-            routes = try await api.browserRoute(site, exit)
-            store.show(exit == "default" ? tr("{site} uses the default exit again", ["site": site]) : tr("{site} goes out through {exit}", ["site": site, "exit": BrowserSites.exitName(exit, short: true)]), undo: nil, reopen: nil)
-            return true
-        } catch {
-            store.show(error.localizedDescription, undo: nil, reopen: nil, icon: "exclamationmark.circle")
-            return false
-        }
-    }
-
-    private func addRoute() async {
-        let site = BrowserSites.site(newSite)
-        guard !site.isEmpty else { store.show(tr("Type a site such as example.com"), undo: nil, reopen: nil, icon: "exclamationmark.circle"); return }
-        if await route(site, newExit) { newSite = "" }
     }
 }

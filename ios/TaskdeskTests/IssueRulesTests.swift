@@ -163,8 +163,9 @@ final class IssueRulesTests: XCTestCase {
         }
         for c in try XCTUnwrap(mg["cases"] as? [[String: Any]]) {
             let window = (c["windowDays"] as? NSNumber).map { $0.doubleValue * 86_400_000 } ?? .infinity
+            let made = c["made"] as? [String] ?? []
             let ids = IssueRules.mineGroupIds(mgRows, who: IssueRules.cleanWho(c["who"] as? String), me: mg["me"] as! String, team: c["team"] as! Bool,
-                                              simple: c["simple"] as! Bool, now: mgNow, windowMs: window)
+                                              simple: c["simple"] as! Bool, now: mgNow, windowMs: window, made: made)
             XCTAssertEqual(ids.map { $0.sorted() }, c["expect"] as? [String], "group chips \(c)")
         }
     }

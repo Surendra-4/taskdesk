@@ -175,8 +175,9 @@ class IssueRulesTest {
         }
         for (c in mg["cases"]!!.jsonArray.map { it.jsonObject }) {
             val window = (c["windowDays"] as? JsonPrimitive)?.doubleOrNull?.let { it * 86_400_000 } ?: Double.POSITIVE_INFINITY
+            val made = (c["made"] as? JsonArray)?.map { it.jsonPrimitive.content } ?: emptyList()
             val ids = IssueRules.mineGroupIds(mgRows, IssueRules.Who.of(c["who"].str()!!.uppercase()), mg["me"].str()!!, c["team"]!!.jsonPrimitive.boolean,
-                c["simple"]!!.jsonPrimitive.boolean, mgNow, window)
+                c["simple"]!!.jsonPrimitive.boolean, mgNow, window, made)
             val expect = (c["expect"] as? JsonArray)?.map { it.jsonPrimitive.content }
             assertEquals("group chips $c", expect, ids?.sorted())
         }

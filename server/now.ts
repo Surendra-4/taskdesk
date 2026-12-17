@@ -4,6 +4,7 @@
 import type { ChatEvent } from './store.ts';
 import { applyPlan, isPlanTool, planOf, type PlanItem } from '../web/plan.ts';
 import { nowItem, type LabelPart } from '../web/toolitem.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export { applyPlan, isPlanTool, planOf, type PlanItem };
 
@@ -19,7 +20,7 @@ type ToolEv = Extract<ChatEvent, { kind: 'tool' }>;
 export function nowOf(plan: PlanItem[] | null, last: ToolEv | null): Now | null {
   if (plan?.length) {
     const i = plan.findLastIndex((p) => p.status === 'in_progress');
-    if (i >= 0) return { text: (plan[i].activeForm || plan[i].content).slice(0, 120), step: i + 1, of: plan.length };
+    if (i >= 0) return { text: clip(plan[i].activeForm || plan[i].content, 120), step: i + 1, of: plan.length };
   }
   if (last) {
     const done = plan?.filter((p) => p.status === 'completed').length;

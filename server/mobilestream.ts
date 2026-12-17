@@ -229,7 +229,7 @@ function close(s: Stream, last?: string) {
 let beating = false;
 let again = false;
 async function heartbeat() {
-  // A slow check (whois) never runs twice at once; one asked for meanwhile runs right after it.
+  // A check never runs twice at once; one asked for meanwhile runs right after it.
   if (beating) {
     again = true;
     return;
@@ -286,7 +286,7 @@ export function openStream(ctx: Ctx, req: http.IncomingMessage, res: http.Server
   sock.setKeepAlive(true, HEARTBEAT_MS);
   res.writeHead(200, {
     'content-type': 'text/event-stream; charset=utf-8',
-    // No proxy on the way (the Taskdesk network's node, `tailscale serve`) may keep it or hold it back.
+    // No proxy on the way (the Taskdesk network's node and its serve) may keep it or hold it back.
     'cache-control': 'no-cache, no-store, no-transform',
     'x-accel-buffering': 'no',
     connection: 'keep-alive',

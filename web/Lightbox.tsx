@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { I } from "./icons.tsx";
 import { useT } from "./i18n.ts";
+import { useRetrySrc } from "./mediaretry.ts";
 import { IconButton } from "./ui.tsx";
 import { iconButtonClass } from "./ui/classes.ts";
 import { Button as UiButton } from "./components/ui/button.tsx";
@@ -27,6 +28,8 @@ export function Lightbox({ paths, names, start, from, onClose }: { paths: string
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const drag = useRef<{ x: number; y: number; px: number; py: number; moved: boolean } | null>(null);
   const path = paths[index];
+  // The open image tries again when it fails to load (mediaretry.ts).
+  const img = useRetrySrc(mediaSrc(path));
   const grown = useRef(false);
   /** The first image grows from the preview to its place (only once, only without reduced motion). */
   const grow = (img: HTMLImageElement) => {
@@ -123,7 +126,8 @@ export function Lightbox({ paths, names, start, from, onClose }: { paths: string
         ) : (
           <img
             key={path}
-            src={mediaSrc(path)}
+            src={img.src}
+            onError={img.onError}
             alt={name}
             draggable={false}
             onLoad={(e) => grow(e.currentTarget)}

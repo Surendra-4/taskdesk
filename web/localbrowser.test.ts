@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { localBrowserTabName, mergeSeen, pageToOpen, TAB_NAME_MAX } from './localbrowser.ts';
+import { localBrowserMoved, localBrowserTabName, mergeSeen, pageToOpen, TAB_NAME_MAX } from './localbrowser.ts';
 
 test('a Local browser tab is named short, like a browser tab', () => {
   const n = (url: string, label = '') => localBrowserTabName({ url, label });
@@ -12,6 +12,8 @@ test('a Local browser tab is named short, like a browser tab', () => {
   assert.equal(n('/preview/abc/report.html', 'report.html'), 'report');
   assert.equal(n('taskdesk://netshare/0123456789abcdef', 'Automatic mode per chat (test instance)'), 'Automatic mode per chat');
   assert.equal(n('taskdesk://netshare/0123456789abcdef'), 'Shared page');
+  assert.equal(n('http://0123456789abcdef.share.localhost:38649/'), 'Shared page');
+  assert.equal(n('http://0123456789abcdef.share.localhost:38649/settings'), 'Shared page /settings');
   const long = n('/preview/abc/x.pdf', 'Taskdesk-Cloud-Status-2026-12-15.pdf');
   assert.equal(long.length, TAB_NAME_MAX);
   assert.ok(long.endsWith('…'));
@@ -37,4 +39,11 @@ test('pageToOpen: a page shown once on this device does not open again', () => {
   assert.equal(pageToOpen(pages, seen.task, 50), null);
   // A new version of the page (the agent opened it again) opens once more.
   assert.equal(pageToOpen([{ ...pages[0], at: 200 }], seen.task, 50)?.at, 200);
+});
+
+test('localBrowserMoved treats a share deep link and its client share origin as the same page', () => {
+  const origin = 'http://127.0.0.1:38649';
+  assert.equal(localBrowserMoved('taskdesk://netshare/0123456789abcdef', 'http://0123456789abcdef.share.localhost:38649/', origin), '');
+  assert.equal(localBrowserMoved('taskdesk://netshare/0123456789abcdef', 'http://0123456789abcdef.share.localhost:38649/#details', origin), '');
+  assert.equal(localBrowserMoved('taskdesk://netshare/0123456789abcdef', 'http://0123456789abcdef.share.localhost:38649/settings', origin), 'http://0123456789abcdef.share.localhost:38649/settings');
 });

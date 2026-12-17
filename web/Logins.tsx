@@ -14,6 +14,8 @@ import { parseDay } from './calendar.ts';
 import { I } from './icons.tsx';
 import { CloseButton, Surface, keyAway } from './surface.tsx';
 import { RowMenu, rowMenuOpen, type Item } from './RowMenu.tsx';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './components/ui/dropdown-menu.tsx';
+import type { ReactNode } from 'react';
 import { LiveAccesses } from './LiveAccess.tsx';
 import { ConnectorCatalog, ConnectorLogo, type KeyAsk, type RowNote } from './ConnectorCatalog.tsx';
 import { CATALOG, byAgent, connectedAs, entryOf, newName as addedName, type CatalogEntry } from './connectorCatalog.ts';
@@ -21,7 +23,7 @@ import { isTyping, inOverlay } from './typing.ts';
 import { Notice, Dot, Badge, Button, IconButton, Kbd, Segmented, Shimmer, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { t, uiLocale, useT } from './i18n.ts';
-import { SecretLink, openPasswords } from './secretlink.tsx';
+import { SecretLink, openPasswords, openSecret } from './secretlink.tsx';
 import { CopySignInLink } from './CopySignInLink.tsx';
 
 const STATE_TEXT: Record<LoginConnector['state'], string> = { ok: 'OK', error: 'Sign-in broken', expired: 'Sign-in expired', 'needs-login': 'Not signed in' };
@@ -46,6 +48,41 @@ const LEVELS: { value: ConnectorLevel; label: string; tip: string }[] = [
   { value: 'approval', label: 'Asks you', tip: 'Each chat asks you first, on your phone (face or fingerprint)' }, // i18n-ignore
   { value: 'never', label: 'Never for agents', tip: 'Turned off for agents: no chat gets it' }, // i18n-ignore
 ];
+/** A level's sign in the row; the dropdown spells it out. */
+const LEVEL_ICON: Record<ConnectorLevel, ReactNode> = { free: <I.zap />, approval: <I.fingerprint />, never: <I.eyeOff /> };
+/** How a connector gets in, as an icon (the tooltip says it). */
+const ACCESS_ICON: Record<LoginGroup, ReactNode> = { login: <I.globe />, key: <I.key />, account: <I.account />, protected: <I.phone />, server: <I.server /> };
+
+/** A working connector's state as one icon with its words in the tooltip (renews itself, key checked, sealed, …). */
+function statusOf(c: LoginConnector, secrets: LoginSecret[]): { icon: ReactNode; tip: string; tone?: 'bad' | 'ok' } | null {
+  if (c.unsealing) return { icon: <I.clock />, tip: t('Back to “Fills at once” once you approve on your phone or computer') };
+  if (c.sealed) return { icon: <I.lock />, tip: t('Its sign-in is sealed to your devices: the server cannot read it alone') };
+  switch (groupOf(c)) {
+    case 'login':
+      return { icon: <I.refresh />, tip: c.refreshedAt ? t('Renews itself · renewed {when}', { when: when(c.refreshedAt) }) : t('Logged in · renews itself') };
+    case 'key': {
+      const keys = c.keys ?? [];
+      if (!keys.length) return null;
+      const states = keys.map((k) => {
+        const s = secrets.find((x) => keyOf(x) === k);
+        const ok = !s ? false : s.check && s.check.ok !== null ? s.check.ok : null;
+        const text = !s ? t('Key missing') : ok === null ? t('Not checked yet') : `${ok ? t('Works') : t('FAILED')} · ${t('checked {when}', { when: when(s.check?.at) })}`;
+        return { ok, text: keys.length > 1 ? `${keyName(k)}: ${text}` : text };
+      });
+      const tip = states.map((x) => x.text).join(' · ');
+      if (states.some((x) => x.ok === false)) return { icon: <I.warn />, tip, tone: 'bad' };
+      if (states.every((x) => x.ok === true)) return { icon: <I.check />, tip, tone: 'ok' };
+      return { icon: <I.clock />, tip };
+    }
+    case 'account':
+      return c.expiresAt ? { icon: <I.calendar />, tip: t('signed in until {date}', { date: new Date(c.expiresAt).toLocaleDateString(uiLocale(), { day: 'numeric', month: 'short' }) }) } : null;
+    case 'protected':
+      return { icon: <I.clock />, tip: subOf(c, secrets) };
+    default:
+      return c.kind === 'open' ? { icon: <I.info />, tip: t('Works without a sign-in · Sign in is optional (menu)') } : null;
+  }
+}
+
 /** Why a level is not open to a connector today (one line in its level form). */
 const levelOff = (c: LoginConnector, l: ConnectorLevel): string =>
   l === 'free' ? 'Its sign-in stays on your phone, so a chat always asks you there first.' : l === 'approval' ? (c.levelWhy ?? '“Asks you” needs Taskdesk on a shared server: the approval goes to your phone.') : '';
@@ -573,6 +610,38 @@ export function Logins({
     </div>
   );
 
+  // The row's access column: the way in as an icon; a key opens on Settings › Passwords and keys › Keys.
+  const accessCell = (page: LoginsPage, c: LoginConnector) => {
+    const g = groupOf(c);
+    const keys = c.keys ?? [];
+    const about = tr(GROUPS.find((x) => x.id === g)?.about ?? '');
+    if (g === 'key' && keys.length) {
+      const tip = `${tr('Key')} ${keys.map(keyName).join(', ')} · ${tr('Open in Settings › Passwords and keys › Keys · G K')}`;
+      return (
+        <IconButton size="sm" className="logins-ico" label={tip} tip={tip} onClick={() => openSecret(keys[0])}>
+          <I.key />
+        </IconButton>
+      );
+    }
+    const tip = `${tr(ACCESS[g])} · ${about}`;
+    return <span className="logins-ico" data-tip={tip} aria-label={tr(ACCESS[g])} role="img">{ACCESS_ICON[g]}</span>;
+  };
+  // The extras column: something more the connector has (GitHub's repositories, a key at another level than usual).
+  const extraCell = (page: LoginsPage, c: LoginConnector) => {
+    if (isGithub(c) && onGithub)
+      return (
+        <IconButton size="sm" className="logins-ico" label={tr('GitHub App and repositories')} tip={tr('The GitHub App and the repositories agents may use')} onClick={onGithub}>
+          <I.folder />
+        </IconButton>
+      );
+    const odd = (c.keys ?? []).map((k) => page.secrets.find((x) => keyOf(x) === k)?.level).find((lv) => lv && lv !== 'free');
+    if (odd) {
+      const tip = tr('Key: {level}', { level: tr(LEVEL_TEXT[odd] ?? odd) });
+      return <span className="logins-ico" data-tip={tip} aria-label={tip} role="img">{LEVEL_ICON[odd as ConnectorLevel] ?? <I.info />}</span>;
+    }
+    return null;
+  };
+
   // One connector's row: its state, the one fix when it is broken, and the menu.
   const connectorRow = (page: LoginsPage, c: LoginConnector) => {
     const keys = c.keys ?? [];
@@ -611,63 +680,78 @@ export function Logins({
     const sub = gh && c.state === 'needs-login' ? '' : connectorSub(c, page.secrets) + (c.errorAt ? ` · ${when(c.errorAt)}` : '');
     const level = levelNow(c);
     const open = leveling === c.name;
+    const status = bad ? null : statusOf(c, page.secrets);
     return (
       <div className="mrow" key={c.name} data-connector={c.name} onMouseEnter={() => (pointed.current = c.name)} onMouseLeave={() => pointed.current === c.name && (pointed.current = null)} onFocus={() => (pointed.current = c.name)}>
-        <div className="mrow-main">
+        <div className="mrow-main logins-row">
           <Dot tone={level === 'never' ? 'muted' : bad ? 'bad' : 'ok'} />
           <ConnectorLogo name={c.name} entry={entryFor(c)} />
-          <span className="mrow-name" title={c.name}>{titleOf(c)}</span>
-          {c.state !== 'ok' && <Badge tone="bad">{phone ? tr('Phone sign-in ends') : tr(STATE_TEXT[c.state])}</Badge>}
-          <span className="logins-access" data-tip={tr(GROUPS.find((x) => x.id === g.id)?.about ?? '')}>
-            {g.id === 'key' && keys.length ? (
-              keys.map((k) => {
-                const lv = page.secrets.find((x) => keyOf(x) === k)?.level;
-                return (
-                  <span key={k} className="logins-key-link">
-                    <SecretLink name={keyName(k)} service={k.split('/')[0]} />
-                    {/* The connector's own level follows in the row; the key's only when it is not the usual one. */}
-                    {lv && lv !== 'free' && <span className="muted small">{tr('Key: {level}', { level: tr(LEVEL_TEXT[lv] ?? lv) })}</span>}
-                  </span>
-                );
-              })
-            ) : isGithub(c) && onGithub ? (
-              // GitHub's detail: the GitHub App the sign-in goes through and the repositories agents reach.
-              <Button variant="ghost" size="sm" className="secret-link" onClick={onGithub} tip={tr('The GitHub App and the repositories agents may use')}>
-                {tr('Sign-in, repositories')} ›
-              </Button>
-            ) : (
-              <span className="muted small">{tr(ACCESS[g.id])}</span>
-            )}
-          </span>
-          <span className={`mrow-usage logins-desc ${bad ? 'bad' : ''}`} title={c.error ?? sub}>
-            {busy === `check:${c.name}` ? <span className="td-shimmer-text">{tr('Checking…')}</span> : sub}
-          </span>
-          <Button variant="ghost" size="sm" className={`logins-level ${level === 'never' ? 'off' : ''}`} aria-expanded={open} onClick={() => setLeveling(open ? null : c.name)} tip={tr('Level: who may use it, as for passwords and secrets · L')}>
-            {tr(LEVEL_TEXT[level])} <I.chevronDown />
-          </Button>
-          {!formFor && fix}
-          <RowMenu label={c.name} items={items} />
-        </div>
-        {open && (
-          <div className="mrow-form logins-levelform td-enter">
-            <Segmented
-              label={tr('Level')}
-              value={level}
-              onChange={(l) => setLevel(c, l)}
-              options={LEVELS.map((l, i) => ({ value: l.value, label: tr(l.label), tip: levelsOf(c).includes(l.value) ? `${tr(l.tip)} · ${i + 1}` : tr(levelOff(c, l.value)), disabled: !levelsOf(c).includes(l.value) || busy === `level:${c.name}` }))}
-            />
-            <span className="muted small logins-levelwhy">
-              {tr(levelOff(c, LEVELS.map((l) => l.value).find((l) => !levelsOf(c).includes(l)) ?? 'never'))}
-              {/* No device for “Asks you” (server/connseal.ts): set one up on Settings › Passwords and keys. */}
-              {c.levelWhy && (
-                <Button variant="ghost" size="sm" className="secret-link" onClick={openPasswords} tip={tr('Settings › Passwords and keys › Your devices')}>
-                  {tr('Set up a device')} ›
-                </Button>
-              )}
-              {c.sealed && !c.levelWhy && tr('Its sign-in is sealed to your devices; back to “Fills at once” asks you there once.')}
+          <span className={`logins-who ${bad && sub ? 'two' : ''}`}>
+            <span className="logins-namerow">
+              <span className="mrow-name" title={c.name}>{titleOf(c)}</span>
+              {c.state !== 'ok' && <Badge tone="bad">{phone ? tr('Phone sign-in ends') : tr(STATE_TEXT[c.state])}</Badge>}
             </span>
-          </div>
-        )}
+            {/* Left: who it is (the account's email); a broken row says what broke instead. */}
+            {bad && sub ? (
+              <span className={`logins-desc ${bad ? 'bad' : ''}`} title={c.error ?? sub}>
+                {busy === `check:${c.name}` ? <span className="td-shimmer-text">{tr('Checking…')}</span> : sub}
+              </span>
+            ) : c.email ? (
+              <span className="logins-desc" title={c.email}>{c.email}</span>
+            ) : null}
+          </span>
+          {/* Right: one column each for how it gets in, its state, extras and its level (icons; the tooltip says it). */}
+          <span className="logins-cells">
+            <span className="logins-cell">{accessCell(page, c)}</span>
+            <span className="logins-cell">
+              {busy === `check:${c.name}` ? <span className="logins-ico td-shimmer-text" data-tip={tr('Checking…')}><I.refresh /></span> : status && (
+                <span className={`logins-ico ${status.tone ?? ''}`} data-tip={status.tip} aria-label={status.tip} role="img">{status.icon}</span>
+              )}
+            </span>
+            <span className="logins-cell">{extraCell(page, c)}</span>
+            <DropdownMenu open={open} onOpenChange={(o) => setLeveling(o ? c.name : null)}>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="sm" className={`logins-level ${level === 'never' ? 'off' : ''}`} aria-label={tr('Level: {level}', { level: tr(LEVEL_TEXT[level]) })} tip={`${tr(LEVEL_TEXT[level])} · ${tr('Level: who may use it, as for passwords and secrets · L')}`}>
+                  {LEVEL_ICON[level]} <I.chevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                aria-label={tr('Level')}
+                className="logins-levelmenu"
+                onKeyDown={(e) => {
+                  // 1 2 3: Fills at once, Asks you, Never for agents (a level it cannot have does nothing).
+                  const i = ['1', '2', '3'].indexOf(e.key);
+                  if (i < 0) return;
+                  e.preventDefault();
+                  if (levelsOf(c).includes(LEVELS[i].value)) setLevel(c, LEVELS[i].value);
+                }}
+              >
+                {LEVELS.map((l, i) => {
+                  const can = levelsOf(c).includes(l.value);
+                  return (
+                    <DropdownMenuItem key={l.value} disabled={!can || busy === `level:${c.name}`} onSelect={() => setLevel(c, l.value)} className="logins-levelitem" aria-checked={l.value === level} role="menuitemradio">
+                      {LEVEL_ICON[l.value]}
+                      <span className="logins-levelopt">
+                        <span>{tr(l.label)}</span>
+                        <span className="muted small">{can ? tr(l.tip) : tr(levelOff(c, l.value))}</span>
+                      </span>
+                      {l.value === level ? <I.check /> : <Kbd hint>{String(i + 1)}</Kbd>}
+                    </DropdownMenuItem>
+                  );
+                })}
+                {/* No device for “Asks you” (server/connseal.ts): set one up on Settings › Passwords and keys. */}
+                {c.levelWhy && (
+                  <DropdownMenuItem onSelect={openPasswords}>
+                    <I.phone /> {tr('Set up a device')} ›
+                  </DropdownMenuItem>
+                )}
+                {c.sealed && !c.levelWhy && <div className="muted small logins-levelwhy">{tr('Its sign-in is sealed to your devices; back to “Fills at once” asks you there once.')}</div>}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </span>
+          {!formFor && fix}
+          <RowMenu label={c.name} items={items} menu />
+        </div>
         {codeSignIn?.name === c.name && (
           <div className="mrow-form logins-code td-enter" role="status">
             {codeSignIn.code ? (

@@ -19,4 +19,18 @@ final class I18nTests: XCTestCase {
         let de = L10n.loadGerman(bundle: Bundle(for: Store.self))
         XCTAssertEqual(de["Settings"], "Einstellungen")
     }
+
+    func testBundleHasSpanish() {
+        let es = L10n.load(.es, bundle: Bundle(for: Store.self))
+        XCTAssertEqual(es["Settings"], "Ajustes")
+        XCTAssertEqual(translate(.es, "Settings", dict: es), "Ajustes")
+        XCTAssertEqual(translate(.es, "Archive##verb", dict: es), "Archivar")
+    }
+
+    func testBundleHasFrench() {
+        let fr = L10n.load(.fr, bundle: Bundle(for: Store.self))
+        XCTAssertEqual(fr["Settings"], "Paramètres")
+        XCTAssertEqual(translate(.fr, "Settings", dict: fr), "Paramètres")
+        XCTAssertEqual(translate(.fr, "Archive##verb", dict: fr), "Archiver")
+    }
 }

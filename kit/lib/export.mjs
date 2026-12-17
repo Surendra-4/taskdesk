@@ -18,7 +18,7 @@ import { DEFAULT_PORT, GATEWAY_FILE, LOGINS, loadLogins, validPerson, validPort 
 import os from 'node:os'
 import { getSecret, hasSecret, secretExists, setSecret, setSecrets } from './secrets.mjs'
 import { CONFIG_DIR, HOME, KIT, PROGRAM_NAME, readJson, tryRun, writeJson } from './util.mjs'
-import { isProxyGateway, mayCall, meshGatewayBase, onMesh, proxyHeaders, readLive, sshDest } from './meshlive.mjs'
+import { mayCall, meshGatewayBase, onMesh, proxyHeaders, readLive, sshDest } from './meshlive.mjs'
 import { INDEX, localSide, mergeIndex, planSync, remoteSide, saveMemoryConfig, sshRemote, syncSides, targetOf } from './memsync.mjs'
 import { MEMORY_NAME, listMemory, readMemory, writeMemory } from './memory-io.mjs'
 import { connectorsFromClaude, memoryFromClaudeFiles } from './wincomputer.mjs'
@@ -313,31 +313,14 @@ export function pickPort({ asked, current, used = [] }) {
 }
 
 /**
- * The gateway's address. Tailscale first: http://<MagicDNS name of the host>:<port> (asks the server's tailscale), which
- * works without the desktop app. For the server's name on the Taskdesk network (the desktop app runs it) only when this
- * computer is on that tailnet too (its own `tailscale status` lists the server), else the app's proxy, <proxy>/gateway
- * (server/gatewayroute.ts forwards to the person's own gateway).
+ * The gateway's address: the desktop app's proxy, <proxy>/gateway (server/gatewayroute.ts forwards to the person's own
+ * gateway), for the server's name on the Taskdesk network while the app runs; a full http(s) address as it is. The
+ * Taskdesk network is the one way to a server, so there is no other.
  */
-export function gatewayUrl(host, port = DEFAULT_PORT, { live = readLive(), run = spawnSync, config } = {}) {
+export function gatewayUrl(host, { live = readLive() } = {}) {
   if (/^https?:\/\//.test(host)) return host.replace(/\/$/, '')
-  const mesh = onMesh(host, live)
-  const json = r => {
-    try {
-      return r.status === 0 ? JSON.parse(r.stdout) : null
-    } catch {
-      return null
-    }
-  }
-  const self = json(run('ssh', ['-o', 'ConnectTimeout=15', ...sshDest(host, live, { config }), 'tailscale status --json'], { encoding: 'utf8' }))?.Self?.DNSName
-  const name = self ? self.replace(/\.$/, '') : null
-  if (name && mesh) {
-    // Reachable over Tailscale from here too? Only then the tailnet name (else the app's proxy is the only way).
-    const here = json(run('tailscale', ['status', '--json'], { encoding: 'utf8' }))
-    const peer = here?.BackendState === 'Running' && Object.values(here.Peer ?? {}).some(p => p?.DNSName === self)
-    if (peer) return `http://${name}:${port}`
-  } else if (name) return `http://${name}:${port}`
-  if (mesh) return meshGatewayBase(live)
-  throw new Error(`Could not read the Tailscale name of ${host} (tailscale status on the server). On the Taskdesk network, use the server's name the desktop app shows (Settings › Environments › Taskdesk network) while the app runs.`)
+  if (onMesh(host, live)) return meshGatewayBase(live)
+  throw new Error(`${host} is not the server's name on the Taskdesk network, or the desktop app is not running. Open the desktop app and use the server's name it shows (Settings › Environments › Taskdesk network).`)
 }
 
 /** This Mac's person on the server: --person, else the login name. */
@@ -360,11 +343,9 @@ function adoptExtras() {
  * definitions are replaced (re-registered as http to the gateway, key from `taskdesk headers`); nothing local is
  * deleted: the old logins stay unused in the Keychain and are listed, so they can be removed by hand later.
  */
-export async function useServer(target, { person = defaultPerson(), port, say = console.log, f = fetch } = {}) {
-  // Without --port: the port this Mac used for that server before, else 7391.
-  const before = serverMode()
-  // (A gateway on the desktop app's proxy says nothing about the gateway's own port.)
-  const base = gatewayUrl(target, port ?? (before && !isProxyGateway(before) ? Number(new URL(before).port) || DEFAULT_PORT : DEFAULT_PORT))
+export async function useServer(target, { person = defaultPerson(), say = console.log, f = fetch } = {}) {
+  // The desktop app's proxy forwards to the person's own gateway, so its port (--port) does not matter here.
+  const base = gatewayUrl(target)
   const url = /\/u\/[^/]+$/.test(base) ? base : `${base}/u/${person}`
   const token = getSecret(GATEWAY_TOKEN)
   if (!token) throw new Error(`No ${GATEWAY_TOKEN} on this Mac: run taskdesk export-to <host> first.`)
@@ -377,7 +358,7 @@ export async function useServer(target, { person = defaultPerson(), port, say = 
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
     names = (await r.json()).connectors
   } catch (e) {
-    throw new Error(`The gateway at ${url} does not answer (${e.message}). Is the server reachable (Tailscale on, or the desktop app running on the Taskdesk network), and did export-to run?`)
+    throw new Error(`The gateway at ${url} does not answer (${e.message}). Is the desktop app running (it connects this computer to the server over the Taskdesk network), and did export-to run?`)
   }
   const extra = adoptExtras()
   if (extra.length) say(`  taken into the kit: ${extra.join(', ')}`)
@@ -468,7 +449,7 @@ export async function exportTo(host, { user: askedUser, person: asked, port: ask
   say(`  Google logins: ${Object.keys(bundle.google).map(f => f.replace(/\.json$/, '')).join(', ') || '(none)'}`)
   say(`  connector logins: ${dryRun ? '(dry run: not read)' : Object.keys(bundle.logins).sort().join(', ') || '(none)'}`)
   say(`  skills: ${allSkills.join(', ') || '(none)'}${Object.keys(kitSkills).length ? ` (from the kit, linked: ${Object.keys(kitSkills).join(', ')})` : ''}; memory: ${memDir ? memDir.replace(HOME, '~') : '(none)'} ⇄ ${SERVER_MEMORY} (merged, the server's is the main copy)`)
-  say(`  gateway: service taskdesk-gateway@${user} on 127.0.0.1 and the Tailscale address if any (the Taskdesk network reaches it through Taskdesk), port ${askedPort ?? 'its own (or the first free from 7391)'}, /u/${person}/${switchMac ? '; then this Mac switches to it' : ''}`)
+  say(`  gateway: service taskdesk-gateway@${user} on 127.0.0.1 (the Taskdesk network reaches it through Taskdesk), port ${askedPort ?? 'its own (or the first free from 7391)'}, /u/${person}/${switchMac ? '; then this Mac switches to it' : ''}`)
   if (dryRun) return say('Dry run: no key, login or file content read, nothing sent.')
 
   const r = spawnSync('ssh', ['-o', 'ConnectTimeout=15', ...dest, asUser(user, REMOTE.ports)], { encoding: 'utf8' })
@@ -523,8 +504,8 @@ export async function exportTo(host, { user: askedUser, person: asked, port: ask
   }
   if (switchMac) {
     say('\n5. this Mac → the gateway')
-    await useServer(host, { person, port })
-  } else say(`\nThis Mac still runs its connectors itself. Switch it with: taskdesk use-server ${host} --person ${person}${port !== DEFAULT_PORT ? ` --port ${port}` : ''}`)
+    await useServer(host, { person })
+  } else say(`\nThis Mac still runs its connectors itself. Switch it with: taskdesk use-server ${host} --person ${person}`)
   if (report.signIn.length) {
     say(`\nSign in once on the server (no login on this Mac to copy): ${report.signIn.join(', ')}`)
     say(`  In a Taskdesk terminal (or ssh ${host}, then sudo -u ${user} -i): taskdesk gateway login <name>`)

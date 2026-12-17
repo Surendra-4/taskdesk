@@ -15,9 +15,9 @@
 import type { IncomingMessage } from 'node:http';
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
-import { SOLO_USER, joinCode, meshConfig, meshDevices, removeDevice, selfDeviceId, sshHostKeys } from '../mesh.ts';
+import { SOLO_USER, customDeviceName, joinCode, meshConfig, meshDevices, removeDevice, renameDevice, selfDeviceId, sshHostKeys } from '../mesh.ts';
 import { viaUnixSocket } from '../identity.ts';
-import { forwardedFor } from '../macchannel.ts';
+import { forwardedFor, macCustomName, macStatus, renameMac, unpair } from '../macchannel.ts';
 import { createShare, deleteShare, listShares, shareDeepLink, sharePath } from '../meshshare.ts';
 import { isAdmin } from '../authz.ts';
 import { isMultiplayer } from '../people.ts';
@@ -54,7 +54,8 @@ export function register(router: Router) {
         // counts first, so its row and the place read the same.
         const rows = devices.map((d) => ({ ...d, place: placeOfDevice(ctx.person, d.name, d.id) }));
         const names = deviceLabels(rows.map((d) => ({ name: d.name, kind: d.kind, first: !!d.place })), personName(ctx.person), getSettings().language);
-        return json(res, 200, { on: !!cfg, control: cfg?.control ?? null, devices: rows.map((d, i) => ({ ...d, name: names[i], ...(d.id === self ? { self: true } : {}) })) });
+        const shownName = (d: (typeof rows)[number], i: number) => customDeviceName(ctx, d.id) ?? (d.place ? macCustomName(ctx.person, d.id) : null) ?? names[i];
+        return json(res, 200, { on: !!cfg, control: cfg?.control ?? null, devices: rows.map((d, i) => ({ ...d, name: shownName(d, i), ...(d.id === self ? { self: true } : {}) })) });
       }
       if (method === 'POST' && parts[2] === 'join' && parts.length === 3) {
         const body = (await readBody(req)) as { kind?: unknown };
@@ -84,7 +85,20 @@ export function register(router: Router) {
         return json(res, 200, { keys: cfg ? sshHostKeys() : [] });
       }
       if (method === 'DELETE' && parts[2] === 'devices' && parts.length === 4) {
-        return (await removeDevice(ctx, parts[3])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'No such device of yours.' });
+        if (!(await removeDevice(ctx, parts[3]))) return json(res, 404, { error: 'No such device of yours.' });
+        // A computer paired through the Mac channel (often at once, when it joined with the person's own desktop code)
+        // is forgotten too: removing it from the network must not leave it listed as a paired computer.
+        if (macStatus(ctx.person).macs.some((m) => m.id === parts[3])) unpair(ctx.person, parts[3]);
+        return json(res, 200, { ok: true });
+      }
+      if (method === 'POST' && parts[2] === 'devices' && parts[4] === 'rename' && parts.length === 5) {
+        const body = (await readBody(req)) as { name?: unknown };
+        const r = await renameDevice(ctx, parts[3], typeof body?.name === 'string' ? body.name : '');
+        if (!r.ok) return json(res, r.status, { error: r.error });
+        try {
+          if (macStatus(ctx.person).macs.some((m) => m.id === parts[3])) renameMac(ctx.person, parts[3], r.name);
+        } catch {}
+        return json(res, 200, { ok: true, name: r.name });
       }
       if (method === 'GET' && parts[2] === 'shares' && parts.length === 3) {
         const shares = listShares(ctx.person, isMultiplayer()).map((s) => ({ ...s, path: sharePath(s.id), link: shareDeepLink(s.id) }));

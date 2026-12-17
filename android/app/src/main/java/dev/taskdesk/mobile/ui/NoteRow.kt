@@ -42,7 +42,9 @@ import dev.taskdesk.mobile.Notes
 import dev.taskdesk.mobile.api.ChatEvent
 import dev.taskdesk.mobile.gen.Action
 import dev.taskdesk.mobile.gen.ActionKey
+import dev.taskdesk.mobile.gen.ErrorItem
 import dev.taskdesk.mobile.gen.NoticeItem
+import dev.taskdesk.mobile.gen.UserMessageItem
 import dev.taskdesk.mobile.tr
 
 /** The icon of each name the server gives a note (web/noteitem.ts NoteIcon); core icons and Glyphs only. */
@@ -77,8 +79,23 @@ fun NoteRow(e: ChatEvent, canAct: Boolean = false, onAction: ((Action) -> Unit)?
     var open by rememberSaveable(e.id) { mutableStateOf(false) }
     val tone = Notes.tone(e)
     val raw = Notes.text(e)
-    val fullText = if (e.kind == "user") raw.substringBefore('\n') else raw
-    val foldedText = if (e.kind == "error" && e.labelKey == null) ErrorSummary.of(fullText).ifEmpty { fullText } else fullText.substringBefore('\n')
+    val label = if (e.kind == "user") raw.substringBefore('\n') else raw
+    val summaryKey = when (val item = e.item) {
+        is NoticeItem -> item.summaryKey
+        is UserMessageItem -> item.summaryKey
+        is ErrorItem -> item.summaryKey
+        else -> null
+    }
+    val fullText = when (val item = e.item) {
+        is NoticeItem -> item.detail ?: label
+        is UserMessageItem -> item.detail ?: label
+        else -> label
+    }
+    val foldedText = when {
+        summaryKey != null -> tr(summaryKey)
+        e.kind == "error" && e.labelKey == null -> ErrorSummary.of(label).ifEmpty { label }
+        else -> label.substringBefore('\n')
+    }
     val hasDetail = foldedText != fullText
     var overflows by remember(e.id, foldedText) { mutableStateOf(false) }
     val expandable = hasDetail || overflows || open

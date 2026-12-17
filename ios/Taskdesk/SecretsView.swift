@@ -131,10 +131,50 @@ enum SecretWords {
         if c.ok == nil { return (c.detail ?? tr("No automatic check"), false, false) }
         return (tr("Works · {when}", ["when": ago(c.at)]), false, true)
     }
+    /// The check as the row's icon and its words (web Secrets.tsx `checkText`): a check that worked, a warning, a clock
+    /// for not checked yet, a minus for no automatic check.
+    static func checkIcon(_ r: SecretRowItem) -> (symbol: String, tip: String, tone: IconTone) {
+        let c = check(r)
+        if c.bad { return ("exclamationmark.triangle", c.text, .bad) }
+        if c.ok { return ("checkmark", c.text, .ok) }
+        if r.check == nil && r.checkable { return ("clock", tr("Not checked yet"), .plain) }
+        return ("minus", c.text, .plain)
+    }
     static func ago(_ ms: Double) -> String {
         let f = RelativeDateTimeFormatter()
         f.locale = L10n.shared.locale
         return f.localizedString(for: Date(timeIntervalSince1970: ms / 1000), relativeTo: Date())
+    }
+}
+
+/// A key's row (web Secrets.tsx): its name (and its key name and service under it when it has a title), a failed check
+/// as the one red line, then icon columns: what uses it (a terminal for agents and scripts, else how many with the list
+/// on a long press), its check and its level.
+struct SecretRowLabel: View {
+    let r: SecretRowItem
+    var body: some View {
+        let c = SecretWords.check(r)
+        let check = SecretWords.checkIcon(r)
+        let titled = !r.title.isEmpty && r.title != r.name
+        let sub = [titled ? r.name : "", r.service != "taskdesk" ? r.service : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(titled ? r.title : r.name).font(titled ? .body : .subheadline.monospaced()).lineLimit(1).truncationMode(.middle)
+                if !sub.isEmpty { Text(sub).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1) }
+                if c.bad { Text(c.text).font(.caption).foregroundStyle(Palette.danger).lineLimit(1) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 0) {
+                if r.usedBy.isEmpty {
+                    IconCell(symbol: "terminal", tip: tr("Agents and scripts"), width: 34)
+                } else {
+                    NumCell(n: r.usedBy.count, symbol: "puzzlepiece.extension", tip: tr("Used by {list}", ["list": r.usedBy.map(SecretWords.used).joined(separator: ", ")]), width: 34)
+                }
+                IconCell(symbol: check.symbol, tip: check.tip, tone: check.tone)
+                let lv = SecretWords.levels.first { $0.id == r.level }
+                IconCell(symbol: lv.map { LevelIcon.of($0.id) }, tip: lv.map { "\(tr($0.label)) · \(tr($0.tip))" })
+            }
+        }
     }
 }
 
@@ -184,18 +224,7 @@ struct SecretsView: View {
                                 ForEach(these) { r in
                                     NavigationLink {
                                         SecretDetailView(row: r, devices: page.devices) { Task { await load() } }
-                                    } label: {
-                                        let c = SecretWords.check(r)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            HStack {
-                                                Text(r.title != r.name ? r.title : r.name).lineLimit(1)
-                                                Spacer()
-                                                Text(SecretWords.level(r.level)).font(.caption).foregroundStyle(.secondary)
-                                            }
-                                            Text(r.name).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-                                            Text(SecretWords.usedText(r) + " · " + c.text).font(.caption).foregroundStyle(c.bad ? Color.red : .secondary).lineLimit(2)
-                                        }
-                                    }
+                                    } label: { SecretRowLabel(r: r) }
                                 }
                             }
                         }

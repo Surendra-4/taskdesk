@@ -173,9 +173,9 @@ object ChatLinks {
     }
 }
 
-/** Restores a queued message back into the reply box (its text and quote). */
+/** Restores a message back into the reply box: its text, its quote and its file list (as it stands in the message, or ""). */
 object QueuedEdit {
-    data class Restored(val text: String, val quote: Quote?, val sourceId: String)
+    data class Restored(val text: String, val quote: Quote?, val sourceId: String, val files: String)
 
     fun restore(raw: String, events: List<ChatEvent>, eventId: String): Restored {
         val (whole, _) = Attachments.split(raw)
@@ -185,7 +185,8 @@ object QueuedEdit {
         val srcId = quote?.let { q ->
             Quotes.sourceOf(events.filter { it.kind == "user" || it.kind == "assistant" }, q, eventId)?.id
         }.orEmpty()
-        return Restored(text = body, quote = quote, sourceId = srcId)
+        val at = raw.indexOf(Attachments.MARKER)
+        return Restored(text = body, quote = quote, sourceId = srcId, files = if (at < 0) "" else "\n\n" + raw.substring(at))
     }
 }
 

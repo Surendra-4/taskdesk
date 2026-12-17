@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -175,10 +174,10 @@ internal fun ProfilePage(me: Me?, offline: Boolean, actions: SettingsActions, on
 
 /** Settings › Notifications: this phone's push (the switch, its status and a test) and the kinds that reach it. */
 @Composable
-internal fun NotificationsPage(demo: Boolean, onBack: () -> Unit) {
+internal fun NotificationsPage(demo: Boolean, offline: Boolean, api: (() -> dev.taskdesk.mobile.api.Api)?, onBack: () -> Unit) {
     SettingsPage(tr(SettingsTree.section("notifications").key), onBack) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
-            item { NotificationsSection(demo) }
+            item { NotificationsSection(demo, offline, api) }
             item { Spacer8() }
         }
     }
@@ -288,6 +287,8 @@ internal fun AppPage(offline: Boolean, demo: Boolean, actions: SettingsActions, 
             item { Text(tr(a.LANGUAGE), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
             item { RadioRow("English", I18n.lang == Lang.EN) { setLanguage(ctx, "en") } } // i18n-ignore: language names stay as written
             item { RadioRow("Deutsch", I18n.lang == Lang.DE) { setLanguage(ctx, "de") } } // i18n-ignore: language names stay as written
+            item { RadioRow("Español", I18n.lang == Lang.ES) { setLanguage(ctx, "es") } } // i18n-ignore: language names stay as written
+            item { RadioRow("Français", I18n.lang == Lang.FR) { setLanguage(ctx, "fr") } } // i18n-ignore: language names stay as written
             item { Text(tr(a.APPEARANCE), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
             item { RadioRow(tr("System"), themeMode == dev.taskdesk.mobile.AppTheme.SYSTEM) { dev.taskdesk.mobile.AppTheme.set(ctx, dev.taskdesk.mobile.AppTheme.SYSTEM) } }
             item { RadioRow(tr("Light"), themeMode == dev.taskdesk.mobile.AppTheme.LIGHT) { dev.taskdesk.mobile.AppTheme.set(ctx, dev.taskdesk.mobile.AppTheme.LIGHT) } }
@@ -854,22 +855,22 @@ private fun ProviderEditForm(
                         IconButton(
                             onClick = { selectedModels = ProviderModels.move(selectedModels, idx, -1) },
                             enabled = idx > 0,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(DenseIconButton),
                         ) {
-                            Icon(Icons.Filled.KeyboardArrowUp, tr("Move up"), tint = if (idx > 0) p.inkMuted else p.inkFaint, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.KeyboardArrowUp, tr("Move up"), tint = if (idx > 0) p.inkMuted else p.inkFaint, modifier = Modifier.size(IconSize.row))
                         }
                         IconButton(
                             onClick = { selectedModels = ProviderModels.move(selectedModels, idx, 1) },
                             enabled = idx < selectedModels.lastIndex,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(DenseIconButton),
                         ) {
-                            Icon(Icons.Filled.KeyboardArrowDown, tr("Move down"), tint = if (idx < selectedModels.lastIndex) p.inkMuted else p.inkFaint, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.KeyboardArrowDown, tr("Move down"), tint = if (idx < selectedModels.lastIndex) p.inkMuted else p.inkFaint, modifier = Modifier.size(IconSize.row))
                         }
                         IconButton(
                             onClick = { selectedModels = ProviderModels.toggle(selectedModels, modelId) },
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(DenseIconButton),
                         ) {
-                            Icon(Icons.Filled.Close, tr("Remove"), tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Close, tr("Remove"), tint = p.inkMuted, modifier = Modifier.size(IconSize.inline))
                         }
                     }
                     if (idx < selectedModels.lastIndex) HorizontalDivider(color = p.line)
@@ -906,9 +907,9 @@ private fun ProviderEditForm(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(IconSize.inline), contentAlignment = Alignment.Center) {
                             if (opt.selected) {
-                                Icon(Icons.Filled.Check, null, tint = p.ink, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Filled.Check, null, tint = p.ink, modifier = Modifier.size(IconSize.inline))
                             }
                         }
                         Column(Modifier.weight(1f)) {
@@ -965,7 +966,7 @@ private fun CardMenu(entries: List<MenuEntry>) {
     val p = LocalPalette.current
     var shown by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { shown = true }, Modifier.size(32.dp)) { Icon(Icons.Filled.MoreVert, tr("More"), tint = p.inkMuted) }
+        IconButton(onClick = { shown = true }) { Icon(Icons.Filled.MoreVert, tr("More"), tint = p.inkMuted) }
         DropdownMenu(shown, { shown = false }) {
             entries.forEach { e ->
                 DropdownMenuItem(
@@ -986,13 +987,13 @@ private fun FoldHeading(title: String, shut: Boolean, onToggle: () -> Unit) {
         Text(title, style = MaterialTheme.typography.labelLarge, color = p.inkMuted, modifier = Modifier.weight(1f))
         Icon(
             if (shut) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Filled.KeyboardArrowDown,
-            if (shut) tr("Show") else tr("Fold"), tint = p.inkFaint, modifier = Modifier.size(18.dp),
+            if (shut) tr("Show") else tr("Fold"), tint = p.inkFaint, modifier = Modifier.size(IconSize.row),
         )
     }
 }
 
 /** The usage cap of an account, a Claude account's or an agent's (the web's CapForm): up to how much of each window its
- *  tasks use; then they go on with the next account. Empty: no cap. */
+ *  tasks use; then they go on with the next account. Empty, 0 or 100: no cap. */
 @Composable
 private fun CapForm(cap: AccountUsage.Cap?, onCancel: () -> Unit, onSave: (Int?, Int?) -> Unit) {
     val p = LocalPalette.current
@@ -1015,6 +1016,7 @@ private fun CapForm(cap: AccountUsage.Cap?, onCancel: () -> Unit, onSave: (Int?,
             TextButton(onClick = onCancel) { Text(tr("Cancel")) }
             androidx.compose.material3.Button(onClick = { onSave(AccountMenu.capValue(five), AccountMenu.capValue(week)) }, enabled = valid) { Text(tr("Save")) }
         }
+        Text(tr("Empty, 0 or 100: no cap, up to the limit"), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
     }
 }
 
@@ -1047,7 +1049,7 @@ private fun SharingEditor(owner: String, sharedWith: List<String>, people: List<
             Box {
                 TextButton(onClick = { picking = true }) {
                     Text(name(s.owner))
-                    Icon(Icons.Filled.KeyboardArrowDown, null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.KeyboardArrowDown, null, modifier = Modifier.size(IconSize.row))
                 }
                 DropdownMenu(picking, { picking = false }) {
                     (listOf("company") + people.map { it.id }).forEach { o ->
@@ -1058,10 +1060,10 @@ private fun SharingEditor(owner: String, sharedWith: List<String>, people: List<
         }
         Text(tr("Shared with"), color = p.inkMuted, style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = s.everyone, onClick = { change(AccountMenu.everyoneChip(s)) }, label = { Text(tr("Everyone")) })
-            if (s.owner != "company") FilterChip(selected = AccountMenu.none(s, people), onClick = { change(AccountMenu.privateChip(s, people)) }, label = { Text(tr("Private")) })
+            Chip(on = s.everyone, onClick = { change(AccountMenu.everyoneChip(s)) }, label = tr("Everyone"))
+            if (s.owner != "company") Chip(on = AccountMenu.none(s, people), onClick = { change(AccountMenu.privateChip(s, people)) }, label = tr("Private"))
             AccountMenu.others(s, people).forEach { o ->
-                FilterChip(selected = !s.everyone && o.id in s.sharedWith, onClick = { change(AccountMenu.toggle(s, o.id)) }, label = { Text(name(o.id)) })
+                Chip(on = !s.everyone && o.id in s.sharedWith, onClick = { change(AccountMenu.toggle(s, o.id)) }, label = name(o.id))
             }
         }
     }
@@ -1080,6 +1082,7 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
     var use by remember { mutableStateOf<Pair<String, String>?>(null) }
     var mode by remember { mutableStateOf("balanced") }
     var subs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var savedOrder by remember { mutableStateOf<List<String>>(emptyList()) }
     var by by remember { mutableStateOf("order") }
     // Every provider's effective switch mode ("auto": Taskdesk moves a task there by itself, "ask": only after you approve it)
     // and the person's own saved ones (web/api.ts `Fallback.modes`).
@@ -1095,6 +1098,7 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
             (o["subscriptions"] as? JsonArray)?.let { a -> subs = a.mapNotNull { it.jsonPrimitive.contentOrNull } }
             (o["fallback"] as? JsonObject)?.let { f ->
                 f["by"]?.jsonPrimitive?.contentOrNull?.let { by = it }
+                savedOrder = (f["order"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
                 savedModes = (f["modes"] as? JsonObject)?.mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.let { k to it } }?.toMap() ?: emptyMap()
             }
             (o["switchModes"] as? JsonObject)?.let { m -> switchModes = m.mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.let { k to it } }.toMap() }
@@ -1109,9 +1113,52 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
         load()
     }
     val auto = use?.let { it.first == "auto" || it.second == "auto" } ?: true
-    val claudeReady = accounts.any { it.expired != true }
-    val ready = subs.filter { id -> (id == "claude" && claudeReady) || providers.any { it.id == id && it.ready } }
-    val nameOf = { id: String -> if (id == "claude") "Claude" else providers.firstOrNull { it.id == id }?.name ?: id } // i18n-ignore: a product name
+    val usableClaude = accounts.filter { it.mayUse != false }.sortedBy { it.rank ?: Int.MAX_VALUE }
+    // Flat hybrid priority order (web/flatorder.ts): every Claude account, Codex/Antigravity account, and single provider.
+    val claudeKey = { a: AccountUsage -> a.id ?: a.email }
+    val flatItems = buildList<Pair<String, String>> {
+        usableClaude.forEach { add("claude:${claudeKey(it)}" to "claude") }
+        providers.filter { it.id != "claude" }.forEach { pr ->
+            val base = if (pr.kind == "codex" || pr.kind == "antigravity") pr.kind else pr.id
+            val accts = pr.accounts?.takeIf { it.size > 1 }
+            if (accts != null) accts.forEach { add(it.id to base) } else add(pr.id to base)
+        }
+    }
+    val ready = run {
+        val byId = flatItems.toMap()
+        val srcOrder = savedOrder.ifEmpty { subs }
+        val explicitBases = srcOrder.mapNotNull { id -> byId[id]?.takeIf { it != id } }.toSet()
+        val out = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+        fun push(id: String) { if (byId.containsKey(id) && seen.add(id)) out.add(id) }
+        for (raw in srcOrder) {
+            val base = byId[raw]
+            if (base != null) {
+                push(raw)
+                if (raw == base && base !in explicitBases) flatItems.forEach { (k, b) -> if (b == base) push(k) }
+            } else if (raw !in explicitBases) {
+                flatItems.forEach { (k, b) -> if (b == raw) push(k) }
+            }
+        }
+        flatItems.forEach { (k, _) -> push(k) }
+        out
+    }
+    val nameOf = { id: String ->
+        when {
+            id.startsWith("claude:") -> {
+                val cid = id.removePrefix("claude:")
+                usableClaude.firstOrNull { claudeKey(it) == cid }?.email?.takeIf { it.isNotBlank() } ?: "Claude" // i18n-ignore: email or product name
+            }
+            id == "claude" -> "Claude" // i18n-ignore: a product name
+            else -> providers.firstNotNullOfOrNull { pr ->
+                val fallbackLabel = when (pr.kind) { "codex" -> "ChatGPT"; "antigravity" -> "Google Antigravity"; else -> pr.name }
+                when {
+                    pr.id == id -> pr.email?.takeIf { it.isNotBlank() } ?: fallbackLabel
+                    else -> pr.accounts?.firstOrNull { it.id == id }?.let { a -> a.email?.takeIf { it.isNotBlank() } ?: fallbackLabel }
+                }
+            } ?: id
+        }
+    }
     val pickable = models.filter { m -> m.provider == "claude" || providers.any { it.id == m.provider && it.ready } }
     val current = use?.takeIf { !auto }?.let { (pr, mo) -> pickable.firstOrNull { it.provider == pr && it.id == mo }?.label ?: mo }
     UsageCardBox {
@@ -1120,7 +1167,7 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
                 Row(Modifier.fillMaxWidth().clickable(enabled = !offline) { picking = true }, verticalAlignment = Alignment.CenterVertically) {
                     Text(tr(A.PREFERRED_MODEL), color = p.ink, modifier = Modifier.weight(1f))
                     Text(if (use == null) "…" else current ?: tr("Automatic"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) // i18n-ignore: loading
-                    Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint, modifier = Modifier.size(18.dp))
+                    Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint, modifier = Modifier.size(IconSize.row))
                 }
                 androidx.compose.material3.DropdownMenu(picking, { picking = false }) {
                     androidx.compose.material3.DropdownMenuItem(text = { Text(tr("Automatic"), fontWeight = if (auto) FontWeight.SemiBold else null) }, onClick = {
@@ -1166,7 +1213,13 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${i + 1}. ${nameOf(id)}", color = p.ink, modifier = Modifier.weight(1f)) // i18n-ignore: a number and a name
                     run {
-                        val ask = (switchModes[id] ?: "auto") == "ask"
+                        val base = when {
+                            id.startsWith("claude:") -> "claude"
+                            id.startsWith("codex-") -> "codex"
+                            id.startsWith("antigravity-") -> "antigravity"
+                            else -> id
+                        }
+                        val ask = (switchModes[id] ?: switchModes[base] ?: "auto") == "ask"
                         TextButton(onClick = {
                             val next = if (ask) "auto" else "ask"
                             switchModes = switchModes + (id to next)
@@ -1178,9 +1231,8 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
                             val l = ready.toMutableList(); val j = i + d
                             if (j !in l.indices) return
                             l[i] = l[j].also { l[j] = l[i] }
-                            val order = l + subs.filter { it !in l }
-                            subs = order
-                            save { actions.savePersonal?.invoke("fallback", mapOf("order" to order)) }
+                            savedOrder = l
+                            save { actions.savePersonal?.invoke("fallback", mapOf("order" to l)) }
                         }
                         TextButton(onClick = { move(-1) }, enabled = !offline && i > 0) { Text(tr("Move up")) }
                         TextButton(onClick = { move(1) }, enabled = !offline && i < ready.size - 1) { Text(tr("Move down")) }
@@ -1207,16 +1259,6 @@ private fun UsageCardBox(modifier: Modifier = Modifier, content: @Composable () 
     ) { content() }
 }
 
-@Composable
-private fun Badge(text: String, bad: Boolean, strong: Boolean = false) {
-    val p = LocalPalette.current
-    Text(
-        text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-        color = if (bad) p.danger else if (strong) p.onInk else p.inkMuted,
-        modifier = Modifier.background(if (bad) p.danger.copy(alpha = 0.12f) else if (strong) p.ink else p.surfaceStrong, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 3.dp),
-    )
-}
-
 /**
  * One Claude account: state, problem, bars, the tasks running on it and when it was checked. `onUse`/`onRelogin`: the
  * account switch of a task's limit row puts its buttons here (none on the Usage page).
@@ -1235,9 +1277,9 @@ internal fun AccountCard(a: AccountUsage, onUse: (() -> Unit)? = null, onRelogin
                 // The web's second line: email (when not the name), org, plan, claude.ai connectors, usage cap.
                 AccountMenu.sub(a).takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.inkFaint) }
             }
-            SettingsRules.rowBadge(state)?.let { b -> Badge(b.text, b.bad, strong = b.strong) }
+            SettingsRules.rowBadge(state)?.let { b -> AccountBadge(b) }
             // In use but out of room right now: new tasks still start here and wait (web/inuse.ts).
-            if (inUse == true && state != SettingsRules.RowState.InUse) { Spacer(Modifier.width(6.dp)); Badge(tr("In use"), bad = false, strong = true) }
+            if (inUse == true && state != SettingsRules.RowState.InUse) { Spacer(Modifier.width(6.dp)); Badge(tr("In use"), tone = BadgeTone.now) }
             menu?.invoke()
         }
         SettingsRules.accountProblem(a)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.danger) }
@@ -1250,7 +1292,7 @@ internal fun AccountCard(a: AccountUsage, onUse: (() -> Unit)? = null, onRelogin
                 UsageBar(tr("Week"), a.usage?.sevenDay?.pct, a.usage?.sevenDay?.resetsAt)
             }
         }
-        AccountFooter(tasks = a.tasks?.size ?: 0, usableAgain = state.usableAgain, checked = SettingsRules.checkedAgo(a.checkedAt ?: a.usage?.at))
+        AccountFooter(tasks = a.tasks?.size, usableAgain = state.usableAgain, checked = SettingsRules.checkedAgo(a.usage?.at ?: a.checkedAt))
         below()
     }
 }
@@ -1313,14 +1355,14 @@ internal fun ProviderCard(
             }
             if (account != null) {
                 val b = SettingsRules.accountRowBadge(pr, account.inUse)
-                Badge(b.text, b.bad, strong = b.strong)
+                AccountBadge(b)
                 // In use but out of room right now: new tasks still start here and wait (web/inuse.ts).
-                if (account.inUse && SettingsRules.rowState(pr, true) != SettingsRules.RowState.InUse) { Spacer(Modifier.width(6.dp)); Badge(tr("In use"), bad = false, strong = true) }
+                if (account.inUse && SettingsRules.rowState(pr, true) != SettingsRules.RowState.InUse) { Spacer(Modifier.width(6.dp)); Badge(tr("In use"), tone = BadgeTone.now) }
             } else if (pr.ready && limit == null && inUse) {
-                Badge(tr("In use"), bad = false, strong = true)
+                Badge(tr("In use"), tone = BadgeTone.now)
             } else {
-                Badge(if (!pr.ready) tr("Not ready") else if (limit != null) tr("Limited") else tr("Ready"), bad = !pr.ready || limit != null)
-                if (inUse) { Spacer(Modifier.width(6.dp)); Badge(tr("In use"), bad = false, strong = true) }
+                Badge(if (!pr.ready) tr("Not ready") else if (limit != null) tr("Limited") else tr("Ready"), tone = if (!pr.ready) BadgeTone.bad else if (limit != null) BadgeTone.warn else BadgeTone.neutral)
+                if (inUse) { Spacer(Modifier.width(6.dp)); Badge(tr("In use"), tone = BadgeTone.now) }
             }
             menu?.invoke()
         }
@@ -1330,7 +1372,7 @@ internal fun ProviderCard(
             if (i > 0) androidx.compose.material3.HorizontalDivider(color = p.line)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(g.name, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = p.ink, modifier = Modifier.weight(1f))
-                if (g.limited) Badge(tr("Limited"), true)
+                if (g.limited) Badge(tr("Limited"), BadgeTone.warn)
             }
             if (g.limited) g.limitedUntil?.let { Text(tr("Usable again {when}", "when" to RemindTimes.text(it.toLong())), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
             g.windows.forEach { w -> UsageBar(w.label, w.pct, w.resetsAt) }
@@ -1401,3 +1443,12 @@ private fun setLanguage(ctx: android.content.Context, code: String) {
     I18n.set(ctx, code)
 }
 
+
+@Composable
+internal fun AccountBadge(b: SettingsRules.RowBadge) {
+    Badge(b.text, when {
+        b.strong -> BadgeTone.now
+        b.bad -> BadgeTone.bad
+        else -> BadgeTone.neutral
+    })
+}

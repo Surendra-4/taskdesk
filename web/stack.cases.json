@@ -816,6 +816,469 @@
       },
       "card": "y",
       "want": false
+    },
+    {
+      "name": "pending pick overlay: 2-card rapid pick never bounces back to the first card",
+      "fn": "nextAfterPending",
+      "stack": {
+        "title": "Two",
+        "cards": [
+          {
+            "id": "a",
+            "question": "Q a",
+            "links": [],
+            "options": [{ "label": "Go" }, { "label": "No" }],
+            "rev": 1,
+            "state": "open"
+          },
+          {
+            "id": "b",
+            "question": "Q b",
+            "links": [],
+            "options": [{ "label": "Go" }, { "label": "No" }],
+            "rev": 1,
+            "state": "open"
+          }
+        ]
+      },
+      "pending": {
+        "a": { "option": 0, "label": "Go", "rev": 1, "at": 100 }
+      },
+      "from": "b",
+      "want": null
+    },
+    {
+      "name": "pending pick overlay: asking card still gets visited instead of falsely ending the stack",
+      "fn": "nextAfterPending",
+      "stack": {
+        "title": "Three",
+        "cards": [
+          {
+            "id": "a",
+            "question": "Q a",
+            "links": [],
+            "options": [{ "label": "Go" }],
+            "rev": 1,
+            "state": "open",
+            "qa": [{ "id": "q-1", "q": "Why?", "at": 1 }]
+          },
+          {
+            "id": "b",
+            "question": "Q b",
+            "links": [],
+            "options": [{ "label": "Go" }],
+            "rev": 1,
+            "state": "open"
+          },
+          {
+            "id": "c",
+            "question": "Q c",
+            "links": [],
+            "options": [{ "label": "Go" }],
+            "rev": 1,
+            "state": "open"
+          }
+        ]
+      },
+      "pending": {
+        "b": { "option": 0, "label": "Go", "rev": 1, "at": 100 }
+      },
+      "from": "c",
+      "want": "a"
+    },
+    {
+      "name": "pending pick overlay: a rev bump from the agent overrides stale local pending pick",
+      "fn": "nextAfterPending",
+      "stack": {
+        "title": "Two",
+        "cards": [
+          {
+            "id": "a",
+            "question": "Q a updated",
+            "links": [],
+            "options": [{ "label": "Go" }],
+            "rev": 2,
+            "state": "open"
+          },
+          {
+            "id": "b",
+            "question": "Q b",
+            "links": [],
+            "options": [{ "label": "Go" }],
+            "rev": 1,
+            "state": "open"
+          }
+        ]
+      },
+      "pending": {
+        "a": { "option": 0, "label": "Go", "rev": 1, "at": 100 }
+      },
+      "from": "b",
+      "want": "a"
+    },
+    {
+      "name": "decisionPhase: saving while in flight",
+      "fn": "decisionPhase",
+      "card": "b",
+      "inFlight": ["b"],
+      "want": "saving"
+    },
+    {
+      "name": "decisionPhase: queued during grace window (sent false)",
+      "fn": "decisionPhase",
+      "stack": {
+        "title": "Phases",
+        "cards": [
+          {
+            "id": "p1",
+            "question": "Q",
+            "links": [],
+            "options": [{ "label": "Go" }],
+            "rev": 1,
+            "state": "decided",
+            "decision": { "option": 0, "label": "Go", "reply": "Go", "at": 1, "sent": false }
+          }
+        ]
+      },
+      "card": "p1",
+      "want": "queued"
+    },
+    {
+      "name": "decisionPhase: sent once handed to agent",
+      "fn": "decisionPhase",
+      "stack": {
+        "title": "Phases",
+        "cards": [
+          {
+            "id": "p2",
+            "question": "Q",
+            "links": [],
+            "options": [{ "label": "Go" }],
+            "rev": 1,
+            "state": "decided",
+            "decision": { "option": 0, "label": "Go", "reply": "Go", "at": 1, "sent": true }
+          }
+        ]
+      },
+      "card": "p2",
+      "want": "sent"
+    },
+    {
+      "name": "decisionPhase: running card",
+      "fn": "decisionPhase",
+      "card": "f",
+      "want": "running"
+    },
+    {
+      "name": "decisionPhase: open card has no phase",
+      "fn": "decisionPhase",
+      "card": "b",
+      "want": null
+    },
+    {
+      "name": "resolvePickConflict: same actor and same option reconciles silently",
+      "fn": "resolvePickConflict",
+      "stack": {
+        "title": "Conflict",
+        "cards": [
+          {
+            "id": "x",
+            "question": "Q",
+            "links": [],
+            "options": [{ "label": "Go" }, { "label": "No" }],
+            "rev": 1,
+            "state": "decided",
+            "decision": { "option": 0, "label": "Go", "reply": "Go", "by": "janik", "at": 1, "sent": true }
+          }
+        ]
+      },
+      "card": "x",
+      "option": 0,
+      "actor": "janik",
+      "want": "same"
+    },
+    {
+      "name": "resolvePickConflict: different person decided first",
+      "fn": "resolvePickConflict",
+      "stack": {
+        "title": "Conflict",
+        "cards": [
+          {
+            "id": "x",
+            "question": "Q",
+            "links": [],
+            "options": [{ "label": "Go" }, { "label": "No" }],
+            "rev": 1,
+            "state": "decided",
+            "decision": { "option": 0, "label": "Go", "reply": "Go", "by": "tim", "at": 1, "sent": false }
+          }
+        ]
+      },
+      "card": "x",
+      "option": 0,
+      "actor": "janik",
+      "want": "other"
+    },
+    {
+      "name": "resolvePickConflict: rev changed while card still waiting",
+      "fn": "resolvePickConflict",
+      "card": "b",
+      "option": 0,
+      "actor": "janik",
+      "want": "changed"
+    },
+    {
+      "name": "resolvePickConflict: withdrawn card",
+      "fn": "resolvePickConflict",
+      "card": "c",
+      "option": 0,
+      "actor": "janik",
+      "want": "withdrawn"
+    },
+    {
+      "name": "monitorStackOf: all-decided stack with active work stays in monitor",
+      "fn": "monitorStackOf",
+      "events": [
+        {
+          "id": "s1",
+          "at": 1,
+          "kind": "stack",
+          "title": "Monitor",
+          "cards": [
+            {
+              "id": "a",
+              "question": "Q a",
+              "links": [],
+              "options": [{ "label": "Go" }],
+              "rev": 1,
+              "state": "done",
+              "decision": { "option": 0, "label": "Go", "reply": "Go", "at": 1, "sent": true }
+            },
+            {
+              "id": "b",
+              "question": "Q b",
+              "links": [],
+              "options": [{ "label": "Go" }],
+              "rev": 1,
+              "state": "running",
+              "decision": { "option": 0, "label": "Go", "reply": "Go", "at": 2, "sent": true }
+            }
+          ]
+        }
+      ],
+      "want": "s1"
+    },
+    {
+      "name": "monitorStackOf: null while any card still waits",
+      "fn": "monitorStackOf",
+      "events": [
+        {
+          "id": "s1",
+          "at": 1,
+          "kind": "stack",
+          "title": "Waiting",
+          "cards": [
+            {
+              "id": "a",
+              "question": "Q a",
+              "links": [],
+              "options": [{ "label": "Go" }],
+              "rev": 1,
+              "state": "open"
+            },
+            {
+              "id": "b",
+              "question": "Q b",
+              "links": [],
+              "options": [{ "label": "Go" }],
+              "rev": 1,
+              "state": "decided",
+              "decision": { "option": 0, "label": "Go", "reply": "Go", "at": 2, "sent": false }
+            }
+          ]
+        }
+      ],
+      "want": null
+    },
+    {
+      "name": "monitorStackOf: null when every card finished",
+      "fn": "monitorStackOf",
+      "events": [
+        {
+          "id": "s1",
+          "at": 1,
+          "kind": "stack",
+          "title": "Done",
+          "cards": [
+            {
+              "id": "a",
+              "question": "Q a",
+              "links": [],
+              "options": [{ "label": "Go" }],
+              "rev": 1,
+              "state": "done",
+              "decision": { "option": 0, "label": "Go", "reply": "Go", "at": 1, "sent": true }
+            },
+            {
+              "id": "b",
+              "question": "Q b",
+              "links": [],
+              "options": [{ "label": "Go" }],
+              "rev": 1,
+              "state": "failed",
+              "decision": { "option": 0, "label": "Go", "reply": "Go", "at": 2, "sent": true }
+            }
+          ]
+        }
+      ],
+      "want": null
+    },
+    {
+      "name": "monitorStackOf: null once a newer done card supersedes it",
+      "fn": "monitorStackOf",
+      "events": [
+        {
+          "id": "s1",
+          "at": 1,
+          "kind": "stack",
+          "title": "Old",
+          "cards": [
+            {
+              "id": "a",
+              "question": "Q a",
+              "links": [],
+              "options": [{ "label": "Go" }],
+              "rev": 1,
+              "state": "decided",
+              "decision": { "option": 0, "label": "Go", "reply": "Go", "at": 1, "sent": true }
+            }
+          ]
+        },
+        {
+          "id": "d1",
+          "at": 2,
+          "kind": "done",
+          "summary": "All set"
+        }
+      ],
+      "want": null
+    },
+    {
+      "name": "monitorStackOf: null when closed",
+      "fn": "monitorStackOf",
+      "events": [
+        {
+          "id": "s1",
+          "at": 1,
+          "kind": "stack",
+          "title": "Closed",
+          "closed": "Closed by Janik",
+          "cards": [
+            {
+              "id": "a",
+              "question": "Q a",
+              "links": [],
+              "options": [{ "label": "Go" }],
+              "rev": 1,
+              "state": "decided",
+              "decision": { "option": 0, "label": "Go", "reply": "Go", "at": 1, "sent": false }
+            }
+          ]
+        }
+      ],
+      "want": null
+    },
+    {
+      "name": "graceInfo: single unsent pick counts down from 5s grace window",
+      "fn": "graceInfo",
+      "stack": {
+        "title": "Grace",
+        "cards": [
+          {
+            "id": "a",
+            "question": "Q a",
+            "links": [],
+            "options": [{ "label": "Go" }],
+            "rev": 1,
+            "state": "decided",
+            "decision": { "option": 0, "label": "Go", "reply": "Go", "at": 10000, "sent": false }
+          }
+        ]
+      },
+      "now": 11200,
+      "want": { "count": 1, "dueAt": 15000, "sec": 4 }
+    },
+    {
+      "name": "graceInfo: burst caps at 15s bundle max from oldest unsent pick",
+      "fn": "graceInfo",
+      "stack": {
+        "title": "Burst",
+        "cards": [
+          {
+            "id": "a",
+            "question": "Q a",
+            "links": [],
+            "options": [{ "label": "Go" }],
+            "rev": 1,
+            "state": "decided",
+            "decision": { "option": 0, "label": "Go", "reply": "Go", "at": 10000, "sent": false }
+          },
+          {
+            "id": "b",
+            "question": "Q b",
+            "links": [],
+            "options": [{ "label": "Go" }],
+            "rev": 1,
+            "state": "decided",
+            "decision": { "option": 0, "label": "Go", "reply": "Go", "at": 22000, "sent": false }
+          }
+        ]
+      },
+      "now": 22500,
+      "want": { "count": 2, "dueAt": 25000, "sec": 3 }
+    },
+    {
+      "name": "graceInfo: sent picks have no grace window",
+      "fn": "graceInfo",
+      "stack": {
+        "title": "Sent",
+        "cards": [
+          {
+            "id": "a",
+            "question": "Q a",
+            "links": [],
+            "options": [{ "label": "Go" }],
+            "rev": 1,
+            "state": "decided",
+            "decision": { "option": 0, "label": "Go", "reply": "Go", "at": 10000, "sent": true }
+          }
+        ]
+      },
+      "now": 11000,
+      "want": { "count": 0, "dueAt": 0, "sec": 0 }
+    },
+    {
+      "name": "filterStackCards: active bucket returns decided and running cards",
+      "fn": "filterStackCards",
+      "filter": "active",
+      "want": ["f"]
+    },
+    {
+      "name": "filterStackCards: open bucket returns open and came-back cards",
+      "fn": "filterStackCards",
+      "filter": "open",
+      "want": ["b", "d", "e"]
+    },
+    {
+      "name": "filterStackCards: done bucket returns done and failed cards",
+      "fn": "filterStackCards",
+      "filter": "done",
+      "want": ["a"]
+    },
+    {
+      "name": "filterCountsOf: counts all, open, active, done excluding withdrawn",
+      "fn": "filterCountsOf",
+      "want": { "all": 5, "open": 3, "active": 1, "done": 1 }
     }
   ]
 }

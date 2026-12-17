@@ -31,6 +31,7 @@ export const DE_KEYBINDINGS: Record<string, string> = {
   'Next to-do': 'Nächstes To-do',
   'Previous to-do': 'Vorheriges To-do',
   'Open the details': 'Details öffnen',
+  'Rename the open chat': 'Offenen Chat umbenennen',
   'Search the to-dos': 'To-dos durchsuchen',
   'Next priority': 'Nächste Priorität',
   'Next grouping': 'Nächste Gruppierung',

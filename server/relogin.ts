@@ -62,7 +62,12 @@ function load(): State {
     return { tasks: {}, last: {} };
   }
 }
-const save = (s: State) => fs.writeFileSync(FILE, JSON.stringify(s, null, 2));
+// Written to a file of its own, then renamed over: a crash mid-write must not leave a cut-off file (load() would read it as empty).
+const save = (s: State) => {
+  const tmp = `${FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(s, null, 2));
+  fs.renameSync(tmp, FILE);
+};
 
 /** Who signs an account in again (their Mac and mailboxes do it): the person who asked or whose task hit the rejected
  * login, else the account's owner when that is a person, else the first admin. (It was the owner or the first admin

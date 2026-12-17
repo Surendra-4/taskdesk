@@ -263,8 +263,10 @@ async function readStream(res: Response, model: string): Promise<Answer> {
   };
   const type = res.headers.get('content-type') ?? '';
   if (!type.includes('event-stream')) take((await res.json()) as Chunk);
-  else if (res.body) {
+  else {
+    if (!res.body) throw new Error('Model stream ended before completion');
     const dec = new TextDecoder();
+    let done = false;
     let buf = '';
     for await (const part of res.body as unknown as AsyncIterable<Uint8Array>) {
       buf += dec.decode(part, { stream: true });
@@ -273,7 +275,11 @@ async function readStream(res: Response, model: string): Promise<Answer> {
         buf = buf.slice(i + 1);
         if (!line.startsWith('data:')) continue; // comments (": OPENROUTER PROCESSING"), event names
         const data = line.slice(5).trim();
-        if (!data || data === '[DONE]') continue;
+        if (!data) continue;
+        if (data === '[DONE]') {
+          done = true;
+          continue;
+        }
         let c: Chunk;
         try {
           c = JSON.parse(data) as Chunk;
@@ -283,6 +289,9 @@ async function readStream(res: Response, model: string): Promise<Answer> {
         take(c);
       }
     }
+    // A clean EOF can still be a dropped response. Do not expose partial text or tool calls to the loop:
+    // complete() retries this just like other stream failures. Either terminal marker is enough.
+    if (!done && !ans.finish) throw new Error('Model stream ended before completion');
   }
   if (ans.usage) ans.usage = { ...ans.usage, id: ans.usage.id || id, model: usedModel };
   ans.toolCalls = calls.filter(Boolean).map((c, i) => ({ id: c.id || `call_${Date.now().toString(36)}_${i}`, type: 'function', function: { name: c.name, arguments: c.args || '{}' } }));
@@ -612,7 +621,7 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
   const window = o.contextWindow ?? DEFAULT_WINDOW;
   const limit = Math.floor(window * (o.compactAt ?? 0.75));
   const save = () => saveSession(o.sessionFile, s);
-  const compactMatch = message.trim().match(/^\/compact(?:\s+([\s\S]*))?$/);
+  const compactMatch = message.trim().match(/^\/compact(?:\s+([\s\S]*))?$/i);
   if (compactMatch) {
     await compactSession(o, s, compactMatch[1] ?? '');
     save();

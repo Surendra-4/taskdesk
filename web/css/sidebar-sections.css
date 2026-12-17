@@ -16,7 +16,7 @@
 .side-drawers > .side-drawer > .side-drawer-body > .side-drawer-inner { flex: 0 1 auto; min-height: 0; }
 .side-drawers > .side-drawer.open > .side-drawer-body > .side-drawer-inner { overflow-y: auto; overscroll-behavior: contain; }
 .side-drawer-chev { order: 10; margin-left: 2px; display: inline-grid; place-items: center; width: 12px; transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
-.side-drawer-chev svg { width: 11px; height: 11px; }
+.side-drawer-chev svg { width: 12px; height: 12px; }
 .side-drawer-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.16s ease; pointer-events: none; }
 .side-drawer.open .side-drawer-body, .side-bot-group.open > .side-drawer-body { grid-template-rows: 1fr; opacity: 1; pointer-events: auto; }
 .side-bot-group { margin-top: 6px; }
@@ -37,14 +37,14 @@
 .side-drawer-list .srow { padding: 5px 8px; }
 .side-drawer-list .srow-title { font-weight: 400; color: var(--ink-muted); }
 .srow.sel { z-index: 1; }
-.srow.sel:not(.prio, .offer) { background: var(--sidebar-sel); }
+.srow.sel:not(.prio, .offer) { background: var(--sidebar-sel); --acts-bg: var(--sidebar-sel); }
 .srow.sel .srow-title { font-weight: 600; }
 .srow-selection { position: absolute; inset: 0; border: 1px solid var(--ink-faint); border-radius: inherit; pointer-events: none; }
 .side-drawer-list .srow.sel .srow-title { color: var(--ink); }
 .side-drawer-empty { padding: 4px 8px 6px; font-size: var(--fs-xs); color: var(--ink-faint); }
 .side-actions.compact > .side-sort-slot { order: 1; flex: none; flex-basis: auto; margin-top: 6px; display: flex; align-items: center; }
 .srow-when { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: var(--radius-xs); color: var(--info); font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
-.srow-when svg { width: 13px; height: 13px; }
+.srow-when svg { width: 12px; height: 12px; }
 .srow:hover .srow-when { height: 22px; padding: 0 6px; border-radius: var(--radius-xs); background: var(--surface); color: var(--ink-muted); }
 .srow .srow-when:hover { background: var(--surface-hover); color: var(--ink); }
 .side-drawer .srow:has(.srow-when):hover .srow-acts { display: none; }
@@ -52,14 +52,13 @@
 .srow-when.srow-when-run { cursor: inherit; color: var(--ink-muted); }
 .srow:hover .srow-when.srow-when-run { height: auto; padding: 2px 4px; background: none; color: var(--ink-muted); }
 .seg-row[hidden] { display: none; }
-.side-drawer-n { min-width: 20px; text-align: right; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--ink-muted); }
-.side-drawer-n.thin { font-weight: 300; color: var(--ink-disabled); }
 .srow-pin.danger { color: var(--danger); }
-.side-bots-bar { display: flex; align-items: center; gap: 6px; padding: 2px 10px 6px; flex: none; }
-/* New Bot: a dashed Bento tile (the Bento design of Bot details and New Bot) */
-.side-bots-btn.btn { height: 34px; flex: 1 1 0; min-width: 0; padding-inline: 6px; border: 1.5px dashed var(--line-soft); border-radius: var(--radius-bubble); color: var(--ink-muted); background: transparent; transition: border-color 200ms, color 200ms, background 200ms, transform 260ms cubic-bezier(0.2, 0.9, 0.25, 1.05); }
-.side-bots-btn.side-bots-folder-btn.btn { flex: 0 0 34px; width: 34px; padding-inline: 0; }
-.phone-bots .side-bots-btn.side-bots-folder-btn.btn { flex: 0 0 44px; width: 44px; }
+/* New Folder button: sits right below the last chat or Bot in the list flow (never overlays scrolled rows) */
+.side-new-folder-wrap { padding: 6px 0 2px; }
+.side-bots-empty { display: flex; padding: 6px 2px 4px; }
+.side-bots-btn.btn { height: 26px; width: 100%; min-width: 0; gap: 5px; padding-inline: 8px; border: 1.5px dashed var(--line-soft); border-radius: var(--radius-sm); font-size: var(--fs-xs); color: var(--ink-muted); background: transparent; transition: border-color 200ms, color 200ms, background 200ms, transform 260ms cubic-bezier(0.2, 0.9, 0.25, 1.05); }
+.phone .side-new-folder-wrap { padding: 8px 0 4px; }
+.phone .side-new-folder-btn.btn { height: 44px; font-size: var(--fs-md); background: transparent; }
 .phone .side-list > .srow.bot { padding-block: 9px; gap: 12px; }
 @media (hover: hover) {
   .side-bots-btn.btn:hover { border-color: var(--ink); color: var(--ink); background: var(--surface); }
@@ -93,8 +92,17 @@
 .bots-group-head.has-acts > button { flex: 1; }
 .bots-unit-headrow .bots-unit-head { padding-right: 64px; }
 .bots-unit-headrow:hover .bots-unit-money, .bots-unit-headrow.acting .bots-unit-money { visibility: hidden; }
-.bots-group-head .folder-acts, .bots-unit-headrow .folder-acts { top: calc(50% - 3px); }
+.bots-group-head .folder-acts, .bots-unit-headrow .folder-acts { top: calc(50% - 3px); --acts-bg: var(--bg); }
 .side-actions.compact .side-item { padding: 0 8px; }
 /* Inbox and To-dos above Search and New task. */
 .side-actions.compact > .side-search, .side-actions.compact > .side-new { margin-top: 6px; }
+/* Sidebar quick-jump badges shown while holding ⌘ (Mac) or Ctrl (Windows/Linux). */
+.srow-kbd { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); z-index: 2; pointer-events: none; display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 20px; padding: 0 5px; border-radius: var(--radius-xs); background: var(--surface); border: 0; box-shadow: var(--shadow-card); color: var(--ink); font-family: var(--font-mono); font-size: var(--fs-2xs); font-weight: 600; line-height: 1; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; animation: srow-kbd-in 90ms ease-out; }
+@keyframes srow-kbd-in { from { opacity: 0; transform: translateY(-50%) scale(0.92); } to { opacity: 1; transform: translateY(-50%) scale(1); } }
+@media (prefers-reduced-motion: reduce) { .srow-kbd { animation: none; } }
+.side.mod-hold .srow:has(.srow-kbd) .srow-acts,
+.side.mod-hold .srow:has(.srow-kbd) .srow-col,
+.side.mod-hold .srow:has(.srow-kbd) .srow-sides { opacity: 0; }
+.side.mod-hold .srow:has(.srow-kbd) .srow-text { padding-right: 36px; }
+.side.mod-hold .srow:has(.srow-kbd.wide) .srow-text { padding-right: 52px; }
 

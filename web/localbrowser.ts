@@ -1,8 +1,11 @@
 // Pure parts of the Local browser rows (web/artifacts.ts, the Artifacts tab), tested in server/localbrowser-list.test.ts.
 import { clip } from './imagerefs.ts';
+import { previewUrlHere } from './netlinks.ts';
+
+const SHARE_HOST = /^[a-f0-9]{12,32}\.share\.localhost$/i;
 
 /** What a local browser row says: the agent's label, else the page's host and path. A host name is cut to its first label
- *  (host.tailXXXX.ts.net: host); an IP address stays whole, or 127.0.0.1 would show as "127". */
+ *  (host.example.com: host); an IP address stays whole, or 127.0.0.1 would show as "127". */
 export function localBrowserName(p: { url: string; label: string }): string {
   if (p.label.trim()) return p.label.trim();
   // A share link the agent opened without a label: say what it is, not "netshare/<id>/".
@@ -13,6 +16,10 @@ export function localBrowserName(p: { url: string; label: string }): string {
   }
   try {
     const u = new URL(p.url);
+    if (SHARE_HOST.test(u.hostname)) {
+      const rest = `${u.pathname !== '/' ? u.pathname : ''}${u.search}${u.hash}`;
+      return rest ? `Shared page ${rest}` : 'Shared page';
+    }
     const ip = /^\d{1,3}(\.\d{1,3}){3}$/.test(u.hostname) || u.hostname.startsWith('[');
     return `${ip ? u.hostname : u.hostname.split('.')[0]}${u.port ? `:${u.port}` : ''}${u.pathname === '/' ? '' : u.pathname}`;
   } catch {
@@ -29,20 +36,34 @@ export function localBrowserTabName(p: { url: string; label: string }): string {
   if (!name) {
     try {
       const u = new URL(p.url);
-      const local = /^(localhost|127\.|\[|\d{1,3}(\.\d{1,3}){3}$)/.test(u.hostname);
-      if (/^https?:$/.test(u.protocol) && !local) {
-        const parts = u.hostname.replace(/^www\./, '').split('.');
-        // example.co.uk: the name is before the two-part ending.
-        const two = parts.length > 2 && parts[parts.length - 1].length === 2 && /^(co|com|org|net|gov|ac|edu)$/.test(parts[parts.length - 2]);
-        const site = parts[Math.max(0, parts.length - (two ? 3 : 2))];
-        name = site.charAt(0).toUpperCase() + site.slice(1);
-      } else name = local ? u.host : localBrowserName(p);
+      if (SHARE_HOST.test(u.hostname)) {
+        name = localBrowserName(p);
+      } else {
+        const local = /^(localhost|127\.|\[|\d{1,3}(\.\d{1,3}){3}$)/.test(u.hostname);
+        if (/^https?:$/.test(u.protocol) && !local) {
+          const parts = u.hostname.replace(/^www\./, '').split('.');
+          // example.co.uk: the name is before the two-part ending.
+          const two = parts.length > 2 && parts[parts.length - 1].length === 2 && /^(co|com|org|net|gov|ac|edu)$/.test(parts[parts.length - 2]);
+          const site = parts[Math.max(0, parts.length - (two ? 3 : 2))];
+          name = site.charAt(0).toUpperCase() + site.slice(1);
+        } else name = local ? u.host : localBrowserName(p);
+      }
     } catch {
       name = localBrowserName(p);
     }
   }
   // Never through an emoji: half a surrogate pair shows as a replacement character in the tab.
   return name.length > TAB_NAME_MAX ? `${clip(name, TAB_NAME_MAX - 1).trimEnd()}…` : name;
+}
+
+/** Returns `where` only when the webview navigated away from `shownUrl` (comparing against its resolved client URL too,
+ *  so a `taskdesk://netshare/<id>` rendered at `http://<id>.share.localhost:<port>/` keeps its tab label). */
+export function localBrowserMoved(shownUrl: string, where: string | undefined, origin: string): string {
+  if (!where) return '';
+  const cur = where.split('#')[0];
+  if (cur === shownUrl.split('#')[0]) return '';
+  const resolved = previewUrlHere(shownUrl, origin).split('#')[0];
+  return cur === resolved ? '' : where;
 }
 
 /** How long ago, short: now, 5 min, 2 h, 3 d. */
@@ -56,14 +77,20 @@ export function localBrowserAgo(at: number, now: number): string {
 
 /** Why a page in the local browser did not load, from the webview's error: `local` a page on the person's computer,
  *  `stopped` nothing listens at its address any more (its dev server ended, or its task closed the port when it was
- *  done; tailscale serve answers HTTP 502 with an empty body when the local port is closed), `other` the rest. */
-export function localBrowserFailure(url: string, error: string): 'local' | 'stopped' | 'other' {
+ *  done; a proxy in front answers HTTP 502 with an empty body when the local port is closed), `other` the rest (or when
+ *  the dev server is known to be running and the failure is an HTTP/upstream error). */
+export function localBrowserFailure(url: string, error: string, serverRunning = false): 'local' | 'stopped' | 'other' {
   if (/^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i.test(url)) return 'local';
+  if (serverRunning) return 'other';
   return /ERR_CONNECTION_REFUSED|ERR_ADDRESS_UNREACHABLE|HTTP_50[234]/.test(error) ? 'stopped' : 'other';
 }
 
-/** The message "Ask the agent to start it" puts into the task's reply box. */
-export function restartAsk(p: { url: string; label: string }): string {
+/** The message "Ask the agent to start it" sends to the chat. */
+export function restartAsk(p: { url: string; label: string; detail?: string }): string {
+  const detail = p.detail?.trim();
+  if (detail) {
+    return `The page "${localBrowserName(p)}" (${p.url}) did not load: ${detail}. Please fix it and open it in the local browser.`;
+  }
   return `The page "${localBrowserName(p)}" (${p.url}) does not load any more: nothing answers at its address. Please start its server again and open it in the local browser.`;
 }
 

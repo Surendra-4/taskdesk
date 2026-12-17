@@ -64,6 +64,8 @@ runs out after 30 minutes. `watch` stops at the first one; `watch acme --no-once
 code until the first device is connected. The customer pastes it on the
 desktop app's start page (or File › Server › Add Server…), and is the server's admin. The code is for a computer: the phone
 app gets its own code on that computer afterwards (Settings › Environments › Taskdesk network › Add a phone).
+More people (the Team plan) need no root and no step by the operator: the customer, as admin, adds each one in
+Settings › Team › Add person and sends them its invite link (docs/deploy.md).
 
 `node hosted/provision.mjs list` shows every customer, its state (installing, ready, joined, destroyed), the server
 and the spend against the cap.
@@ -99,17 +101,7 @@ keeps a cancelled server until the end of its paid month, waits until that reins
 
 - **Backups to the customer's own bucket need root today** (`backup.sh --bucket`), and a hosted customer has no root
   login. Until the app can set a bucket, a hosted server has no backups.
-- **More people need root today.** Adding a person is `add-person.sh` plus `taskdesk-join` as root (docs/deploy.md);
-  there is no "Add a person" in the app yet. Until it exists, the Team plan needs a break-glass step by the operator
-  (with the customer's OK) for each new person: Contabo's rescue system (Customer Control Panel › Rescue) gives a
-  root shell without a key on the server. Use it only with the customer's OK, and say so in the contract.
 - No heartbeat yet: the operator sees only what the provider shows (up or down).
-
-## Needs a release
-
-The install's setup report had a bug that ended a setup without SSH silently at its first step (#916). A customer's
-server installs the **stable** channel, so hosted customers need a stable release that has that fix before the
-first real customer.
 
 ## Tested
 

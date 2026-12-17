@@ -99,6 +99,8 @@
       "allOf": [{ "$ref": "#/$defs/ItemBase" }],
       "properties": {
         "type": { "const": "user_message" },
+        "detail": { "type": "string", "description": "First line of the prompt when the displayed system note uses a shorter label." },
+        "summaryKey": { "type": "string", "description": "Optional short translation key for the collapsed row." },
         "text": { "type": "string" },
         "origin": { "$ref": "#/$defs/Origin" },
         "queued": { "type": "boolean", "description": "Sent while the agent works and not read yet." }
@@ -235,6 +237,7 @@
       "allOf": [{ "$ref": "#/$defs/ItemBase" }],
       "properties": {
         "type": { "const": "notice" },
+        "summaryKey": { "type": "string", "description": "Optional short translation key for the collapsed row." },
         "tone": { "$ref": "#/$defs/Tone" },
         "text": { "type": "string", "description": "The text as Taskdesk wrote it (English); the line to show is labelKey." },
         "detail": { "type": "string", "description": "More for the opened view (an orchestrator's reason)." },
@@ -246,6 +249,7 @@
       "allOf": [{ "$ref": "#/$defs/ItemBase" }],
       "properties": {
         "type": { "const": "error" },
+        "summaryKey": { "type": "string", "description": "Optional short translation key for the collapsed row." },
         "text": { "type": "string" },
         "failure": { "type": "string", "description": "What failed, as a short code (limit, auth, network, …), when known." },
         "retry": { "type": "boolean", "description": "Taskdesk tries again by itself." }
@@ -270,6 +274,7 @@
       "allOf": [{ "$ref": "#/$defs/ItemBase" }],
       "properties": {
         "type": { "const": "activity" },
+        "summaryKey": { "type": "string", "description": "Optional short translation key for the collapsed row." },
         "text": { "type": "string" },
         "ref": { "$ref": "#/$defs/TaskRef" },
         "who": { "type": "string" },

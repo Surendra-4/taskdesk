@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Protected: every approval asks for fingerprint, face or the screen lock (secure/Keys.kt). -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <!-- Pairing: the QR code of ⇧I is scanned in the app (ui/QrScanner.kt), asked on the pairing screen; the attach menu's
+    <!-- Pairing: a Taskdesk code is scanned in the app (ui/QrScanner.kt), asked on the pairing screen; the attach menu's
          Camera asks for it too (with CAMERA declared, Android refuses the camera app without it). -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -56,7 +56,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- The pairing link of ⇧I in the web UI (GET /api/mobile/pair): the camera app opens it. -->
+            <!-- An old pairing link (taskdesk://pair, a pairing over Tailscale): the app opens and says how to get a phone code. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

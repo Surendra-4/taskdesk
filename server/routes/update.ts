@@ -20,6 +20,7 @@
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
 import { isAdmin } from '../authz.ts';
+import { byAgent } from '../ctx.ts';
 import { publicPeople } from '../people.ts';
 import { desktopService, isServer } from '../mode.ts';
 import { channelOf, computerChannel, readRequest, requestUpdate, serverUpdate, setComputerChannel } from '../serverupdate.ts';
@@ -87,6 +88,7 @@ export function register(router: Router) {
     }
     if (parts[1] === 'update-channel' && parts.length === 2 && method === 'POST') {
       if (isServer()) return json(res, 404, { error: 'A server switches its channel in Settings › Maintenance › Server updates (POST /api/server-update).' });
+      if (byAgent(ctx)) return json(res, 403, { error: 'Only the owner of this computer can change its update channel.' });
       if (!isAdmin(ctx)) return json(res, 403, { error: 'Only the owner of this computer can change its update channel.' });
       const channel = channelOf((await readBody(req)).channel);
       if (!channel) return json(res, 400, { error: 'channel must be stable, beta or edge' });

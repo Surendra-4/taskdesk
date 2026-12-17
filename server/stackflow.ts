@@ -17,6 +17,8 @@ export function setStackSender(fn: Sender) {
 const asStack = (e: StackEv): Stack => ({ title: e.title, cards: e.cards, ...(e.closed ? { closed: e.closed } : {}) });
 
 export const stacksOf = (taskId: string): StackEv[] => getEvents(taskId).filter((e): e is StackEv => e.kind === 'stack' && !e.hidden);
+/** Whether a stack still has active work (cards waiting, decided, or running): a finished stack is left intact in history. */
+const stackActive = (e: StackEv) => !e.closed && e.cards.some((c) => c.state === 'open' || c.state === 'back' || c.state === 'decided' || c.state === 'running');
 /** The stack the agent works on: its newest one that is not closed. */
 export const currentStack = (taskId: string): StackEv | undefined => stacksOf(taskId).findLast((e) => !e.closed);
 const stackById = (taskId: string, id: string) => stacksOf(taskId).find((e) => e.id === id);
@@ -27,6 +29,11 @@ export function changeStack(taskId: string, ch: Change & { title?: string; fresh
   // Cards of an older stack that is still open (a newer one was started with `fresh`) are changed there.
   const named = [...(ch.update ?? []), ...(ch.withdraw ?? []), ...(ch.status ?? [])].map((c) => c.id);
   if (ev && named.length && !ch.add?.length && !ch.order?.length) ev = stacksOf(taskId).findLast((e) => !e.closed && named.every((id) => e.cards.some((c) => c.id === id))) ?? ev;
+  // Adding new cards after the previous stack has finished (every card done, failed or withdrawn) starts a new stack at
+  // the current point in the chat instead of mutating an old finished stack far above.
+  const addedIds = new Set((ch.add ?? []).map((c) => c.id));
+  const orderOnlyAdded = !ch.order?.length || ch.order.every((id) => addedIds.has(id));
+  if (ev && ch.add?.length && !named.length && orderOnlyAdded && !stackActive(ev)) ev = undefined;
   const any = ch.add?.length || ch.update?.length || ch.withdraw?.length || ch.order?.length || ch.status?.length;
   if (!ev && !ch.add?.length) return any ? { text: 'No open stack. Start one with `add` (and a `title`).', error: true } : { text: 'No decision stack in this chat yet. Start one with `add` and a `title`.' };
   const base: Stack = ev ? asStack(ev) : { title: clip((ch.title ?? '').trim(), 80) || 'Decisions', cards: [] };
@@ -44,31 +51,51 @@ function summaryLine(s: Stack): string {
   return `Stack "${s.title}": ${s.cards.length} cards, ${open} wait for the person. Do not end your turn to wait for them: their answers come as messages ("[Decision stack …]") a few seconds after each pick, while you keep working. Report progress per card with status (running, done, failed; back with a note when it needs the person again).`;
 }
 
-export type PickOutcome = { ok: true; card: StackCard } | { ok: false; status: number; error: string; card?: StackCard };
+export type StackSnapshot = Stack & { id: string };
+const snapshot = (e: StackEv): StackSnapshot => ({ id: e.id, title: e.title, cards: e.cards, ...(e.closed ? { closed: e.closed } : {}) });
+export const stackSnapshotOf = (taskId: string, stackId: string): StackSnapshot | undefined => {
+  const ev = stackById(taskId, stackId);
+  return ev ? snapshot(ev) : undefined;
+};
 
-/** The person's pick of an option on a card. */
+export type PickOutcome =
+  | { ok: true; card: StackCard; stack: StackSnapshot }
+  | { ok: false; status: number; error: string; card?: StackCard; stack?: StackSnapshot };
+
+/** The person's pick of an option on a card. Always returns the authoritative stack snapshot so desynced clients
+ *  reconcile immediately on both 200 and 409 without waiting for a live push or poll. */
 export function pickCard(taskId: string, stackId: string, p: PickInput, now = Date.now()): PickOutcome {
   const ev = stackById(taskId, stackId);
   if (!ev) return { ok: false, status: 404, error: 'No such stack in this chat.' };
   const r = pick(asStack(ev), p, now, (x) => nameOf(x));
-  if ('error' in r) return { ok: false, status: r.status, error: r.error, ...(r.card ? { card: r.card } : {}) };
+  if ('error' in r) return { ok: false, status: r.status, error: r.error, ...(r.card ? { card: r.card } : {}), stack: snapshot(ev) };
   patchEvent(taskId, ev.id, { cards: r.stack.cards });
   scheduleFlush(taskId);
-  return { ok: true, card: r.card };
+  const updated = stackById(taskId, ev.id) ?? { ...ev, cards: r.stack.cards };
+  return { ok: true, card: r.card, stack: snapshot(updated) };
 }
 
-/** Undo (or change) a pick. Not sent yet: it is gone. Sent: the agent hears it was taken back. */
-export async function undoCard(taskId: string, stackId: string, cardId: string, who: string): Promise<PickOutcome | { ok: true; kind: string }> {
+export type UndoOutcome =
+  | { ok: true; kind: string; card?: StackCard; stack: StackSnapshot }
+  | { ok: false; status: number; error: string; stack?: StackSnapshot };
+
+/** Undo (or change) a pick. Not sent yet: it is gone. Sent: the agent hears it was taken back without blocking HTTP. */
+export async function undoCard(taskId: string, stackId: string, cardId: string, who: string): Promise<UndoOutcome> {
   const ev = stackById(taskId, stackId);
   if (!ev) return { ok: false, status: 404, error: 'No such stack in this chat.' };
+  const before = ev.cards.find((c) => c.id === cardId);
   const r = undo(asStack(ev), cardId);
-  if ('error' in r) return { ok: false, status: r.status, error: r.error };
+  if ('error' in r) return { ok: false, status: r.status, error: r.error, stack: snapshot(ev) };
   if (r.kind !== 'ask') patchEvent(taskId, ev.id, { cards: r.stack.cards });
   scheduleFlush(taskId);
-  const card = ev.cards.find((c) => c.id === cardId)!;
-  if (r.kind === 'reopened') await sender?.(taskId, `[Decision stack "${ev.title}"] ${who} took back the decision on [${card.id}] ${card.question} (was: ${r.was.reply}). The card waits for ${who} again; do not act on the old answer, and stop work you already started for it if you can.`);
-  if (r.kind === 'ask') await sender?.(taskId, `[Decision stack "${ev.title}"] ${who} wants to take back the decision on [${card.id}] ${card.question} (was: ${r.was.reply}), which is ${card.state} already. Undo it if you still can, then set the card back (status back, with a note); else tell ${who} in its note why it stays.`);
-  return { ok: true, kind: r.kind };
+  const updated = stackById(taskId, ev.id) ?? { ...ev, cards: r.stack.cards };
+  const card = before ?? updated.cards.find((c) => c.id === cardId)!;
+  const dispatch = (msg: string) => {
+    void Promise.resolve(sender?.(taskId, msg)).catch((e) => console.error('stack undo send failed:', e));
+  };
+  if (r.kind === 'reopened') dispatch(`[Decision stack "${ev.title}"] ${who} took back the decision on [${card.id}] ${card.question} (was: ${r.was.reply}). The card waits for ${who} again; do not act on the old answer, and stop work you already started for it if you can.`);
+  if (r.kind === 'ask') dispatch(`[Decision stack "${ev.title}"] ${who} wants to take back the decision on [${card.id}] ${card.question} (was: ${r.was.reply}), which is ${card.state} already. Undo it if you still can, then set the card back (status back, with a note); else tell ${who} in its note why it stays.`);
+  return { ok: true, kind: r.kind, card: updated.cards.find((c) => c.id === cardId), stack: snapshot(updated) };
 }
 
 const timers = new Map<string, NodeJS.Timeout>();
@@ -92,9 +119,13 @@ export function scheduleFlush(taskId: string, now = Date.now()) {
 export async function flushStacks(taskId: string, now = Date.now()) {
   timers.delete(taskId);
   const task = getTask(taskId);
-  if (!task) return;
+  if (!task || task.status === 'archived') {
+    setStackDue(taskId, null);
+    return;
+  }
   const parts: string[] = [];
   for (const ev of stacksOf(taskId)) {
+    if (ev.closed) continue;
     const s = asStack(ev);
     const at = flushAt(s);
     if (at === null || at > now) continue;
@@ -107,6 +138,29 @@ export async function flushStacks(taskId: string, now = Date.now()) {
   // take the agent's whole turn, and a pick made in it sets its own timer, which a call after it would push back (#2817).
   scheduleFlush(taskId, now);
   if (parts.length) await sender?.(taskId, parts.join('\n\n'));
+}
+
+export type FlushNowOutcome =
+  | { ok: true; flushed: number; stack: StackSnapshot }
+  | { ok: false; status: number; error: string; stack?: StackSnapshot };
+
+/** Immediately sends a stack's queued picks (during the 5 s grace window) without waiting for the timer or blocking HTTP. */
+export function flushStackNow(taskId: string, stackId: string, now = Date.now()): FlushNowOutcome {
+  const ev = stackById(taskId, stackId);
+  if (!ev) return { ok: false, status: 404, error: 'No such stack in this chat.' };
+  if (ev.closed) return { ok: false, status: 409, error: 'This stack is closed.', stack: snapshot(ev) };
+  const task = getTask(taskId);
+  if (!task || task.status === 'archived') return { ok: false, status: 409, error: 'This chat is archived.', stack: snapshot(ev) };
+  const s = asStack(ev);
+  const cards = unsent(s);
+  if (!cards.length) return { ok: true, flushed: 0, stack: snapshot(ev) };
+  const sent = new Set(cards.map((c) => c.id));
+  patchEvent(taskId, ev.id, { cards: ev.cards.map((c) => (sent.has(c.id) && c.decision ? { ...c, decision: { ...c.decision, sent: true } } : c)) });
+  scheduleFlush(taskId, now);
+  const updated = stackById(taskId, ev.id) ?? ev;
+  const text = bundleText(task, s, cards);
+  void Promise.resolve(sender?.(taskId, text)).catch((e) => console.error('stack flush send failed:', e));
+  return { ok: true, flushed: cards.length, stack: snapshot(updated) };
 }
 
 /** A bundle's words: one person's picks keep the format the agent and the chat already read; picks by several people
@@ -155,17 +209,17 @@ export function closeStacks(taskId: string, why: string) {
 }
 
 /** The person closes one open stack without deciding the rest (or reopens it on Undo). */
-export function closeStack(taskId: string, stackId: string, who: string, reopen = false): { ok: true; already?: boolean; reopened?: boolean } | { ok: false; status: number; error: string } {
+export function closeStack(taskId: string, stackId: string, who: string, reopen = false): { ok: true; already?: boolean; reopened?: boolean; stack: StackSnapshot } | { ok: false; status: number; error: string } {
   const ev = stackById(taskId, stackId);
   if (!ev) return { ok: false, status: 404, error: 'No such stack in this chat.' };
   if (reopen) {
-    if (!ev.closed) return { ok: true, already: true };
+    if (!ev.closed) return { ok: true, already: true, stack: snapshot(ev) };
     patchEvent(taskId, ev.id, { closed: undefined });
     scheduleFlush(taskId);
-    return { ok: true, reopened: true };
+    return { ok: true, reopened: true, stack: snapshot(stackById(taskId, ev.id) ?? { ...ev, closed: undefined }) };
   }
-  if (ev.closed) return { ok: true, already: true };
+  if (ev.closed) return { ok: true, already: true, stack: snapshot(ev) };
   patchEvent(taskId, ev.id, { closed: `Closed by ${who}`.slice(0, 200) });
   scheduleFlush(taskId);
-  return { ok: true };
+  return { ok: true, stack: snapshot(stackById(taskId, ev.id) ?? ev) };
 }

@@ -160,5 +160,12 @@
  "No computer paired.": "Kein Computer gekoppelt.",
  "{name} is offline.": "{name} ist offline.",
  "Opened in Chrome on {name}.": "In Chrome auf {name} geöffnet.",
- "Chrome was not found on {name}. Opened in its default browser.": "Chrome wurde auf {name} nicht gefunden. Im Standardbrowser geöffnet."
+ "Chrome was not found on {name}. Opened in its default browser.": "Chrome wurde auf {name} nicht gefunden. Im Standardbrowser geöffnet.",
+  "New chats start here": "Neue Chats starten hier",
+  "{n} GB free": "{n} GB frei",
+  "{n} GB": "{n} GB",
+  "Picks per chat": "Wählt pro Chat",
+  "Connected for {when}": "Verbunden seit {when}",
+  "Default: agents use it when they name no computer": "Standard: Agenten nutzen ihn, wenn sie keinen Computer nennen",
+  "{n} % of its CPU in use": "{n} % seiner CPU in Benutzung"
 }

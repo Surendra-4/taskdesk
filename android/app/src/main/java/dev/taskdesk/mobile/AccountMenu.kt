@@ -75,14 +75,14 @@ object AccountMenu {
             cap?.sevenDay?.takeIf { it > 0 }?.let { tr("week {pct} %", "pct" to it) },
         ).joinToString(" · ")
 
-    /** A cap field is fine empty, or a whole number from 1 to 99 (the web's CapForm). */
+    /** A cap field is fine empty, or a whole number from 0 to 100 (the web's CapForm); empty, 0 and 100 mean no cap. */
     fun capValid(text: String): Boolean {
         val t = text.trim()
-        return t.isEmpty() || (Regex("""^\d{1,2}$""").matches(t) && t.toInt() >= 1)
+        return t.isEmpty() || (Regex("""^[0-9]{1,3}$""").matches(t) && t.toInt() <= 100)
     }
 
-    /** A cap field's value for the API: null when empty. */
-    fun capValue(text: String): Int? = text.trim().takeIf { it.isNotEmpty() }?.toIntOrNull()
+    /** A cap field's value for the API: null (no cap) when empty, 0 or 100, as the server's normalizeCap reads them. */
+    fun capValue(text: String): Int? = text.trim().toIntOrNull()?.takeIf { it in 1..99 }
 
     /** Extra usage in words: "Extra usage: off", "Extra usage: $12.50 of $50.00 used", "Extra usage: on"; empty when not known. */
     fun extraText(x: AccountUsage.Extra?, locale: Locale = I18n.locale): String {

@@ -66,12 +66,14 @@ test('control: on the TCP port the agent process is refused a person-only action
   assert.match(r.body, /Only the person/);
 });
 
-test('the same agent process on the admin socket is refused too (it is not the person there)', () => {
+const linuxOnly = process.platform !== 'linux' && 'Unix-socket peer credentials are Linux-only';
+
+test('the same agent process on the admin socket is refused too (it is not the person there)', { skip: linuxOnly }, () => {
   const r = asAgent({ socketPath: admin }, { host: 'localhost', 'x-taskdesk': '1' });
   assert.equal(r.status, 403, `admin socket let an agent past the person-only check: ${r.status} ${r.body}`);
 });
 
-test('the same agent process on serve\'s socket with its own X-Forwarded-For is refused too', () => {
+test('the same agent process on serve\'s socket with its own X-Forwarded-For is refused too', { skip: linuxOnly }, () => {
   const r = asAgent({ socketPath: sock }, { 'x-forwarded-host': 'td.example.com', 'x-taskdesk': '1', 'x-forwarded-for': '100.64.0.79' });
   assert.equal(r.status, 403, `serve socket let an agent past the person-only check: ${r.status} ${r.body}`);
 });

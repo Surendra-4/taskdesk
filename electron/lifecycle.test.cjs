@@ -51,4 +51,5 @@ test('main.cjs wires the rules: second-instance and activate reopen, both close 
   assert.match(src, /app\.on\('activate'[\s\S]*?lifecycle\.onReopen\(/);
   assert.match(src, /app\.on\('window-all-closed'[\s\S]*?lifecycle\.afterAllClosed\(/);
   assert.match(src, /win\.on\('closed'[\s\S]*?lifecycle\.afterMainClosed\([\s\S]*?app\.quit\(\)/);
+  assert.match(src, /if \(!app\.requestSingleInstanceLock\(\)\) app\.exit\(0\);/, 'a second copy must end at once: app.quit() lets the rest of main.cjs run');
 });

@@ -16,7 +16,7 @@ import { getCaps } from "./caps.ts";
 import { BUCKETS, GROUP_COLORS, PRIO_BUCKETS, REMIND_STEPS, bucketOf, byDue, cleanGrouping, dueLabel, hasTime, prioBucketOf, remindLabel, type TodoGrouping } from "./todos.ts";
 import { PriorityIcon } from "./PriorityIcon.tsx";
 import { CloseButton, Surface } from "./surface.tsx";
-import { Button, Chip, Count, Empty, IconButton, Segmented, Select, SidebarRow } from "./ui.tsx";
+import { Button, Chip, Count, Dot, Empty, IconButton, Segmented, Select, SidebarRow, SkeletonRows } from "./ui.tsx";
 
 /** The group dropdown's last item: makes a new group (a name field takes the dropdown's place). */
 const NEW_GROUP = "\u0001new";
@@ -91,6 +91,8 @@ export function YourTodos({ tasks, all, onOpen, onTick, onError, mode, onPage, s
   const open = mode === "list";
   const [showDone, setShowDone] = useState(false);
   const [own, setOwn] = useState<OwnTodo[]>([]);
+  // Until the first list is in, an empty list is not "All done.": it is not known yet (or could not be read).
+  const [read, setRead] = useState<"loading" | "ok" | "failed">("loading");
   const [groups, setGroups] = useState<TodoGroup[]>([]);
   const [filter, setFilter] = useState<string>(() => store.get("todos:group") ?? "all");
   /** By due date (default) or by priority; this device. */
@@ -119,8 +121,9 @@ export function YourTodos({ tasks, all, onOpen, onTick, onError, mode, onPage, s
         setOwn(r.todos);
         setGroups(r.groups);
         setFlipped(new Map());
+        setRead("ok");
       })
-      .catch(() => {});
+      .catch(() => setRead((x) => (x === "ok" ? x : "failed")));
   }, []);
   useEffect(() => {
     load();
@@ -241,7 +244,7 @@ export function YourTodos({ tasks, all, onOpen, onTick, onError, mode, onPage, s
             (overdue > 0 || allOpen.length > 0) && (
               <>
                 {overdue > 0 && (
-                  <Count className="overdue" tip={tr("Overdue")}>
+                  <Count tone="strong" tip={tr("Overdue")}>
                     {overdue}
                   </Count>
                 )}
@@ -304,7 +307,16 @@ export function YourTodos({ tasks, all, onOpen, onTick, onError, mode, onPage, s
               {tr("New to-do")}
             </Button>
           </div>
-          {openRows.length === 0 && <Empty size="sm" className="todos-empty">{filter === "all" ? tr("All done.") : tr("Nothing open in this group.")}</Empty>}
+          {openRows.length === 0 && read === "loading" && <SkeletonRows rows={3} meta={false} leading="check" label={tr("Loading…")} />}
+          {openRows.length === 0 && read === "failed" && (
+            <Empty size="sm" className="todos-empty">
+              {tr("Could not load the to-dos.")}{" "}
+              <Button variant="ghost" size="sm" onClick={() => (setRead("loading"), load())}>
+                {tr("Retry")}
+              </Button>
+            </Empty>
+          )}
+          {openRows.length === 0 && read === "ok" && <Empty size="sm" className="todos-empty">{filter === "all" ? tr("All done.") : tr("Nothing open in this group.")}</Empty>}
           {openRows.length > 0 && (
             <Segmented
               className="todos-by"
@@ -330,14 +342,14 @@ export function YourTodos({ tasks, all, onOpen, onTick, onError, mode, onPage, s
                   <I.chevron />
                 </span>
                 {tr(b)}
-                {folded.has(b) && <span className="count">{byBucket.get(b)!.length}</span>}
+                {folded.has(b) && <Count>{byBucket.get(b)!.length}</Count>}
               </button>
               {!folded.has(b) && byBucket.get(b)!.map(row)}
             </div>
           ))}
           {doneRows.length > 0 && (
             <button type="button" className="todos-done-head" onClick={() => setShowDone(!showDone)} aria-expanded={showDone} data-tip={tr("The to-dos you ticked; untick one to bring it back")}>
-              {tr("Done")} <span className="count">{doneRows.length}</span>
+              {tr("Done")} <Count>{doneRows.length}</Count>
               <span className={`chev${showDone ? " down" : ""}`}>
                 <I.chevron />
               </span>
@@ -516,7 +528,7 @@ function TodoEditor({ row, groups, defaultGroup, onGroups, onOpenTask, agentTask
               onChange={(v) => (v === NEW_GROUP ? setNewGroup("") : setGroup(v))}
               options={[
                 { value: "", label: tr("None") },
-                ...groups.map((g) => ({ value: g.id, label: g.name, icon: <i className="todo-group-dot" style={{ background: g.color }} /> })),
+                ...groups.map((g) => ({ value: g.id, label: g.name, icon: <Dot color={g.color} /> })),
                 { value: NEW_GROUP, label: tr("New group…"), icon: <I.plus /> },
               ]}
             />

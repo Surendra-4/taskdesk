@@ -9,15 +9,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -36,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -527,7 +533,7 @@ internal fun ImportComputerPage(vm: VaultModel, onBack: () -> Unit) {
     @Serializable data class ToSetUp(val mac: String = "", val name: String = "", val platform: String? = null)
     /** `mac`: its channel id (which computer Give phone {n} vaults goes to); `toShare`: vaults only it holds;
      *  `switchKey`: it still needs the one-time switch to the bound key (web/bindswitch.ts), done on that computer. */
-    @Serializable data class Computer(val publicKey: String = "", val host: String = "", val label: String? = null, val mac: String? = null, val online: Boolean = false, val linked: Boolean = false, val toShare: Int = 0, val switchKey: Boolean = false) {
+    @Serializable data class Computer(val publicKey: String = "", val host: String = "", val label: String? = null, val mac: String? = null, val online: Boolean = false, val linked: Boolean = false, val toShare: Int = 0, val switchKey: Boolean = false, val platform: String? = null) {
         /** The name shown (ComputerName.kt). */
         val shown: String get() = dev.taskdesk.mobile.ComputerName.label(label, host)
     }
@@ -669,22 +675,18 @@ internal fun LazyListScope.devicesBlock(web: PwWeb?, vm: VaultModel, reload: () 
     if (web != null) {
         item {
             val p = LocalPalette.current
+            // Devices as a table (web PasswordVaults.tsx DeviceRow): the platform's icon and the name, then the columns
+            // linked · online · its key (the words on a long press), Remove at the end; text under the name only when
+            // something is missing.
             Panel {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr(P.PHONE), color = p.ink, modifier = Modifier.weight(1f))
-                    Text(if (web.phone) tr("Ready") else tr("Not set up"), style = MaterialTheme.typography.bodySmall, color = if (web.phone) p.live else p.inkMuted)
+                CellRow(tr(P.PHONE), sub = if (web.phone) null else tr("Not set up: open Passwords in the phone app"), lead = { Icon(LineIcons.Phone, tr("Phone"), Modifier.size(18.dp), tint = p.inkMuted) }) {
+                    IconCell(null, null); IconCell(null, null)
+                    if (web.phone) IconCell(tr("Set up: opens your vaults with Face ID and approves"), LineIcons.Fingerprint) else IconCell(null, null)
+                    Spacer(Modifier.width(40.dp))
                 }
-                HorizontalDivider(color = p.line)
-                Text(tr(P.COMPUTERS), color = p.ink)
-                if (web.computers.isEmpty() && web.toSetUp.isEmpty()) Text(tr("None yet"), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-                web.computers.forEach { c ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(c.shown, color = p.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(if (c.online) tr("Online") else tr("Offline"), style = MaterialTheme.typography.bodySmall, color = if (c.online) p.live else p.inkFaint)
-                    }
-                    ComputerActions(vm, c, reload)
-                }
-                web.toSetUp.forEach { t -> SetUpComputer(vm, t, reload) }
+                if (web.computers.isEmpty() && web.toSetUp.isEmpty()) { HorizontalDivider(color = p.line); Text(tr("No computer yet"), style = MaterialTheme.typography.bodySmall, color = p.inkFaint) }
+                web.computers.forEach { c -> HorizontalDivider(color = p.line); ComputerActions(vm, c, reload) }
+                web.toSetUp.forEach { t -> HorizontalDivider(color = p.line); SetUpComputer(vm, t, reload) }
             }
         }
         item { Foot(tr("Each device keeps its own key for the vaults that ask you, and works on its own. Set up as many computers as you like; link your phone with each and they show the same vaults. A request goes to all of them, and any one decides.")) }
@@ -808,8 +810,27 @@ private fun ComputerActions(vm: VaultModel, c: PwWeb.Computer, reload: () -> Uni
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf(false) }
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (c.linked && c.toShare > 0) {
+    val kind = when (c.platform) { "windows" -> tr("Windows PC"); "linux" -> tr("Linux computer"); else -> tr("Mac") }
+    CellRow(c.shown, lead = { Tip(kind) { Icon(LineIcons.platform(c.platform), kind, Modifier.size(18.dp), tint = p.inkMuted) } }) {
+        if (c.linked) IconCell(tr("Linked with your phone"), LineIcons.Link)
+        else IconCell(tr("On its own: link it on the phone (Settings › Your computer)"), LineIcons.Unlink, CellTone.WARN)
+        Tip(if (c.online) tr("Online") else tr("Offline now")) {
+            Box(Modifier.size(Cell.SIZE).semantics { contentDescription = if (c.online) tr("Online") else tr("Offline now") }, contentAlignment = Alignment.Center) { Dot(if (c.online) DotTone.ok else DotTone.muted) }
+        }
+        if (c.switchKey) IconCell(tr("{host} needs a one-time security switch; open Taskdesk on it", "host" to c.shown), LineIcons.Fingerprint, CellTone.WARN)
+        else IconCell(when (c.platform) {
+            "windows" -> tr("Keeps the key with Windows' data protection; approves with Windows Hello, or a confirmation where Hello is not set up")
+            "linux" -> tr("Keeps the key in your keyring (or a file only you can read); approves with a confirmation, as Linux has no Touch ID")
+            else -> tr("Keeps the key in its Secure Enclave; approves with Touch ID")
+        }, if (c.platform == "windows" || c.platform == "linux") LineIcons.Shield else LineIcons.Fingerprint)
+        Tip(tr("Remove this computer: its copies of your vaults go, your other devices keep theirs")) {
+            IconButton(onClick = { removing = true }, enabled = busy == null, modifier = Modifier.size(40.dp)) {
+                Icon(LineIcons.Trash, tr("Remove {host}", "host" to c.shown), Modifier.size(Cell.ICON), tint = p.inkMuted)
+            }
+        }
+    }
+    if (c.linked && c.toShare > 0) Row(Modifier.padding(start = 32.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        run {
             TextButton(enabled = busy == null && c.online, onClick = {
                 busy = "share"
                 scope.launch {
@@ -833,11 +854,9 @@ private fun ComputerActions(vm: VaultModel, c: PwWeb.Computer, reload: () -> Uni
                 } else Text(tr("Give phone {n} vaults", "n" to c.toShare))
             }
         }
-        TextButton(enabled = busy == null, onClick = { removing = true }) { Text(tr("Remove"), color = p.danger) }
     }
     if (c.linked && c.toShare > 0 && !c.online) Text(tr("{host} is offline: open Taskdesk there to give your phone its vaults.", "host" to c.shown), style = MaterialTheme.typography.bodySmall, color = p.warn)
     // The one-time switch to the bound key runs on that computer (Touch ID there); the phone only says so.
-    if (c.switchKey) Text(tr("{host} needs a one-time security switch; open Taskdesk on it", "host" to c.shown), style = MaterialTheme.typography.bodySmall, color = p.warn)
     if (removing) AlertDialog(
         onDismissRequest = { removing = false },
         title = { Text(tr("Remove {host}?", "host" to c.shown)) },
@@ -869,15 +888,13 @@ private fun SetUpComputer(vm: VaultModel, t: PwWeb.ToSetUp, reload: () -> Unit) 
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(t.name, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(when (t.platform) {
-                "windows" -> tr("Keeps the key with Windows' data protection; approves with Windows Hello, or a confirmation where Hello is not set up")
-                "linux" -> tr("Keeps the key in your keyring (or a file only you can read); approves with a confirmation, as Linux has no Touch ID")
-                else -> tr("Keeps the key in its Secure Enclave; approves with Touch ID")
-            }, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-        }
+    val kind = when (t.platform) { "windows" -> tr("Windows PC"); "linux" -> tr("Linux computer"); else -> tr("Mac") }
+    CellRow(t.name, lead = { Tip(kind) { Icon(LineIcons.platform(t.platform), kind, Modifier.size(18.dp), tint = p.inkMuted) } }) {
+        IconCell(when (t.platform) {
+            "windows" -> tr("Keeps the key with Windows' data protection; approves with Windows Hello, or a confirmation where Hello is not set up")
+            "linux" -> tr("Keeps the key in your keyring (or a file only you can read); approves with a confirmation, as Linux has no Touch ID")
+            else -> tr("Keeps the key in its Secure Enclave; approves with Touch ID")
+        }, if (t.platform == "mac" || t.platform == null) LineIcons.Fingerprint else LineIcons.Shield)
         TextButton(enabled = !busy, onClick = {
             busy = true
             scope.launch {

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { altGrText, ariaKeys, isMacLike, isPanelKey, keyText, modKey } from "./keys.ts";
+import { altGrText, ariaKeys, isMacLike, isPanelKey, keyText, modKey, onlyModKey } from "./keys.ts";
+import { eventInit, parseStep } from "./keymap.ts";
 
 test("keyText: Mac symbols read the Windows way, the Mac keeps them", () => {
   const win = (s: string) => keyText(s, false);
@@ -94,4 +95,27 @@ test("AltGr characters are typing, not Ctrl shortcuts (Windows reports AltGr as 
   assert.equal(isPanelKey(k("\\", { ctrlKey: true }), false), true);
   assert.equal(isPanelKey(k("\\", { metaKey: true }), true), true);
   assert.equal(isPanelKey(k("\\", altGr), false), false, "AltGr+ß types a backslash");
+});
+
+test("onlyModKey: ⌘ alone on the Mac (⌃⌘F is full screen), Ctrl alone elsewhere", () => {
+  assert.equal(onlyModKey({ metaKey: true, ctrlKey: false }, true), true);
+  assert.equal(onlyModKey({ metaKey: true, ctrlKey: true }, true), false);
+  assert.equal(onlyModKey({ metaKey: false, ctrlKey: true }, true), false);
+  assert.equal(onlyModKey({ metaKey: false, ctrlKey: true }, false), true);
+  assert.equal(onlyModKey({ metaKey: true, ctrlKey: true }, false), false);
+});
+
+test("onlyModKey: a rebound find key's synthetic ⌘F still counts", () => {
+  for (const mac of [true, false]) {
+    const init = eventInit(parseStep("⌘F")!, mac);
+    assert.equal(onlyModKey({ metaKey: !!init.metaKey, ctrlKey: !!init.ctrlKey }, mac), true);
+  }
+});
+
+test("keyText: a word after a lone modifier and a space is the sentence going on, not the key", () => {
+  assert.equal(keyText("Open your first to ninth chat or Bot (hold ⌘ to see numbers)", false), "Open your first to ninth chat or Bot (hold Ctrl to see numbers)");
+  assert.equal(keyText("(⌘ gedrückt halten für Nummern)", false), "(Ctrl gedrückt halten für Nummern)");
+  // The palette's spaced hints stay keys.
+  assert.equal(keyText("⌥ ⌘ L", false), "Ctrl+Alt+L");
+  assert.equal(keyText("⇧ D", false), "Shift+D");
 });

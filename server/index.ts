@@ -1,14 +1,15 @@
 // Taskdesk service: HTTP API, WebSocket updates, terminals. Listens on 127.0.0.1 only.
-// Server mode: still 127.0.0.1 only; `tailscale serve` in front forwards the tailnet name, which
-// TASKDESK_PUBLIC_HOSTS adds to the Host and Origin checks (routes/router.ts).
-// TASKDESK_SOCKET: also listen on this unix socket (for `tailscale serve` to a socket); the host checks there use X-Forwarded-Host.
+// Server mode: still 127.0.0.1 only; the Taskdesk network's node (mesh.ts) in front forwards the server's name on
+// the network, which TASKDESK_PUBLIC_HOSTS adds to the Host and Origin checks (routes/router.ts).
+// TASKDESK_SOCKET: also listen on this unix socket (the mesh node's serve forwards to it); the host checks there use X-Forwarded-Host.
 // TASKDESK_ADMIN_SOCKET: one more unix socket (0600) for the service's own scripts (doctor, smoke tests, cutover):
-// there, and only there, X-Taskdesk-Person (a person id) or Tailscale-User-Login names the person a request acts as.
+// there, and only there, X-Taskdesk-Person (a person id) or a Taskdesk network login in Tailscale-User-Login names the
+// person a request acts as.
 // A connection an agent opens (localcaller.ts unixCallerOf) is the agent's on both sockets, never a person's.
 // The API itself is in routes/: one module per topic, each registers its handlers on the router.
 //
 // Multiplayer (people.json, see people.ts): every request of a person must come over the unix socket with the
-// Tailscale login (identity.ts); anything else gets 403. Only /mcp stays on 127.0.0.1, with a token per task (authz.ts).
+// Taskdesk network login (identity.ts); anything else gets 403. Only /mcp stays on 127.0.0.1, with a token per task (authz.ts).
 // What a person may do to a task is in authz.ts.
 // First: on a Mac without Apple's Command Line Tools, no module may reach /usr/bin/git (its install dialog).
 import { startPreviewWatch } from './previewwatch.ts';
@@ -33,12 +34,12 @@ import { WebSocketServer } from 'ws';
 import { recover, startTimers, handleMcp, drain, nameJobs, careSweep } from './runner.ts';
 import { startGithubRefresh } from './github.ts';
 import { handleVaultMcp } from './vaultmcp.ts';
-import { handleEngineMcp } from './enginemcp.ts';
+import { engineSafeAnswer, handleEngineMcp } from './enginemcp.ts';
 import { runMigrations } from './migrate.ts';
 import { DATA_DIR, broadcast, getEvents, getTask, indexPrs, listTasks, onChange, ownerOnlyTask } from './store.ts';
 import { hiddenRow } from '../shared/items/hiddenrows.ts';
 import { syncOfferCard } from './handover.ts';
-import { attachTerminal, isPersonTerminal, personTerminalPids } from './terminal.ts';
+import { attachTerminal, isPersonTerminal } from './terminal.ts';
 import { isRevealPath, startMobile } from './mobile.ts';
 import { startSigninReturn } from './signinreturn.ts';
 import { notifyPerson, notifyTodo, startPush } from './push.ts';
@@ -51,14 +52,14 @@ import { startCleanup } from './cleanup.ts';
 import { isServer } from './mode.ts';
 import { handleLiveView, planBrowsers, startBrowsers, stopBrowsers } from './browser.ts';
 import { LOCAL_CTX, byAgent, type Ctx } from './ctx.ts';
-import { checksLocalCaller, ctxOfCaller, forwardedHost, fromThisMachine, localRefused, resolveCtx, viaUnixSocket, withLocalCaller } from './identity.ts';
-import { callerOf, ownCgroup, type Rules, unixCallerKnown, unixCallerOf } from './localcaller.ts';
-import { profileDir as macChromeProfile } from './macbrowser.ts';
+import { checksLocalCaller, ctxOfCaller, forwardedHost, fromThisMachine, localRefused, resolveCtx, viaUnixSocket } from './identity.ts';
+import { callerOf, unixCallerKnown, unixCallerOf } from './localcaller.ts';
+import { callerRules, exactCtx } from './localctx.ts';
 import { getPerson, isMultiplayer, listPeople, onPersonRemoved, personByLogin } from './people.ts';
 import { asPerson } from './settings.ts';
 import { MCP_TOKEN_HEADER, can, canAttachTerminal, isAdmin, mcpAllowed, visibleTo } from './authz.ts';
 import { isLocalBrowserPath, localBrowserAccess, serveLocalBrowser } from './localbrowser.ts';
-import { SHARE_HEADER, SHARE_PREFIX, canAccessShare, getShare, parseSharePath, shareIdOf, proxyShare, proxyShareUpgrade, shareOriginUrl, shareTailnetRedirect } from './meshshare.ts';
+import { SHARE_HEADER, SHARE_PREFIX, canAccessShare, getShare, parseSharePath, shareIdOf, proxyShare, proxyShareUpgrade, shareOriginUrl } from './meshshare.ts';
 import { DEMO, DIST, Router, allowedHost, allowedOrigin, failed, json, markSocketConn, meshName, readBody, requestHost, requestUrl, viaSocket } from './routes/router.ts';
 import { serveMedia, sendMedia } from './routes/media.ts';
 import { MAIL_IMG, serveMailImage } from './mailimg.ts';
@@ -184,10 +185,10 @@ function oneHeader(req: http.IncomingMessage, name: string): string | null {
 }
 
 /** Who sent a request. The admin socket (only the service's user and root can connect): the person named in
- *  X-Taskdesk-Person, else in Tailscale-User-Login (multiplayer), the local person otherwise. But a process of the
+ *  X-Taskdesk-Person, else by the Taskdesk network login in Tailscale-User-Login (multiplayer), the local person otherwise. But a process of the
  *  service's own user that Taskdesk started or that carries a task (an agent on a single-user server, which runs as
  *  that user) is an agent there too, like on the TCP port (localcaller.ts unixCallerOf): never a person. Everywhere
- *  else: identity.ts, where X-Taskdesk-Person is never read and the Tailscale login only on the serve socket. */
+ *  else: identity.ts, where X-Taskdesk-Person is never read and the login header only on the serve socket. */
 function ctxOf(req: http.IncomingMessage, opts: { allowLocal?: boolean } = {}): Ctx | 'forbidden' {
   if (viaAdmin(req)) {
     const peer = unixCallerKnown(req.socket);
@@ -200,17 +201,6 @@ function ctxOf(req: http.IncomingMessage, opts: { allowLocal?: boolean } = {}): 
   }
   return resolveCtx(req, opts);
 }
-
-/** Who is a local caller (identity.ts withLocalCaller, localcaller.ts). Browsers Taskdesk runs for agents keep their
- *  profiles in its data folder (the server browser, the re-login Chrome) or in the Taskdesk Chrome profile. */
-const AGENT_DIRS = [DATA_DIR, macChromeProfile()];
-let agentCgroups: string[] = [];
-void ownCgroup().then((cg) => {
-  // The service's own unit, and the browser host's next to it (its Chromes are the agents' server browser).
-  if (cg) agentCgroups = [cg, path.posix.join(path.posix.dirname(cg), 'taskdesk-browser.service')];
-});
-const callerRules = (): Rules => ({ self: process.pid, personTerminals: personTerminalPids(), knownTask: (id) => !!getTask(id), agentDirs: AGENT_DIRS, agentCgroups });
-const exactCtx = (req: http.IncomingMessage, ctx: Ctx) => withLocalCaller(req, ctx, callerRules);
 
 const isLoopback = (req: http.IncomingMessage) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
 
@@ -280,7 +270,7 @@ const onRequest: http.RequestListener = (req, res) => {
     return;
   }
   // Incoming webhooks (routes/webhooks.ts): authenticated by per-person secret token so external tools can trigger
-  // tasks over Tailscale Funnel or a reverse proxy where Tailscale-User-Login is absent. Off by default.
+  // tasks through a reverse proxy, where no person's login comes along. Off by default.
   if (url.pathname === '/webhook' || url.pathname.startsWith(WEBHOOK_PREFIX)) {
     void webhookRoutes.handleIncomingWebhook(req, res, url).catch(() => res.headersSent || json(res, 500, { error: 'Webhook failed.' }));
     return;
@@ -302,8 +292,8 @@ const onRequest: http.RequestListener = (req, res) => {
       }
       return;
     }
-    // Multiplayer: not over the socket of `tailscale serve`, or a login that is not in people.json.
-    // On the Taskdesk network the way in is an invite link, not a Tailscale login (notAPersonText).
+    // Multiplayer: not over the mesh node's serve socket, or a login that is not a person of people.json.
+    // The way in is an invite link to the Taskdesk network (notAPersonText).
     if (url.pathname.startsWith('/api/')) json(res, 403, { error: notAPersonText(true, !!meshConfig()) });
     else {
       res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
@@ -375,13 +365,6 @@ const onRequest: http.RequestListener = (req, res) => {
       res.writeHead(302, { location: `${isolated}${parsed.rest}${url.search}`, 'cache-control': 'no-store' }).end();
       return;
     }
-    // A device on Tailscale (a *.ts.net host has no per-share origins): the page's own tailnet address, when the
-    // server put it there too (a dev server, devservers.ts), so pages that load from `/` work; else the sandbox below.
-    const tailnetTo = shareTailnetRedirect(share, forwardedHost(req), parsed.rest, url.search);
-    if (tailnetTo) {
-      res.writeHead(302, { location: tailnetTo, 'cache-control': 'no-store' }).end();
-      return;
-    }
     proxyShare(req, res, share, parsed.rest, url.search, { prefix: true, sandbox: true, multi: isMultiplayer() });
     return;
   }
@@ -400,7 +383,7 @@ const onRequest: http.RequestListener = (req, res) => {
   if (url.pathname.startsWith('/oauth/cb/') || url.pathname.startsWith('/oauth/google/')) {
     // A connector's sign-in comes back here as a browser redirect (routes/connectors.ts), or a Google account's
     // sign-in page (googlesignin.ts, a ticket from the API): no x-taskdesk header possible, so only the Host check;
-    // the person is the one signed in through Tailscale.
+    // the person is the one the Taskdesk network names.
     if (!allowedHost(req)) {
       res.writeHead(403);
       res.end('Forbidden');
@@ -461,7 +444,8 @@ const onRequest: http.RequestListener = (req, res) => {
  *  Null: only notifications (HTTP 202). Also what an agent on the person's computer sends over the channel. */
 async function dispatchMcp(taskId: string, connector: string, body: unknown, vault = false): Promise<unknown> {
   const batch = Array.isArray(body) ? (body as Parameters<typeof handleMcp>[1][]) : [body as Parameters<typeof handleMcp>[1]];
-  const out = (await Promise.all(batch.map((m) => (vault ? handleVaultMcp(taskId, connector, m) : connector ? handleEngineMcp(taskId, connector, m) : handleMcp(taskId, m))))).filter((r) => r !== null);
+  // engineSafeAnswer: a tool schema Gemini refuses would fail every turn of an Antigravity task (enginemcp.ts).
+  const out = (await Promise.all(batch.map(async (m) => engineSafeAnswer(m, await (vault ? handleVaultMcp(taskId, connector, m) : connector ? handleEngineMcp(taskId, connector, m) : handleMcp(taskId, m)))))).filter((r) => r !== null);
   return out.length ? (Array.isArray(body) ? out : out[0]) : null;
 }
 setMcpDispatch((taskId, connector, body) => dispatchMcp(taskId, connector, body));
@@ -680,7 +664,7 @@ function upgradeAs(ctx: Ctx, req: http.IncomingMessage, socket: import('node:str
     return;
   }
   const origin = req.headers.origin ?? '';
-  // The person's Chrome extension connects here (server mode; authenticated via Tailscale ctx + 0600 per-person token).
+  // The person's Chrome extension connects here (server mode, through the desktop app's relay on the Taskdesk network; chromebridge.ts).
   // Checked before allowedOrigin because Chrome extensions send Origin: chrome-extension://<id>.
   if (url.pathname === '/chromebridge') {
     if (!isServer()) {
@@ -799,6 +783,8 @@ server.listen(PORT, '127.0.0.1', () => {
   // Sessions that resume now wait for the server browser (browserReady in runner.ts), so they keep their browser tools.
   if (isServer() && !DEMO) planBrowsers();
   recover();
+  // Before the timers: a reminder that came due while the service was off fires in their first tick and must notify.
+  if (!DEMO) startPush();
   startTimers();
   // Open previews reload when the agent writes their file again (server/previewwatch.ts).
   startPreviewWatch();
@@ -831,7 +817,6 @@ server.listen(PORT, '127.0.0.1', () => {
   // The server's own sign-in address on its Taskdesk network's public name (signinreturn.ts), when mesh.sh set it up.
   if (isServer() && !DEMO) startSigninReturn();
   startMobile(api, sendMedia, (req, socket, head, url, ctx) => browserWss.handleUpgrade(req, socket, head, (ws) => handleLiveView(ws, url, ctx)));
-  if (!DEMO) startPush();
   // WhatsApp chats (whatsapp.ts): the links saved before connect again. Off with TASKDESK_WHATSAPP=off.
   if (!DEMO && process.env.TASKDESK_WHATSAPP !== 'off') startWhatsApp(isMultiplayer() ? listPeople().map((p) => p.id) : [null]);
   // The assistant chat on every messenger (channels.ts): the other adapters connect again too.
@@ -927,8 +912,8 @@ function afterPeer(req: http.IncomingMessage, go: () => void) {
 /** The unix sockets this process listens on: the server and the socket file it bound (device + inode). */
 const boundSockets = new Map<string, { admin: boolean; server: http.Server | null; id: SocketId | null }>();
 
-/** TASKDESK_SOCKET: the same service on a unix socket too (0600), for a proxy on this machine (tailscale serve).
- *  `admin`: TASKDESK_ADMIN_SOCKET (X-Taskdesk-Person instead of the Tailscale login; Host as on the TCP port).
+/** TASKDESK_SOCKET: the same service on a unix socket too (0600), for a proxy on this machine (the mesh node's serve).
+ *  `admin`: TASKDESK_ADMIN_SOCKET (X-Taskdesk-Person instead of the login header; Host as on the TCP port).
  *  Never takes a socket over: a socket file someone still accepts on stays (false, logged); only a dead one goes
  *  (unixsocket.ts). Processes started for agents and terminals get neither variable (env.ts). */
 async function listenSocket(file: string, admin = false): Promise<boolean> {

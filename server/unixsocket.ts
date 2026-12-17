@@ -3,7 +3,7 @@
 //
 // Why: a test instance that inherited the service's socket variables removed the live service's socket files and bound
 // its own; when it exited, nobody listened on the files any more (the service still held the deleted inodes), and
-// `tailscale serve` got "connection refused" until a restart. Now a second process refuses a live socket, and the service
+// the network node's serve got "connection refused" until a restart. Now a second process refuses a live socket, and the service
 // binds its path again by itself when its file went away or went stale.
 import fs from 'node:fs';
 import net from 'node:net';

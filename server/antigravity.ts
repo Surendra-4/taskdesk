@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { EventEmitter } from 'node:events';
 import type { Readable, Writable } from 'node:stream';
+import { recordRawEvent } from './engines/rawrecord.ts';
 
 /** What Acp needs of the agent's process: a ChildProcess, or a RelayChild (relaychild.ts) when agy runs under the relay. */
 export type AcpChild = EventEmitter & { stdin: Writable | null; stdout: Readable | null; stderr?: Readable | null };
@@ -86,14 +87,65 @@ export function parseUsage(out: string): UsageWindow[] {
  * Antigravity's plan also offers Claude and GPT models (and their own usage group). Taskdesk runs Claude through
  * its own accounts, so the Antigravity provider shows and uses only Google's models and the Gemini limits.
  */
+/**
+ * Antigravity sometimes fails a turn at its very start, before the model ran, and only says so as the turn's last text
+ * ("⚠ agent executor error: generating and executing: serializing trajectory: maxMessageTokens must be positive, got 0",
+ * agy 1.5.21). The turn then ends normally. The same session works at the next try, so the runner tries again at once
+ * instead of leaving the chat with the error. Only these start failures count, never other text of the agent.
+ */
+export const AGY_START_FAILURE = /^⚠\s*agent executor error:.*maxMessageTokens must be positive/i;
+export function agyStartFailure(lastText: string | undefined): string | null {
+  const t = (lastText ?? '').trim();
+  const line = t.slice(t.lastIndexOf('\n') + 1).trim();
+  return AGY_START_FAILURE.test(line) ? line.replace(/^⚠\s*/, '') : null;
+}
+
 export const isGoogleModel = (id: string) => /^gemini-/i.test(id);
 export const googleModels = <T extends { id: string }>(list: T[]): T[] => list.filter((m) => isGoogleModel(m.id));
 export const googleUsage = (list: UsageWindow[]): UsageWindow[] => list.filter((u) => /gemini/i.test(u.group));
 
 /** agy says it has no sign-in. */
 import { GOOGLE_VERIFICATION } from '../web/tourSignIn.ts';
+import { quotaText } from './fallback.ts';
 export { GOOGLE_VERIFICATION };
 export const NOT_SIGNED_IN = /sign in|authentication required|not (logged|signed) in|log in to/i;
+
+/**
+ * Antigravity emits runtime, API, quota and verification failures as an `agent_message_chunk` starting with `⚠ ` and
+ * still resolves `session/prompt` with `stopReason: "end_turn"` instead of a JSON-RPC error. Parses a trailing `⚠ `
+ * failure block out of `text` so the runner handles it as a real turn error / limit / verification hold rather than an
+ * ordinary assistant reply (pure, tested in antigravity.test.ts).
+ */
+export type AgyWarning = {
+  /** Any normal assistant text before the trailing `⚠ ` error block (empty when the whole message was the error). */
+  before: string;
+  /** The failure text without the leading `⚠ ` mark (may span multiple lines, e.g. schema validation details). */
+  message: string;
+  /** How the runner should settle it: quota limit, Google account verification, sign-out, or API/executor error. */
+  kind: 'limit' | 'verification' | 'signed_out' | 'error';
+};
+
+const AGY_GRPC_ERROR = /^[A-Z][A-Z0-9_]{2,}\s*\(code\s+\d{3}\)\s*:/;
+const AGY_RUNTIME_ERROR = /^(?:(?:agent executor error|model error|api error|request failed|internal error|stream error|connection error)\s*:|Error\s+\d{3}\b)/i;
+
+export function parseAgyWarning(text: string | undefined): AgyWarning | null {
+  const t = (text ?? '').trim();
+  if (!t) return null;
+  const idx = t.startsWith('⚠ ') ? 0 : (() => {
+    const pos = t.lastIndexOf('\n⚠ ');
+    return pos >= 0 ? pos + 1 : -1;
+  })();
+  if (idx < 0) return null;
+  const before = idx > 0 ? t.slice(0, idx).trim() : '';
+  const raw = t.slice(idx);
+  const message = raw.slice(2).trim();
+  if (!message) return null;
+  if (quotaText(raw) || quotaText(message)) return { before, message, kind: 'limit' };
+  if (GOOGLE_VERIFICATION.test(message) || /^verification required\b/i.test(message)) return { before, message, kind: 'verification' };
+  if (NOT_SIGNED_IN.test(message) || /^UNAUTHENTICATED\s*\(code\s+\d{3}\)/.test(message)) return { before, message, kind: 'signed_out' };
+  if (AGY_GRPC_ERROR.test(message) || AGY_RUNTIME_ERROR.test(message)) return { before, message, kind: 'error' };
+  return null;
+}
 
 /**
  * stdio → HTTP bridge for the taskdesk MCP server: argv[1] is the endpoint, the task token comes in the env
@@ -188,6 +240,7 @@ export class Acp {
   }
 
   private handle(m: Msg) {
+    if (m.method || m.error) recordRawEvent('acp', m);
     if (m.method) {
       if (m.method === 'session/update') {
         const u = (m.params as { update?: Record<string, unknown> } | undefined)?.update;
@@ -462,6 +515,10 @@ export class Updates {
   restore(text: string) {
     this.text = text + this.text;
   }
+  /** Replace the unflushed text buffer (e.g. stripping a trailing Antigravity `⚠ ` failure block before flushing). */
+  replaceHeld(text: string) {
+    this.text = text;
+  }
 
   /** The thinking so far as one step (before the text or step that follows it). */
   flushThought() {
@@ -529,8 +586,11 @@ export class Updates {
         }
         const name = str(u.name);
         const ev = toolEvent(u, this.servers);
+        // The text before any tool call goes into the chat first, also before a taskdesk tool, which has no row of its
+        // own (toolEvent null): ask_user and report_done read the chat to see whether the agent answered (asks.ts
+        // cardBeforeAnswer, cardWithoutText), and their card belongs after that text.
+        this.flush();
         if (ev) {
-          this.flush();
           const status = str(u.status);
           this.sink.tool(str(u.toolCallId), ev, status === 'completed' || status === 'failed');
         }

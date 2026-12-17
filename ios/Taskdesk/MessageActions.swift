@@ -406,8 +406,9 @@ struct LinkPickerSheet: View {
 // MARK: - Edit queued message & tool input JSON
 
 enum QueuedEdit {
-    /// Extracts the plain text and optional quote from a queued message to put back into the reply box.
-    static func restore(_ raw: String, events: [ChatEvent], eventId: String) -> (text: String, quote: QuoteDrafts.Saved?) {
+    /// Extracts the plain text, the optional quote and the file list (as it stands in the message, or "") from a message to
+    /// put back into the reply box; `AttachmentDraft.restore` makes the list's files tiles.
+    static func restore(_ raw: String, events: [ChatEvent], eventId: String) -> (text: String, quote: QuoteDrafts.Saved?, files: String) {
         let whole = Attachments.split(raw)
         let picked = PickedBlock.split(whole.body)
         let split = Quotes.split(picked.body)
@@ -416,7 +417,8 @@ enum QueuedEdit {
             let src = Quotes.source(events.filter { $0.kind == "user" || $0.kind == "assistant" }, q, reply: eventId)
             return QuoteDrafts.Saved(quote: q, eventId: src?.id ?? "")
         }
-        return (body, saved)
+        let files = raw.range(of: Attachments.marker).map { "\n\n" + raw[$0.lowerBound...] } ?? ""
+        return (body, saved, files)
     }
 }
 

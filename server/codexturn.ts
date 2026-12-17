@@ -19,6 +19,7 @@ import type { ChildProcess } from 'node:child_process';
 import readline from 'node:readline';
 import type { ThreadEvent, ThreadItem } from '@openai/codex-sdk';
 import { sessionHookTrust } from './codexhooks.ts';
+import { recordRawEvent } from './engines/rawrecord.ts';
 
 /** The agent's text as it is written (one piece of an `agent_message` item). */
 export type AgentTextDelta = { type: 'agent_message.delta'; item_id: string; delta: string };
@@ -163,6 +164,7 @@ export class AppServerMapper {
   }
 
   feed(m: Rpc): CodexTurnEvent[] {
+    recordRawEvent('codex', m);
     if (m.method === undefined) {
       // A response (to thread/start, thread/resume or turn/start): the ids the turn works with.
       const thread = (m.result?.thread as { id?: unknown } | undefined)?.id;

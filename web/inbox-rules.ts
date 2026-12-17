@@ -29,6 +29,12 @@ export type InboxMessage = {
   files?: string[];
 };
 
+/** Each edit is a fresh object, including when someone types the same text again. */
+export type ReplyEdit = { text: string; dirty: boolean };
+export function replyAfterSave(current: ReplyEdit, submitted: ReplyEdit, saved: string): ReplyEdit {
+  return current === submitted ? { text: saved, dirty: false } : current;
+}
+
 export type InboxDraft = {
   text: string;
   at: number;
@@ -53,13 +59,15 @@ export type InboxThread = {
   summary?: string;
   messages: InboxMessage[];
   /** List responses only. Full threads have the messages themselves. */
-  searchParticipants?: { from: string; to: string; sent: boolean; received: boolean };
+  searchParticipants?: { from: string; to: string; sent: boolean; received: boolean; hasAttachment?: boolean };
   state: ThreadState;
   draft?: InboxDraft;
   unread?: boolean;
   snoozeUntil?: number;
   /** When Taskdesk last changed it in the real mailbox (server/inbox.ts markMirrored). */
   mirroredAt?: number;
+  /** When the conversation was last brought back into the Inbox on purpose. */
+  backAt?: number;
   updatedAt: number;
   /** The newest message's time (the list's order). */
   lastAt?: number;
@@ -328,22 +336,36 @@ export function focusDm(shown: ShownMessage[], all = false): FoldItem[] {
 /** A Slack conversation that is a whole DM or group DM (its `ext` is the channel alone), not one sub-thread. */
 export const isSlackDm = (channel: string | undefined, ext: string) => channel === "slack" && !String(ext).includes(":");
 
-/** The message a reply in a Slack DM answers: the newest top-level message from the other side (the one the DM view
- *  shows open and marks, `focusDm`), else the newest top-level message. A reply in one of the DM's sub-threads is not
- *  a target: the Send would land in that older thread, folded away out of sight. Pure, tested. */
-export function slackDmTarget<M extends InboxMessage>(messages: M[]): (M & { depth: number }) | undefined {
-  const top = threadOrder(messages).filter((m) => !m.depth) as (M & { depth: number })[];
-  return [...top].reverse().find((m) => !m.fromMe) ?? top.at(-1);
+/** The mail a reply or forward answers: the one named (`msg`), else the newest from someone else, else the newest. To and
+ *  Cc come from it, and the page sends its id, so both name the same message. Pure, tested. */
+export function answeredMessage<M extends InboxMessage>(messages: M[], msg?: string): M | undefined {
+  return messages.find((m) => m.id === msg) ?? [...messages].reverse().find((m) => !m.fromMe) ?? messages.at(-1);
+}
+
+/** What a mail reply sends besides its text: always the id of the message it answers (`of`), since the server would take a
+ *  newer one when the reply goes out; To and Cc only when the person changed them. Pure, tested. */
+export function mailReplyFields(compose: { mode: "reply" | "all" | "forward"; msg?: string; to?: string; cc?: string; edited?: boolean }, of: InboxMessage | undefined) {
+  return { mode: compose.mode, msg: of?.id, ...(compose.edited ? { to: compose.to, cc: compose.cc } : {}) };
+}
+
+/** The message a reply in a Slack DM answers: the one named (`msg`: the one the page showed at Send), else the newest
+ *  top-level message from the other side (the one the DM view shows open and marks, `focusDm`), else the newest
+ *  top-level message. A reply in one of the DM's sub-threads is not a target by itself: the Send would land in that
+ *  older thread, folded away out of sight. Pure, tested. */
+export function slackDmTarget<M extends InboxMessage>(messages: M[], msg?: string): (M & { depth: number }) | undefined {
+  const all = threadOrder(messages) as (M & { depth: number })[];
+  const top = all.filter((m) => !m.depth);
+  return all.find((m) => m.id === msg) ?? [...top].reverse().find((m) => !m.fromMe) ?? top.at(-1);
 }
 
 /** Where an Inbox reply goes in Slack: always a thread reply (Tim, 2026-12-08), never a top-level message. The channel is
  * the first part of the thread's `ext` ("<channel>" or "<channel>:<thread ts>"). A sub-thread or channel conversation
  * (`ext` with a ts) answers in that thread; a whole DM in the thread of the message `slackDmTarget` picks, which is the
  * one the page names ("Reply in the thread of …"). */
-export function slackReplyTarget(t: Pick<InboxThread, "ext" | "messages">): { channel: string; threadTs: string | null } {
+export function slackReplyTarget(t: Pick<InboxThread, "ext" | "messages">, msg?: string): { channel: string; threadTs: string | null } {
   const [channel, extTs] = String(t.ext).split(":");
   if (extTs) return { channel, threadTs: extTs };
-  const m = slackDmTarget(t.messages ?? []);
+  const m = slackDmTarget(t.messages ?? [], msg);
   const threadTs = (m && (m.reply && m.reply !== m.id ? m.reply : m.id)) || null;
   return { channel, threadTs };
 }
@@ -398,4 +420,13 @@ export function readable(t: string): string {
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/** A first message can fail while a different conversation's composer is open. */
+export type FirstMessage = { draft: string; sent: string | null };
+export function firstMessages(state: Map<string, FirstMessage>, action: { id: string; value: FirstMessage | null }) {
+  const next = new Map(state);
+  if (action.value && (action.value.draft || action.value.sent)) next.set(action.id, action.value);
+  else next.delete(action.id);
+  return next;
 }

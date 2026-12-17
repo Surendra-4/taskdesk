@@ -34,6 +34,11 @@ enum ModelNames {
     static func name(_ id: String) -> String? { lock.lock(); defer { lock.unlock() }; return cache[id] }
 }
 
+struct ArchiveCounts: Decodable {
+    var total: Int?
+    var mine: Int?
+}
+
 /// A page of the archive (GET /api/tasks/archive).
 struct ArchivePage: Decodable {
     var tasks: [TaskItem]
@@ -156,6 +161,8 @@ struct TaskItem: Codable, Identifiable, Equatable {
     }
     /// A Bot's work list (web/worklist.ts): its one-off work, Backlog · In progress · Done; the routines are `workflow`.
     var work: [WorkItem]?
+    /// Started from the system health notice ("Fix it", POST /api/system/fix).
+    var systemFix: Bool?
     /// The pages an agent opened in the local browser (`ui` open_local_browser), newest first (LocalBrowser.swift).
     var localBrowserPages: [TaskPreview]?
     /// Legacy key from servers before `localBrowserPages`; kept so older servers still decode.
@@ -461,9 +468,8 @@ struct SpeechSnippet: Decodable, Equatable, Identifiable {
     var id: String { cue }
     var json: [String: Any] { ["cue": cue, "text": text] }
 }
-/// GET /api/profile-picture: `mode` is upload, sso or initials; `sso`: the sign-in account has a picture to use; `from`:
-/// whose it is (GitHub, Google; nil from a server before it).
-struct ProfilePictureState: Decodable, Equatable { var mode: String; var sso: Bool; var from: String? }
+/// GET /api/profile-picture: `mode` is upload or initials.
+struct ProfilePictureState: Decodable, Equatable { var mode: String }
 /// The person's Mac as the server sees it (only what the app shows).
 struct MacPage: Decodable {
     struct Node: Decodable { var name: String; var label: String? }
@@ -490,7 +496,7 @@ struct MacPage: Decodable {
         /// What the computer said in its hello: its caps (`update-channel`: its channel can be switched from here;
         /// `update-now`: Update now from here), its own install's update channel, the step of an update that runs there
         /// (server/computerupdate.ts) and whether a newer version is out (nil: it cannot say).
-        struct Info: Decodable { var caps: [String]?; var channel: String?; var update: UpdateFeed?; var available: Bool? }
+        struct Info: Decodable { var caps: [String]?; var channel: String?; var update: UpdateFeed?; var available: Bool?; var cpuPct: Double? }
         var id: String
         var platform: String?
         var name: String?
@@ -499,9 +505,11 @@ struct MacPage: Decodable {
         var online: Bool?
         var primary: Bool?
         var info: Info?
+        /// Connected since (ms), while it is online.
+        var since: Double?
         /// Its display name (`label` on the wire): the only name shown.
         var displayName: String?
-        enum CodingKeys: String, CodingKey { case id, platform, name, hostName, host, online, primary, info, displayName = "label" }
+        enum CodingKeys: String, CodingKey { case id, platform, name, hostName, host, online, primary, info, since, displayName = "label" }
         var label: String { ComputerName.label(displayName, host, hostName, name) }
         var canSwitchChannel: Bool { online == true && info?.caps?.contains("update-channel") == true }
         var canUpdate: Bool { online == true && info?.caps?.contains("update-now") == true }
@@ -566,6 +574,7 @@ struct ChatEvent: Codable, Identifiable, Equatable {
     var commands: [CommandItem]?
     var offer: Bool?
     var canDismissOffer: Bool { offer == true && (options?.count ?? 0) >= 2 && (commands ?? []).isEmpty }
+    var shellBlocks: [String]?
     /// A small form in the card (ask_user `fields`): values only the person has.
     var fields: [CardFieldItem]?
     /// Server mode: the sign-in page the agent wants signed in to, in the server browser (ask_user `browser`).
@@ -810,6 +819,24 @@ struct MeshShareMade: Decodable { var share: Share; struct Share: Decodable { va
 /// POST /api/mesh/join: the one-time code (valid once, until `expires`).
 struct MeshJoin: Decodable { var code: String; var expires: String }
 
+/// Server health (GET /api/system, server/system.ts; web/api.ts SystemStatus).
+struct SystemStatus: Decodable, Equatable {
+    var free: Double
+    var total: Double
+    var low: Bool
+    var saveError: String?
+    var cpu: Double
+    var cpuAvg: Double
+    var cpuHigh: Bool
+    var memUsed: Double
+    var memTotal: Double
+    var memLow: Bool
+
+    var hasProblem: Bool { low || !(saveError ?? "").isEmpty || memLow || cpuHigh }
+    /// "Disk full: cannot save" never hides.
+    var canHide: Bool { (saveError ?? "").isEmpty }
+}
+
 /// Settings › Environments › Load (GET /api/system/history, server/loadhistory.ts; web/Load.tsx's LoadHistory): the
 /// last 1, 7 or 30 days of one-minute samples as chart buckets, the stats and the verdict.
 struct LoadHistory: Decodable {
@@ -857,6 +884,14 @@ struct PlaceItem: Codable, Hashable, Identifiable {
 
 /// A saved attachment (POST /api/upload).
 struct Upload: Codable { var path: String; var name: String; var size: Int }
+struct SharedSound: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var by: String?
+    var at: Double
+    var mine: Bool?
+    var removable: Bool?
+}
 /// A saved voice recording (POST /api/voice).
 struct VoiceUpload: Codable { var id: String; var seconds: Double }
 
@@ -918,6 +953,11 @@ struct LoginConnector: Codable, Equatable, Identifiable {
     /// Its level (free, approval, never) and the levels it can have today (server/logins.ts `levelOf`).
     var level: String?
     var levels: [String]?
+    /// At "Asks you": its sign-in is sealed to the person's devices; on its way back to "Fills at once" until approved;
+    /// why "Asks you" is not open to it (no device yet) (server/connseal.ts, web/Logins.tsx).
+    var sealed: Bool?
+    var unsealing: Bool?
+    var levelWhy: String?
     var id: String { name }
     var levelNow: String { level ?? (group == "protected" ? "approval" : "free") }
     var levelChoices: [String] { levels ?? ["free", "never"] }
@@ -933,6 +973,14 @@ enum ConnectorLevels {
         case "free": return "Fills at once"
         case "approval": return "Asks you"
         default: return "Never for agents"
+        }
+    }
+    /// What a level means, in its menu (web/Logins.tsx `LEVELS`).
+    static func tip(_ l: String) -> String {
+        switch l {
+        case "free": return "Your agents use it without asking you"
+        case "approval": return "Each chat asks you first, on your phone (face or fingerprint)"
+        default: return "Turned off for agents: no chat gets it"
         }
     }
     /// Toward "Fills at once": agents get it with less asking (the phone asks for Face ID first).
@@ -957,6 +1005,8 @@ struct LoginSecret: Codable, Equatable, Identifiable {
     var check: Check?
     /// false: no check is known for this kind of key (an OAuth client id, a webhook secret).
     var checkable: Bool?
+    /// Its level when the server says it (free, approval, never): a connector's key at another level shows in its row.
+    var level: String? = nil
     struct Check: Codable, Equatable { var ok: Bool?; var at: String; var detail: String? }
     var id: String { "\(service)/\(name)" }
     var label: String { service == "taskdesk" ? name : "\(service) / \(name)" }
@@ -1003,6 +1053,7 @@ struct MeCaps: Codable, Equatable {
 /// What the list needs of a Bot task's `bot`: team, manager and who it asks (the rest is in BotStats).
 struct BotRef: Codable, Equatable {
     var name: String?
+    var face: String?
     var team: [String]?
     var manager: String?
     var notify: String?
@@ -1141,24 +1192,45 @@ struct Pairing: Equatable {
     var port: Int
     var token: String
     /// A server on the Taskdesk network (a `taskdesk://join` code): requests go through the app's own node
-    /// (MeshNet), host and port are only its name there. nil: Tailscale, straight to host:port.
+    /// (MeshNet), host and port are only its name there. nil: the demo (and, in debug builds, the screenshot harness's
+    /// `-demoPair`), straight to host:port.
     var mesh: MeshServer? = nil
     /// The invite link's one-time key, only between the scan and `save()` (then the Keychain until the first start).
     var joinKey: String? = nil
 
-    /// Tailscale: the server itself. The Taskdesk network: the node's proxy on 127.0.0.1 (nil while it is stopped;
-    /// `API.ready()` starts it).
+    /// The Taskdesk network: the node's proxy on 127.0.0.1 (nil while it is stopped; `API.ready()` starts it). The
+    /// demo: its own host, which `DemoURLProtocol` answers.
     var baseURL: URL? {
         if mesh != nil { return MeshNet.current?.baseURL }
         return URL(string: "http://\(host):\(port)")
     }
-    /// Where the phone is paired, for texts ("100.64.0.1:5272", or the network's host).
+    /// Where the phone is paired, for texts (the network's host).
     var label: String { mesh.map { "\($0.controlHost) (Taskdesk network)" } ?? "\(host):\(port)" }
     /// The demo ("Try the demo"): `DemoURLProtocol` answers every call from Demo.swift, nothing leaves the phone.
     var isDemo: Bool { host == Demo.host }
-    /// Paired over Tailscale (not the Taskdesk network, not the demo): the transition banner shows
-    /// (ServerInfo.tailscaleNotice, TailscaleNote). Remove with the Tailscale code (TAS-298).
-    var overTailscale: Bool { mesh == nil && !isDemo }
+    /// A pairing of an older build that went straight to host:port (over Tailscale, which Taskdesk no longer uses):
+    /// it no longer loads, and the pairing screen says to make a phone code (`oldCodeText`).
+    var isOld: Bool { mesh == nil && !isDemo && !Pairing.harness }
+    /// Debug builds: the screenshot and UI test harness pairs with `-demoPair` straight to a local test server.
+    static var harness: Bool {
+        #if DEBUG
+        UserDefaults.standard.string(forKey: "demoPair") != nil
+        #else
+        false
+        #endif
+    }
+    /// What a scanned or pasted old pairing link (`taskdesk://pair?host=…`) and an old saved pairing say.
+    static var oldCodeText: String {
+        tr("This is an old Tailscale code. Taskdesk now connects through the Taskdesk network: make a phone code in Settings › Environments › Taskdesk network on a device that is in already.")
+    }
+    /// A `taskdesk://pair?…` link of older servers (a pairing over Tailscale): no longer accepted (`oldCodeText`).
+    static func isOldCode(_ url: URL) -> Bool { url.scheme == "taskdesk" && url.host == "pair" }
+    /// The current server is an older build's pairing straight to it (`isOld`): the pairing screen says why it shows.
+    /// Once another server is paired it is no longer current (the old entry stays in the list until removed).
+    static var hasOld: Bool {
+        guard !harness, let id = Servers.currentId, let s = Servers.all.first(where: { $0.id == id }) else { return false }
+        return s.mesh == nil && s.host != Demo.host
+    }
 
     private static let service = "dev.taskdesk.mobile"
 
@@ -1173,7 +1245,8 @@ struct Pairing: Equatable {
     /// A saved server's pairing (the switcher).
     static func load(id: String) -> Pairing? {
         guard let s = Servers.all.first(where: { $0.id == id }), let token = readToken(account: id) else { return nil }
-        return Pairing(host: s.mesh?.targetHost ?? s.host, port: s.mesh?.targetPort ?? s.port, token: token, mesh: s.mesh)
+        let p = Pairing(host: s.mesh?.targetHost ?? s.host, port: s.mesh?.targetPort ?? s.port, token: token, mesh: s.mesh)
+        return p.isOld ? nil : p
     }
 
     /// Adds this server to the saved ones (or updates it in its place) and makes it the current one. A new join code
@@ -1188,26 +1261,32 @@ struct Pairing: Equatable {
         Servers.setCurrent(id)
     }
 
-    /// taskdesk://pair?host=100.x.y.z&port=5272&token=… (Tailscale), or
     /// taskdesk://join?control=https://…&target=<name>:5272&key=…&token=… (the Taskdesk network: Settings ›
     /// Taskdesk network › Add a phone; server/routes/mesh.ts), or a computer's join code without `token` (a new
     /// server's setup code, Add a computer): `needsToken`, the phone asks for its token after the join (Store.join,
     /// docs/phone-setup.md "The join with a computer's code").
     static func from(url: URL) -> Pairing? {
-        guard url.scheme == "taskdesk", url.host == "pair" || url.host == "join",
+        guard url.scheme == "taskdesk", url.host == "join",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
         let get = { (k: String) in items.first { $0.name == k }?.value }
         let token = get("token") ?? ""
-        if url.host == "join" {
-            guard let control = get("control"), MeshServer.validControl(control), let target = get("target"), MeshServer.validTarget(target),
-                  let key = get("key"), key.count >= 16 else { return nil }
-            guard token.isEmpty || token.count >= 32 else { return nil }
-            let m = MeshServer(control: control, target: target)
-            return Pairing(host: m.targetHost, port: m.targetPort, token: token, mesh: m, joinKey: key)
-        }
-        guard token.count >= 32, let host = get("host"), isTailnet(host) else { return nil }
+        guard let control = get("control"), MeshServer.validControl(control), let target = get("target"), MeshServer.validTarget(target),
+              let key = get("key"), key.count >= 16 else { return nil }
+        guard token.isEmpty || token.count >= 32 else { return nil }
+        let m = MeshServer(control: control, target: target)
+        return Pairing(host: m.targetHost, port: m.targetPort, token: token, mesh: m, joinKey: key)
+    }
+
+    #if DEBUG
+    /// Debug builds only: the harness's `-demoPair taskdesk://pair?host=…&port=…&token=…` (scripts/ios-shots.sh, UI
+    /// tests) pairs straight with a local test server. Release builds never read it.
+    static func harnessLink(_ url: URL) -> Pairing? {
+        guard isOldCode(url), let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
+        let get = { (k: String) in items.first { $0.name == k }?.value }
+        guard let host = get("host"), !host.isEmpty, let token = get("token"), token.count >= 32 else { return nil }
         return Pairing(host: host, port: Int(get("port") ?? "") ?? 5272, token: token)
     }
+    #endif
 
     /// A computer's invite link (`from` made it without a token): the phone joins the network with it and then asks the
     /// server for its own phone-listener token (`POST /api/mobile/token`, Store.join).
@@ -1220,13 +1299,6 @@ struct Pairing: Equatable {
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
         let has = { (k: String) in !(items.first { $0.name == k }?.value ?? "").isEmpty }
         return has("control") && has("target") && has("key") && !has("token")
-    }
-
-    /// Only Tailscale addresses (100.64.0.0/10) or MagicDNS names: a pairing link cannot point the app at another server.
-    static func isTailnet(_ host: String) -> Bool {
-        if host.hasSuffix(".ts.net") { return true }
-        let p = host.split(separator: ".").compactMap { Int($0) }
-        return p.count == 4 && p[0] == 100 && (64 ... 127).contains(p[1]) && p.allSatisfy { (0 ... 255).contains($0) }
     }
 
     /// The token of one saved server (account = its id).
@@ -1274,10 +1346,7 @@ enum APIError: LocalizedError {
         case .offline:
             // Only after the request waited and tried again for a while (API.perform); the technical detail is in the
             // error log (Settings › Maintenance › Bug reports), not in front of the person.
-            if Pairing.load()?.mesh != nil {
-                return Host.isServer ? tr("The server is not reachable right now. Check your phone's connection.") : tr("Taskdesk is not reachable right now. Check your phone's connection.")
-            }
-            return Host.isServer ? tr("The server is not reachable right now. Is Tailscale on?") : tr("Taskdesk is not reachable right now. Is Tailscale on?")
+            return Host.isServer ? tr("The server is not reachable right now. Check your phone's connection.") : tr("Taskdesk is not reachable right now. Check your phone's connection.")
         case let .mesh(msg): return tr("Cannot connect to the Taskdesk network: {error}", ["error": msg])
         case .viewOnly: return Host.isServer ? tr("Offline: view only. Nothing is sent until the server is reachable again.") : tr("Offline: view only. Nothing is sent until Taskdesk is reachable again.")
         }
@@ -1316,22 +1385,6 @@ struct API {
         return URLSession(configuration: c)
     }
 
-    /// Drops the open connections. Call it each time the app opens on a Tailscale pairing: after the background, or
-    /// after Tailscale reconnected, a kept-alive connection can be dead, and requests on it hang until the timeout.
-    /// (The Taskdesk network needs none: its connections go to the node on 127.0.0.1, which never goes stale.)
-    ///
-    /// The old session is not invalidated at once: a request off the main thread may have read `session` just before
-    /// the swap and still makes its task on it, and a task on an invalidated session throws an Objective-C exception
-    /// that ends the app (a TestFlight crash in `API.send` from `Store.refresh`). Its running requests are cancelled
-    /// (they go out once more on the new session, ConnectionRules), and it is invalidated a minute later, when nothing
-    /// can still use it.
-    @MainActor static func resetConnections() {
-        let old = session
-        session = makeSession()
-        old.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { old.finishTasksAndInvalidate() }
-    }
-
     func request(_ path: String, method: String = "GET", body: [String: Any]? = nil) -> URLRequest? {
         // The Taskdesk network while its node is stopped: a placeholder on loopback, which `fresh` points at the node
         // once it runs (a picture's request is built before `data` starts it).
@@ -1349,7 +1402,7 @@ struct API {
     }
 
     /// The Taskdesk network: starts the app's node when it is stopped (the app came back, a notification button), or
-    /// waits for the start under way (one start for every request). `within`: wait at most so long. Tailscale: nothing.
+    /// waits for the start under way (one start for every request). `within`: wait at most so long. The demo: nothing.
     func ready(within: TimeInterval? = nil) async throws {
         guard let m = pairing.mesh else { return }
         do { _ = try await MeshNet.ensure(m, within: within) } catch {
@@ -1597,14 +1650,27 @@ struct API {
     /// The list without the archive (server/tasklist.ts: slim, gzipped). `etag`: the list the app has; nil `tasks`
     /// means it did not change (a 304 without a body, the usual answer of the 4-second poll).
     func tasks(etag: String? = nil) async throws -> (tasks: [TaskItem]?, etag: String?) {
-        let r = try await exchange("/api/tasks?archived=none", timeout: 10, ifNoneMatch: etag)
+        // `for=phone`: without the fields the app never reads (server tasklist.ts phoneTask), about half the size.
+        let r = try await exchange("/api/tasks?archived=none&for=phone", timeout: 10, ifNoneMatch: etag)
         if r.notModified { return (nil, r.etag ?? etag) }
         return (try Perf.interval("list decode") { try JSONDecoder().decode([TaskItem].self, from: r.data) }, r.etag)
     }
-    /// One page of the archive, newest first (`before`: the last page's `next`; nil `next`: no more).
-    func archive(before: String? = nil) async throws -> ArchivePage {
-        var path = "/api/tasks/archive"
-        if let before, let q = before.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) { path += "?before=\(q)" }
+    func archiveCounts() async throws -> ArchiveCounts {
+        try JSONDecoder().decode(ArchiveCounts.self, from: await send("/api/tasks/archive?counts=1&limit=1", timeout: 15))
+    }
+    /// One page of the archive, newest first (`before`: the last page's `next`; `query`: server-side search).
+    func archive(before: String? = nil, query: String? = nil) async throws -> ArchivePage {
+        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=#?"))
+        let q = query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let bEnc = before?.addingPercentEncoding(withAllowedCharacters: allowed)
+        let qEnc = q.isEmpty ? nil : q.addingPercentEncoding(withAllowedCharacters: allowed)
+        let path: String = if let qEnc {
+            "/api/tasks/archive?q=\(qEnc)" + (bEnc.map { "&before=\($0)" } ?? "")
+        } else if let bEnc {
+            "/api/tasks/archive?before=\(bEnc)"
+        } else {
+            "/api/tasks/archive"
+        }
         return try JSONDecoder().decode(ArchivePage.self, from: await send(path, timeout: 15))
     }
     func events(_ id: String, folded: Bool = false) async throws -> [ChatEvent] {
@@ -1637,6 +1703,22 @@ struct API {
     /// How the list sorts ("list" or "folders"), alone (POST /api/settings/sidebar-sort); the projects as saved.
     func setListSort(_ sort: String) async throws -> ProjectsInfo? {
         try JSONDecoder().decode(ProjectsInfo.self, from: await send("/api/settings/sidebar-sort", method: "POST", body: ["sort": sort], timeout: 15))
+    }
+    struct ProjectChangeResponse: Codable { var sidebar: ProjectsInfo; var id: String? }
+    /// Single-project change (create, edit, remove, move chat): POST /api/projects/change.
+    func changeProject(_ body: [String: Any]) async throws -> ProjectChangeResponse {
+        try JSONDecoder().decode(ProjectChangeResponse.self, from: await send("/api/projects/change", method: "POST", body: body, timeout: 15))
+    }
+    /// Reference text files of a project (GET/POST /api/projects/<id>/files).
+    struct ProjectFile: Codable, Equatable, Identifiable { var id: String; var name: String }
+    func projectFiles(_ id: String) async throws -> [ProjectFile] {
+        try JSONDecoder().decode([ProjectFile].self, from: await send("/api/projects/\(API.pathPart(id))/files", timeout: 15))
+    }
+    func addProjectFile(_ id: String, name: String, text: String) async throws -> [ProjectFile] {
+        try JSONDecoder().decode([ProjectFile].self, from: await send("/api/projects/\(API.pathPart(id))/files", method: "POST", body: ["name": name, "text": text], timeout: 15))
+    }
+    func removeProjectFile(_ id: String, fileId: String) async throws -> [ProjectFile] {
+        try JSONDecoder().decode([ProjectFile].self, from: await send("/api/projects/\(API.pathPart(id))/files", method: "POST", body: ["remove": fileId], timeout: 15))
     }
     /// A project's chats, the archived ones too (the person's own; the same slim shape as the list).
     func projectTasks(_ id: String) async throws -> [TaskItem] {
@@ -1687,6 +1769,16 @@ struct API {
     }
     func setFavorites(_ list: [ModelRows.Pick]) async throws {
         _ = try await send("/api/settings/favorites", method: "POST", body: ["favorites": list.map { ["provider": $0.provider, "model": $0.model] }], timeout: 15)
+    }
+    /// Settings › Keybindings (GET/POST /api/keybindings): read, change one key, or reset all to defaults.
+    func keybindings() async throws -> KeybindingList {
+        try JSONDecoder().decode(KeybindingList.self, from: await send("/api/keybindings", timeout: 15))
+    }
+    func setKeybinding(id: String, keys: String?) async throws -> KeybindingList {
+        try JSONDecoder().decode(KeybindingList.self, from: await send("/api/keybindings", method: "POST", body: ["id": id, "keys": keys ?? NSNull()], timeout: 15))
+    }
+    func resetKeybindings() async throws -> KeybindingList {
+        try JSONDecoder().decode(KeybindingList.self, from: await send("/api/keybindings", method: "POST", body: ["reset": true], timeout: 15))
     }
     /// Other providers (Google Antigravity, OpenAI Codex, OpenRouter, …) and their usage limits (read only).
     func providers() async throws -> [ProviderUsage] {
@@ -1837,6 +1929,38 @@ struct API {
             throw APIError.http(code, msg)
         }
         return try JSONDecoder().decode(Upload.self, from: data2)
+    }
+    /// Shared sounds for Settings › Notifications › Sound (server/routes/sounds.ts).
+    func sounds() async throws -> [SharedSound] {
+        try JSONDecoder().decode([SharedSound].self, from: await send("/api/sounds", timeout: 10))
+    }
+    func addSound(_ data: Data, name: String) async throws -> SharedSound {
+        let q = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+?#"))) ?? "sound"
+        if API.viewOnly { throw APIError.viewOnly }
+        let (data2, resp) = try await perform({
+            guard var r = request("/api/sounds?name=\(q)", method: "POST") else { return nil }
+            r.timeoutInterval = 30
+            r.setValue("application/octet-stream", forHTTPHeaderField: "content-type")
+            return r
+        }, key: API.newKey(), keyedAlways: true, timeout: 30) { try await API.session.upload(for: $0, from: data) }
+        let code = resp.statusCode
+        guard (200 ..< 300).contains(code) else {
+            let msg = (try? JSONSerialization.jsonObject(with: data2) as? [String: Any])?["error"] as? String ?? ""
+            ErrorLog.add("POST /api/sounds: \(code) \(msg)")
+            throw APIError.http(code, msg)
+        }
+        var s = try JSONDecoder().decode(SharedSound.self, from: data2)
+        s.mine = true
+        s.removable = true
+        return s
+    }
+    func soundBytes(_ id: String) async throws -> Data {
+        let q = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return try await send("/api/sounds/\(q)", timeout: 20)
+    }
+    func removeSound(_ id: String) async throws {
+        let q = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        _ = try await send("/api/sounds/\(q)", method: "DELETE", timeout: 15)
     }
     // Settings › Maintenance: the version (both modes) and, on a server, its updates (routes/update.ts).
     func version() async throws -> VersionInfo { try JSONDecoder().decode(VersionInfo.self, from: await send("/api/version", timeout: 10)) }
@@ -1998,9 +2122,9 @@ struct API {
     func profilePicture() async throws -> ProfilePictureState {
         try JSONDecoder().decode(ProfilePictureState.self, from: await send("/api/profile-picture", timeout: 15))
     }
-    /// Uploads the person's own picture (a JPEG, a few hundred KB at most) or goes back to the sign-in account's (`sso`).
-    func setProfilePicture(jpeg: Data? = nil, sso: Bool = false) async throws -> ProfilePictureState {
-        let body: [String: Any] = sso ? ["mode": "sso"] : ["data": (jpeg ?? Data()).base64EncodedString()]
+    /// Uploads the person's own picture (a JPEG, a few hundred KB at most).
+    func setProfilePicture(jpeg: Data) async throws -> ProfilePictureState {
+        let body: [String: Any] = ["data": jpeg.base64EncodedString()]
         return try JSONDecoder().decode(ProfilePictureState.self, from: await send("/api/profile-picture", method: "POST", body: body, timeout: 30))
     }
 
@@ -2030,11 +2154,20 @@ struct API {
     }
     /// `kind`: "desktop" (a code to paste into the desktop app) or "phone" (a QR code another phone app scans).
     func meshJoin(_ kind: String) async throws -> MeshJoin { try JSONDecoder().decode(MeshJoin.self, from: await send("/api/mesh/join", method: "POST", body: ["kind": kind], timeout: 20)) }
+    /// Server health (GET /api/system): disk, memory and CPU warning status.
+    func system() async throws -> SystemStatus {
+        try JSONDecoder().decode(SystemStatus.self, from: await send("/api/system", timeout: 10))
+    }
+    /// Starts or opens the agent chat that frees up disk, memory or CPU (POST /api/system/fix).
+    func fixSystem() async throws -> TaskItem {
+        try JSONDecoder().decode(TaskItem.self, from: await send("/api/system/fix", method: "POST", body: [:], timeout: 20))
+    }
     /// Settings › Environments › Load: `machine` "computer" for the paired computer's history.
     func loadHistory(days: Int, computer: Bool) async throws -> LoadHistory {
         try JSONDecoder().decode(LoadHistory.self, from: await send("/api/system/history?days=\(days)\(computer ? "&machine=computer" : "")", timeout: 20))
     }
     func meshRemove(_ id: String) async throws { _ = try await send("/api/mesh/devices/\(id)", method: "DELETE", timeout: 20) }
+    func meshRename(_ id: String, name: String) async throws { _ = try await send("/api/mesh/devices/\(id)/rename", method: "POST", body: ["name": name], timeout: 20) }
     /// Settings › Environments › Shared links: the share links the person sees (GET /api/mesh/shares, server/meshshare.ts).
     func meshShares() async throws -> [MeshShareItem] {
         struct R: Decodable { var shares: [MeshShareItem] }
@@ -2059,16 +2192,57 @@ struct API {
         _ = try await send("/api/tasks/\(id)/\(name)", method: "POST", body: body)
     }
 
+    struct StackSnapshot: Decodable, Equatable {
+        var id: String?
+        var title: String?
+        var cards: [StackCard]
+        var closed: String?
+    }
+
+    struct StackActionReply: Decodable {
+        var ok: Bool?
+        var error: String?
+        var kind: String?
+        var card: StackCard?
+        var stack: StackSnapshot?
+    }
+
+    /// Decision stack action (`stack-pick`, `stack-undo`, `stack-ask`, `stack-close`): parses the authoritative `card`
+    /// and `stack` snapshot on both 200 and 409 so a stale client self-heals immediately instead of bouncing.
+    func stackAction(_ id: String, _ name: String, body: [String: Any] = [:], key: String? = nil) async throws -> (status: Int, reply: StackActionReply) {
+        let path = "/api/tasks/\(id)/\(name)"
+        if API.viewOnly, !direct, !API.decidesHere(path) { throw APIError.viewOnly }
+        let (data, http) = try await perform({
+            request(path, method: "POST", body: body)
+        }, key: key, keyedAlways: key != nil) { try await API.session.data(for: $0) }
+        let code = http.statusCode
+        if (200 ..< 300).contains(code) || code == 409 {
+            let decoded = (try? JSONDecoder().decode(StackActionReply.self, from: data)) ?? {
+                let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+                return StackActionReply(ok: (200 ..< 300).contains(code), error: msg)
+            }()
+            return (code, decoded)
+        }
+        let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? ""
+        ErrorLog.add("POST \(API.logPath(path)): \(code) \(msg)")
+        throw APIError.http(code, msg)
+    }
+
     /// `voice`: a recording as the task (`prompt` may be empty then; the title says "Voice message" until the transcript is in).
     /// `id`: picked by the app; it is also the send's Idempotency-Key (`newTaskKey`), so the same new task sent again (a
     /// try whose answer was lost, Open New task after "Not started", the voice outbox) never starts a second task.
     /// `provider`/`model`: the model picked on New task (none: the default model; "auto": Automatic); `traits` its
     /// options (reasoning, speed, …), not for an incognito task.
     func newTask(prompt: String, cwd: String, place: String? = nil, id: String? = nil, incognito: Bool = false, voice: String? = nil, voiceText: Bool = false,
-                 provider: String? = nil, model: String? = nil, traits: ModelOptions.Traits? = nil, projectId: String? = nil) async throws -> TaskItem {
+                 provider: String? = nil, model: String? = nil, traits: ModelOptions.Traits? = nil, projectId: String? = nil,
+                 repeatCron: String? = nil, tz: String? = nil) async throws -> TaskItem {
         var body: [String: Any] = ["prompt": prompt, "cwd": cwd]
         // In a project: the project's folder replaces Automatic (server routes/tasks.ts); an incognito task has none.
         if let projectId, !incognito { body["projectId"] = projectId }
+        if let repeatCron, !repeatCron.isEmpty, !incognito, voice == nil {
+            body.merge(["repeat": ["cron": repeatCron]]) { _, b in b }
+            if let tz, !tz.isEmpty { body["tz"] = tz }
+        }
         if let provider, !provider.isEmpty { body["provider"] = provider }
         if let model, !model.isEmpty { body["model"] = model }
         if let traits, !traits.isEmpty, !incognito { body["traits"] = traits.mapValues { v -> Any in v.string ?? v.isOn } }
@@ -2078,6 +2252,12 @@ struct API {
         if let place, !incognito { body["place"] = place }
         if let id { body["id"] = id }
         return try JSONDecoder().decode(TaskItem.self, from: await send("/api/tasks", method: "POST", body: body, key: id.map(API.newTaskKey)))
+    }
+
+    func subfolders(_ dir: String) async throws -> [String] {
+        struct Response: Decodable { let folders: [String] }
+        let query = dir.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        return try JSONDecoder().decode(Response.self, from: await send("/api/folders/sub?dir=\(query)")).folders
     }
 
     /// A new task's Idempotency-Key: from its id, the same on every try and after the app started again.

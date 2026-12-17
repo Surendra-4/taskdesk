@@ -409,6 +409,8 @@ export function Onboarding({
     else foot = { back: backFn, skip: { onClick: skip } };
   } else if (at === 'computer') foot = { back: backFn, primary: { label: (cu ?? true) ? tr('Yes, continue') : tr('Continue'), onClick: () => pickComputer(cu ?? true) } };
   else if (at === 'access') foot = { back: backFn, skip: { onClick: skip, tip: tr('Skip: not now. Turn it on later in Settings › Your computer (S)') }, primary: { label: tr('Continue'), onClick: next } };
+  // The launch screen draws its own buttons (Ready); its foot only gives ← Back, none once the setup chat is starting.
+  else if (at === 'intro') foot = { back: launching ? undefined : backFn };
 
   // Every key belongs to the tour while it is open: nothing reaches the app behind it. The server screens have their
   // own handler (web/ServerWizard.tsx); here only Esc (Finish later) for them.
@@ -591,7 +593,7 @@ export function Onboarding({
         </WizardScreen>
       )}
 
-      {at === 'intro' && <Ready first={first} ready={!firstRun || ready} launching={launching} onStart={launch} onLater={() => finish('none')} />}
+      {at === 'intro' && <Ready first={first} ready={!firstRun || ready} launching={launching} onStart={launch} onLater={() => finish('none')} onBack={backFn} />}
       {at === END && (
         <div className="tour-body">
           <Shimmer>{tr('Finishing setup…')}</Shimmer>
@@ -640,7 +642,7 @@ function Check({ label, detail }: { label: string; detail: string }) {
 }
 
 /** The launch screen: the agent says hello, the topics of the setup chat pop in, and ↵ starts that chat. */
-function Ready({ first, ready, launching, onStart, onLater }: { first: string; ready: boolean; launching: boolean; onStart: () => void; onLater: () => void }) {
+function Ready({ first, ready, launching, onStart, onLater, onBack }: { first: string; ready: boolean; launching: boolean; onStart: () => void; onLater: () => void; onBack?: () => void }) {
   const tr = useT();
   const tn = useTN();
   // The agent "types" for a moment, then its line shows.
@@ -687,6 +689,11 @@ function Ready({ first, ready, launching, onStart, onLater }: { first: string; r
           <p className="tour-lede">{tr('Connect a model first: then your agent finishes the setup with you. The checklist (⇧S) has every step until then.')}</p>
         )}
         <div className="tour-cta">
+          {onBack && !launching && (
+            <Button variant="ghost" kbd="←" onClick={onBack} tip={tr('Back (←)')}>
+              {tr('Back')}
+            </Button>
+          )}
           <Button variant="primary" className="ready-go" kbd="↵" onClick={onStart} disabled={launching}>
             {ready ? tr('Start setup with my agent') : tr('Look around')}
           </Button>

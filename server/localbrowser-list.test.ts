@@ -33,9 +33,9 @@ test('addLocalBrowserPage: newest first, one per address, keeps the old label, a
 test('ui open_artifact keeps the page on the task; other actions do not', async () => {
   const t = store.createTask({ prompt: 'x', cwd: dir, model: 'opus' });
   const ui = taskdeskTools(t.id, () => ({ ask: null, done: null }) as never).find((x) => x.name === 'ui')!;
-  await ui.handler({ action: 'open_artifact', url: 'https://host.tailXXXX.ts.net:5701/', label: 'Pricing' });
+  await ui.handler({ action: 'open_artifact', url: 'https://host.example.com:5701/', label: 'Pricing' });
   await ui.handler({ action: 'open_browser', url: 'https://example.com/' });
-  assert.deepEqual(store.getTask(t.id)!.localBrowserPages?.map((p) => [p.url, p.label]), [['https://host.tailXXXX.ts.net:5701/', 'Pricing']]);
+  assert.deepEqual(store.getTask(t.id)!.localBrowserPages?.map((p) => [p.url, p.label]), [['https://host.example.com:5701/', 'Pricing']]);
 });
 
 test('a file preview keeps its absolute path for the phone apps (#1413)', async () => {
@@ -62,7 +62,7 @@ test('sourcePath: file:// off and decoded, relative from the task folder', async
 
 test('localBrowserName and localBrowserAgo', () => {
   assert.equal(localBrowserName({ url: 'https://x', label: ' Pricing ' }), 'Pricing');
-  assert.equal(localBrowserName({ url: 'https://host.tailXXXX.ts.net:5701/ui/', label: '' }), 'host:5701/ui/');
+  assert.equal(localBrowserName({ url: 'https://host.example.com:5701/ui/', label: '' }), 'host:5701/ui/');
   assert.equal(localBrowserName({ url: 'not a url', label: '' }), 'not a url');
   assert.equal(localBrowserName({ url: 'http://127.0.0.1:5173/', label: '' }), '127.0.0.1:5173');
   assert.equal(localBrowserName({ url: 'http://192.168.1.20:3000/app', label: '' }), '192.168.1.20:3000/app');
@@ -76,25 +76,28 @@ test('localBrowserName and localBrowserAgo', () => {
 });
 
 test('localBrowserFailure: a page whose server is gone says so; restartAsk names the page', () => {
-  assert.equal(localBrowserFailure('https://host.tailXXXX.ts.net:5774/#/x', 'ERR_CONNECTION_REFUSED'), 'stopped');
-  assert.equal(localBrowserFailure('https://host.tailXXXX.ts.net:5774/#/x', 'HTTP_502'), 'stopped');
-  assert.equal(localBrowserFailure('https://host.tailXXXX.ts.net:5774/#/x', 'HTTP_503'), 'stopped');
-  assert.equal(localBrowserFailure('https://host.tailXXXX.ts.net:5774/#/x', 'HTTP_504'), 'stopped');
+  assert.equal(localBrowserFailure('https://host.example.com:5774/#/x', 'ERR_CONNECTION_REFUSED'), 'stopped');
+  assert.equal(localBrowserFailure('https://host.example.com:5774/#/x', 'HTTP_502'), 'stopped');
+  assert.equal(localBrowserFailure('https://host.example.com:5774/#/x', 'HTTP_503'), 'stopped');
+  assert.equal(localBrowserFailure('https://host.example.com:5774/#/x', 'HTTP_504'), 'stopped');
   assert.equal(localBrowserFailure('http://localhost:5173/', 'ERR_CONNECTION_REFUSED'), 'local');
   assert.equal(localBrowserFailure('http://[::1]:5173/', 'ERR_CONNECTION_REFUSED'), 'local');
   assert.equal(localBrowserFailure('http://LOCALHOST:5173/', 'ERR_CONNECTION_REFUSED'), 'local');
   assert.equal(localBrowserFailure('http://0.0.0.0:5173/', 'ERR_CONNECTION_REFUSED'), 'local');
-  assert.equal(localBrowserFailure('https://host.tailXXXX.ts.net:5774/', 'ERR_NAME_NOT_RESOLVED'), 'other');
-  const ask = restartAsk({ url: 'https://host.tailXXXX.ts.net:5774/', label: 'AI models demo' });
-  assert.match(ask, /"AI models demo" \(https:\/\/host\.tailXXXX\.ts\.net:5774\/\)/);
+  assert.equal(localBrowserFailure('https://host.example.com:5774/', 'ERR_NAME_NOT_RESOLVED'), 'other');
+  assert.equal(localBrowserFailure('http://0123456789abcdef.share.localhost:38649/', 'HTTP_502', true), 'other');
+  const ask = restartAsk({ url: 'https://host.example.com:5774/', label: 'AI models demo' });
+  assert.match(ask, /"AI models demo" \(https:\/\/host\.example\.com:5774\/\)/);
   assert.match(ask, /start its server again/);
+  const askErr = restartAsk({ url: 'taskdesk://netshare/0123456789abcdef', label: 'Demo', detail: 'HPE_INVALID_CONTENT_LENGTH' });
+  assert.match(askErr, /did not load: HPE_INVALID_CONTENT_LENGTH/);
 });
 
 test('localBrowserAddress: host and port for web pages, empty for task files', () => {
-  assert.equal(localBrowserAddress('https://host.tailXXXX.ts.net:5774/#/models'), 'host.tailxxxx.ts.net:5774');
+  assert.equal(localBrowserAddress('https://host.example.com:5774/#/models'), 'host.example.com:5774');
   assert.equal(localBrowserAddress('http://localhost:5173/app'), 'localhost:5173');
   assert.equal(localBrowserAddress('https://example.com/docs'), 'example.com');
-  assert.equal(localBrowserAddress('https://host.tailXXXX.ts.net/local-browser/abc/index.html'), '');
+  assert.equal(localBrowserAddress('https://host.example.com/local-browser/abc/index.html'), '');
   assert.equal(localBrowserAddress('/local-browser/abc/index.html'), '');
   assert.equal(localBrowserAddress('not a url'), '');
 });

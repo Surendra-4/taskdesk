@@ -35,6 +35,7 @@ jobs:
       mac_cua: ${{ steps.files.outputs.mac_cua }}
       native: ${{ steps.files.outputs.native }}
       win_import: ${{ steps.files.outputs.win_import }}
+      chat_e2e: ${{ steps.files.outputs.chat_e2e }}
       check_shards: ${{ steps.files.outputs.check_shards }}
       server_shards: ${{ steps.files.outputs.server_shards }}
     steps:
@@ -52,6 +53,8 @@ jobs:
           NATIVE: '^(native/|electron/allowpanel\.cases\.json$|\.github/workflows/ci\.yml$)'
           # Import from your computer on a Windows PC: the PowerShell scripts and what turns their answer into the kit's.
           WIN_IMPORT: '^(server/ps/|server/computerimport|server/winfile|kit/lib/(wincomputer|memstore|memory-io)\.|electron/computeragent\.cjs$|\.github/workflows/ci\.yml$)'
+          # Web-UI chat e2e (scripts/chat-e2e.mjs): web, server, shared contracts or the chat test scripts.
+          CHAT_E2E: '^(web/|server/|shared/|scripts/(chat-|headless)|package\.json$|pnpm-lock\.yaml$|\.nvmrc$|\.github/workflows/ci\.yml$)'
         run: |
           # A merge-queue fast-forward onto master already passed `CI passed` on this exact commit SHA in merge_group:
           # skip the redundant third run of the core jobs while still letting post-merge macOS jobs (`native`, `mac-cua`)
@@ -65,13 +68,22 @@ jobs:
             fi
           fi
           echo "core=$core" >> "$GITHUB_OUTPUT"
-          FULL_CHECK='["1/4","2/4","3/4","4/4"]'
-          FULL_SERVER='["1/3","2/3","3/3"]'
+          if [ "${{ vars.RUNNERS }}" = github ]; then
+            # GitHub's free public pool caps concurrent jobs at 20 across the organization while merge_group builds up to
+            # 4 entries in parallel alongside PRs: 2+2 test shards (5 parallel core VMs per merge_group instead of 9) fit
+            # within the 20-runner cap without multi-minute runner queue stalls. Depot's 8-CPU pool keeps 4+3 shards.
+            FULL_CHECK='["1/2","2/2"]'
+            FULL_SERVER='["1/2","2/2"]'
+          else
+            FULL_CHECK='["1/4","2/4","3/4","4/4"]'
+            FULL_SERVER='["1/3","2/3","3/3"]'
+          fi
           SINGLE='["1/1"]'
           if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! files="$(gh api "repos/$GITHUB_REPOSITORY/compare/${BEFORE}...${AFTER}" --jq '.files[] | .filename, (.previous_filename // empty)' 2>/dev/null)"; then
             echo "mac_cua=true" >> "$GITHUB_OUTPUT"
             echo "native=true" >> "$GITHUB_OUTPUT"
             echo "win_import=true" >> "$GITHUB_OUTPUT"
+            echo "chat_e2e=true" >> "$GITHUB_OUTPUT"
             echo "check_shards=$FULL_CHECK" >> "$GITHUB_OUTPUT"
             echo "server_shards=$FULL_SERVER" >> "$GITHUB_OUTPUT"
             exit 0
@@ -94,6 +106,11 @@ jobs:
           else
             echo "win_import=false" >> "$GITHUB_OUTPUT"
           fi
+          if [ "$EVENT" != pull_request ] || [ "$file_count" -ge 300 ] || printf '%s\n' "$files" | grep -qE "$CHAT_E2E"; then
+            echo "chat_e2e=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "chat_e2e=false" >> "$GITHUB_OUTPUT"
+          fi
           # Full-suite runs (merge_group, push, or PRs touching global files / >=300 files) shard across runners;
           # normal targeted PRs stay on 1 runner each so concurrent PRs never saturate the 20-runner free pool.
           if [ "$EVENT" != pull_request ] || [ "$file_count" -ge 300 ] || printf '%s\n' "$files" | grep -qE "$GLOBAL_FILES"; then
@@ -115,13 +132,20 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # PRs need commit history for parity.mjs (`git log base..HEAD` for Parity-check trailers); merge_group/push only need HEAD + base commit.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          # Full history for parity.mjs (`git log base..HEAD` for Parity-check trailers) and gitleaks (`--log-opts=HEAD`),
+          # so gitleaks runs here instead of queuing a separate Ubuntu VM on every PR and merge_group run.
+          fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - name: Secret scan (gitleaks)
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner -v --log-opts=HEAD .
       - run: pnpm install --frozen-lockfile
       - name: Fetch base commit
         env:
@@ -343,21 +367,38 @@ jobs:
       - name: PowerShell scripts, both shells
         run: node --test server/computerimport-ps.test.ts
 
-  secrets:
-    name: Secret scan
+  chat-e2e:
+    name: Chat Web UI e2e
     needs: changes
-    if: github.event_name != 'push' || needs.changes.outputs.core == 'true'
-    runs-on: ${{ vars.RUNNERS != 'github' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'depot-ubuntu-24.04' || 'ubuntu-24.04' }}
+    if: (github.event_name != 'push' || needs.changes.outputs.core == 'true') && needs.changes.outputs.chat_e2e == 'true'
+    # GitHub's ubuntu-24.04 runner ships google-chrome preinstalled (scripts/headless.mjs).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          fetch-depth: 0
-      - name: gitleaks
-        env:
-          GITLEAKS_VERSION: 8.30.1
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Run chat scenarios in headless Chrome
         run: |
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar xz gitleaks
-          ./gitleaks git --redact --no-banner -v --log-opts=HEAD .
+          set +e
+          node scripts/chat-e2e.mjs --out chat-e2e-out
+          code=$?
+          [ -f chat-e2e-out/report.md ] && cat chat-e2e-out/report.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: chat-e2e-shots
+          path: chat-e2e-out/
+          retention-days: 14
+          if-no-files-found: ignore
 
   # The one required check of this file: it passes when every blocking job above passed (or was skipped on purpose).
   # Post-merge macOS jobs (`native`, `mac-cua`) run on master only and stay out of `needs` so macOS runner queues never
@@ -365,7 +406,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [changes, lint-build, check, server, secrets, win-import]
+    needs: [changes, lint-build, check, server, win-import, chat-e2e]
     runs-on: ${{ vars.RUNNERS != 'github' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'depot-ubuntu-24.04' || 'ubuntu-24.04' }}
     timeout-minutes: 2
     steps:

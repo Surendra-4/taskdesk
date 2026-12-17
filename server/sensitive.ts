@@ -1,4 +1,4 @@
-// Sensitive sites in the server browser: production dashboards (DNS, servers, payments, phone numbers, the tailnet,
+// Sensitive sites in the server browser: production dashboards (DNS, servers, payments, phone numbers, VPN admin,
 // Google admin, mail, and what an admin adds, e.g. the product's own admin) never stay signed in. The agent signs in with `login_fill` (or the
 // person in the live view), works, and afterwards Taskdesk wipes the site's cookies and storage: at the end of a
 // turn, after 30 minutes without an open tab on the site, and once at startup. Never while a tab on the site is open
@@ -111,8 +111,9 @@ export function saveSensitive(change: { sites?: string[] }, env: NodeJS.ProcessE
   }
   const file = sensitiveFile(env);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file + '.tmp', JSON.stringify(conf, null, 2), { mode: 0o600 });
-  fs.renameSync(file + '.tmp', file);
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(conf, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, file);
   return conf;
 }
 
@@ -180,7 +181,11 @@ export function planWipe(a: { cookies: Cookie[]; tabs: string[]; held?: string[]
     a.noTabSince.delete(site);
     // The site's own origins always, plus every host that had a cookie or storage on it.
     const hosts = new Set([site, `www.${site}`, ...e.hosts]);
-    plan.wipe.push({ site, cookies: e.cookies, origins: [...hosts].filter((h) => !h.startsWith('www.www.')).map((h) => `https://${h}`) });
+    plan.wipe.push({
+      site,
+      cookies: e.cookies,
+      origins: [...hosts].filter((h) => !h.startsWith('www.www.')).flatMap((h) => [`https://${h}`, `http://${h}`]),
+    });
   }
   return plan;
 }

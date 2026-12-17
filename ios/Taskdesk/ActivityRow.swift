@@ -63,12 +63,17 @@ enum Activities {
 /// Strictly one line when folded; if clipped by the viewport, a chevron expands the full text.
 struct ActivityRow: View {
     let event: ChatEvent
+    var details = false
     @State private var open = false
     @State private var renderedWidth: CGFloat = 0
     @State private var naturalWidth: CGFloat = 0
 
     private var overflows: Bool { naturalWidth > renderedWidth + 1 && renderedWidth > 0 }
-    private var expandable: Bool { overflows || open }
+    private var summaryKey: String? {
+        guard !details, case .activity(let item) = event.item else { return nil }
+        return item.summaryKey
+    }
+    private var expandable: Bool { !details && summaryKey == nil && (overflows || open) }
 
     private var time: String {
         Calendar.current.isDateInToday(event.date) ? event.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale)) : event.date.formatted(.dateTime.day().month(.abbreviated).hour().minute().locale(L10n.shared.locale))
@@ -91,10 +96,35 @@ struct ActivityRow: View {
     }
 
     var body: some View {
+        if let key = summaryKey {
+            VStack(alignment: .leading, spacing: 4) {
+                Button { withAnimation(.snappy) { open.toggle() } } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: Activities.symbol(Activities.icon(event))).font(.footnote)
+                        Text(tr(key)).font(.body).lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(Palette.inkFaint)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if open {
+                    fullRow.padding(.leading, 22)
+                }
+            }
+        } else {
+            fullRow
+        }
+    }
+
+    @ViewBuilder private var fullRow: some View {
         let textView = Text(line)
             .font(.body)
             .foregroundStyle(Palette.inkFaint)
-            .lineLimit(open ? nil : 1)
+            .lineLimit(open || details ? nil : 1)
             .truncationMode(.tail)
             .multilineTextAlignment(.leading)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { w in

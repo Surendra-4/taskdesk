@@ -1,11 +1,12 @@
 // Settings › Team (admins of a shared server): who is on this server, adding a person, their invite link, their role
 // and removing them.
 //
-// Add person (the button next to the title) opens one row at the top of the list: name, Member or Admin, on a
-// Tailscale server their login, and Add. The service cannot create Linux users (it never gets root), so the click leaves
+// Add person (the button next to the title) opens one row at the top of the list: name, Member or Admin, and Add. People
+// join by code over the server's Taskdesk network (TAS-298): a server without the network cannot add anyone yet and
+// says so. The service cannot create Linux users (it never gets root), so the click leaves
 // a request that a root unit carries out in seconds, without a restart (server/addperson.ts,
 // scripts/server/people-request.sh). The new person shows at once, with the step root is at (Creating account, Setting
-// up connectors, Making invite link); then, on a Taskdesk network server, "Copy invite link" and the time it is still
+// up connectors, Making invite link); then "Copy invite link" and the time it is still
 // valid (30 minutes), and "New link" once it ran out. "Invited" stands for the role until they joined (first sign-in or
 // first device).
 //
@@ -32,7 +33,6 @@ export function PeoplePage({ flash }: { flash: (text: string) => void }) {
   // The add row at the top of the list (Add person opens it).
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
-  const [login, setLogin] = useState("");
   const [admin, setAdmin] = useState(false);
   const [sending, setSending] = useState(false);
   // The row whose Remove waits for its confirm (inline, in the row: no dialog), and a role change or removal running.
@@ -91,18 +91,17 @@ export function PeoplePage({ flash }: { flash: (text: string) => void }) {
   const st = data?.status;
   const mesh = !!data?.mesh;
   const installed = !!data && st?.installed !== false;
-  const canAdd = installed && name.trim() !== "" && (mesh || login.trim() !== "") && !sending;
+  const canAdd = installed && mesh && name.trim() !== "" && !sending;
   const closeAdd = () => {
     setAdding(false);
     setName("");
-    setLogin("");
     setAdmin(false);
   };
   const add = async () => {
     setError("");
     setSending(true);
     try {
-      await api.addPerson({ name, ...(mesh ? {} : { login }), admin });
+      await api.addPerson({ name, admin });
       closeAdd();
       load();
     } catch (e) {
@@ -195,7 +194,7 @@ export function PeoplePage({ flash }: { flash: (text: string) => void }) {
   return (
     <>
       <SetTitle title={tr("Team")} sub={tr("Everyone who can sign in to this server. Each person has their own chats, keys and connectors.")}>
-        <Button variant="primary" size="sm" onClick={() => (adding ? closeAdd() : setAdding(true))} disabled={!installed} aria-expanded={adding}>
+        <Button variant="primary" size="sm" onClick={() => (adding ? closeAdd() : setAdding(true))} disabled={!installed || !mesh} aria-expanded={adding}>
           {tr("Add person")}
         </Button>
       </SetTitle>
@@ -203,6 +202,11 @@ export function PeoplePage({ flash }: { flash: (text: string) => void }) {
       {data && st?.installed === false && (
         <Notice tone="warn" inline className="mrow">
           {tr("This server cannot add people from the app yet. An admin runs scripts/install-server.sh once, with TASKDESK_MULTIPLAYER=1.")}
+        </Notice>
+      )}
+      {data && st?.installed !== false && !mesh && (
+        <Notice tone="warn" inline className="mrow">
+          {tr("Set up the Taskdesk network on this server first: people join it with a code.")}
         </Notice>
       )}
       {failed && (
@@ -221,9 +225,6 @@ export function PeoplePage({ flash }: { flash: (text: string) => void }) {
         {adding && (
           <div className="mrow set-row person-add" role="group" aria-label={tr("Add person")} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), closeAdd())}>
             <Input className="set-input person-add-name" value={name} onChange={(e) => setName(e.target.value)} disabled={sending} spellCheck={false} maxLength={40} placeholder={tr("Name")} aria-label={tr("Name")} autoFocus onKeyDown={(e) => e.key === "Enter" && canAdd && void add()} />
-            {!mesh && (
-              <Input className="set-input person-add-login" value={login} onChange={(e) => setLogin(e.target.value)} disabled={sending} spellCheck={false} placeholder="name@example.com" /* i18n-ignore */ aria-label={tr("Tailscale login")} onKeyDown={(e) => e.key === "Enter" && canAdd && void add()} />
-            )}
             <Select value={admin ? "admin" : "member"} options={[{ value: "member", label: tr("Member") }, { value: "admin", label: tr("Admin") }]} onChange={(v) => setAdmin(v === "admin")} ariaLabel={tr("Role")} tip={tr("An admin may add people, manage accounts and see other people's chats")} disabled={sending} />
             <Button variant="primary" size="sm" disabled={!canAdd} busy={sending} onClick={() => void add()}>
               {tr("Add")}
@@ -235,7 +236,7 @@ export function PeoplePage({ flash }: { flash: (text: string) => void }) {
           const self = p.id === data.me;
           return (
             <Fragment key={p.id}>
-              <SetRow label={<span className="row-person"><Avatar person={p.id} size={20} /> {p.name}</span>} tip={mesh || !p.login ? undefined : p.login}>
+              <SetRow label={<span className="row-person"><Avatar person={p.id} size={20} /> {p.name}</span>}>
                 <span className="person-acts">
                   {acts(p)}
                   {self || p.setup ? <span className="person-acts-gap" aria-hidden /> : <RowMenu menu label={p.name} items={menu(p)} />}

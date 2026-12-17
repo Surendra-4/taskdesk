@@ -287,3 +287,44 @@ test('the Now line of a step is in present tense with its key, so each app trans
   assert.deepEqual(store.getTask(t.id)?.now, { text: 'Running a command', key: 'Running a command' });
   assert.equal(store.getTask(t.id)?.plan ?? null, null);
 });
+
+test('a chat file that is mostly patches is written again as its events and reads the same', () => {
+  const t = store.createTask({ prompt: 'p', cwd: dir, model: 'm' });
+  store.addEvent(t.id, { kind: 'assistant', text: 'hello' });
+  const ask = store.addEvent(t.id, { ...card, freshSession: 'old' } as never);
+  const tool = store.addEvent(t.id, { kind: 'tool', name: 'Bash', summary: 'ls', input: '{}' });
+  // A card changed many times, each time with a large field: the file grows far past its events.
+  const big = 'x'.repeat(50_000);
+  for (let i = 0; i < 100; i++) store.patchEvent(t.id, tool.id, { result: `${i} ${big}` });
+  store.patchEvent(t.id, ask.id, { freshSession: undefined });
+  const before = store.getEvents(t.id);
+  const file = path.join(dir, 'data', 'events', `${t.id}.jsonl`);
+  const bloated = fs.statSync(file).size;
+  assert.ok(bloated > 4e6);
+  store.sweepEvents(0);
+  assert.deepEqual(store.getEvents(t.id), before, 'the read that compacts gives the same list');
+  const after = fs.statSync(file).size;
+  assert.ok(after * 10 < bloated, `compacted: ${bloated} → ${after}`);
+  assert.equal(fs.readFileSync(file, 'utf8').includes('"patch"'), false);
+  store.sweepEvents(0);
+  assert.deepEqual(store.getEvents(t.id), before, 'and the same again from the compacted file');
+  // Appends and patches go on as before.
+  store.patchEvent(t.id, tool.id, { isError: true });
+  store.addEvent(t.id, { kind: 'assistant', text: 'after' });
+  store.sweepEvents(0);
+  const again = store.getEvents(t.id);
+  assert.equal((again.find((e) => e.id === tool.id) as { isError?: boolean }).isError, true);
+  const last = again.at(-1);
+  assert.equal(last?.kind === 'assistant' ? last.text : null, 'after');
+});
+
+test('a small chat file or one with few patches stays as it is', () => {
+  const t = store.createTask({ prompt: 'p', cwd: dir, model: 'm' });
+  const tool = store.addEvent(t.id, { kind: 'tool', name: 'Bash', summary: 'ls', input: '{}' });
+  for (let i = 0; i < 5; i++) store.patchEvent(t.id, tool.id, { result: `${i}` });
+  const file = path.join(dir, 'data', 'events', `${t.id}.jsonl`);
+  const text = fs.readFileSync(file, 'utf8');
+  store.sweepEvents(0);
+  store.getEvents(t.id);
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
+});

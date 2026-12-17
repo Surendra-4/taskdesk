@@ -5,7 +5,7 @@ import { PICKED_HEAD, pickBlock, pickLines, pickName, pickScript, sourceOf, spli
 import { excerptOf } from './quote.ts';
 
 const pick = (over: Partial<Picked> = {}): Picked => ({
-  url: 'https://box.tailXXXX.ts.net:8443/versions.html',
+  url: 'https://box.example.com:8443/versions.html',
   title: 'Hire a Bot: 4 versions',
   tag: 'a',
   classes: ['btn', 'primary'],
@@ -24,7 +24,7 @@ const pick = (over: Partial<Picked> = {}): Picked => ({
 test('one element: its image, the tag with text, page, selector, box, styles, html', () => {
   const lines = pickLines(pick(), 2);
   assert.equal(lines[0], '- [image #2]: <a class="btn primary"> "Open B live"');
-  assert.equal(lines[1], '  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html');
+  assert.equal(lines[1], '  page: Hire a Bot: 4 versions · https://box.example.com:8443/versions.html');
   assert.equal(lines[2], '  selector: section.v-b > a.btn.primary');
   assert.ok(lines.includes('  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x'));
   assert.ok(lines.includes('  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)'));
@@ -68,7 +68,7 @@ test('the block reads back: the text stays the person\'s, each element a row', (
   const { body, picks } = splitPicks(text);
   assert.equal(body, 'Make [image #1] like [image #2]\n\nAttached files (open them with the Read tool):\n- /tmp/a.png (image #1)\n- /tmp/b.png (image #2)');
   assert.equal(picks.length, 2);
-  assert.deepEqual(picks[0], { n: 1, what: '<a class="btn primary"> "Open B live"', source: '', selector: 'section.v-b > a.btn.primary', url: 'https://box.tailXXXX.ts.net:8443/versions.html' });
+  assert.deepEqual(picks[0], { n: 1, what: '<a class="btn primary"> "Open B live"', source: '', selector: 'section.v-b > a.btn.primary', url: 'https://box.example.com:8443/versions.html' });
   assert.equal(picks[1].source, 'src/Nav.tsx:9');
   assert.equal(picks[1].selector, 'nav > a');
 });

@@ -152,6 +152,94 @@ export async function handleEngineMcp(taskId: string, server: string, msg: Rpc):
   return link.request(msg);
 }
 
+/**
+ * Whether a JSON Schema regex is valid in Go's RE2 engine (used by Antigravity's draft-07 schema validator).
+ * Rejects Perl/ECMA features RE2 refuses (lookaround, atomic/branch-reset/comment/recursion groups, numeric/named
+ * backreferences, possessive quantifiers, unsupported escapes like \Z \G \K \k \C \R \X \h \H \N, unclosed classes or
+ * a trailing escape) while respecting escapes and character classes `[...]`.
+ */
+export function re2SafePattern(pattern: string): boolean {
+  let inClass = false;
+  let classStart = false;
+  let prev = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      const next = pattern[i + 1] ?? '';
+      if (!next) return false;
+      if (!inClass && next >= '1' && next <= '9') return false;
+      if ('ZGKkCRXhHN'.includes(next)) return false;
+      i++;
+      prev = '';
+      classStart = false;
+      continue;
+    }
+    if (inClass) {
+      if (ch === ']' && !classStart) inClass = false;
+      else if (classStart && ch === '^') continue;
+      classStart = false;
+      continue;
+    }
+    if (ch === '[') {
+      inClass = true;
+      classStart = true;
+      prev = '';
+      continue;
+    }
+    if (ch === '(' && pattern[i + 1] === '?') {
+      const n2 = pattern[i + 2] ?? '';
+      const n3 = pattern[i + 3] ?? '';
+      if (!':imsU-<P'.includes(n2)) return false;
+      if (n2 === '<' && (n3 === '=' || n3 === '!')) return false;
+      // (?P<name>...) is the only named-group form Go's RE2 accepts; (?P=name) is a backreference.
+      if (n2 === 'P' && n3 !== '<') return false;
+    }
+    if (ch === '+' && (prev === '*' || prev === '+' || prev === '?' || prev === '}')) return false;
+    prev = ch;
+  }
+  return !inClass;
+}
+
+/**
+ * A tool schema every engine's model API takes. Gemini (Antigravity) refuses the whole request, every tool of every
+ * connector, when one array in one schema has no `items` ("…properties[values].items: missing field", HubSpot's
+ * search-objects has one), and agy's Go draft-07 validator refuses the whole toolbox when a `pattern` uses Perl-only
+ * regex syntax such as lookahead `(?!` (Canva's import-design-from-url has one). Such an array gets `items: {}`
+ * (any value: what JSON Schema means without it) and an RE2-incompatible `pattern` / `patternProperties` entry is
+ * omitted; everything else stays as the connector wrote it. Pure: a changed copy, the schema itself is never touched
+ * (it is the connector's cached list).
+ */
+export function engineSafeSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(engineSafeSchema);
+  if (!schema || typeof schema !== 'object') return schema;
+  const s = schema as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(s)) {
+    // Maps of names to schemas: each value is a schema (a property may be called "items", "type" or "pattern").
+    if ((k === 'properties' || k === '$defs' || k === 'definitions') && v && typeof v === 'object' && !Array.isArray(v))
+      out[k] = Object.fromEntries(Object.entries(v).map(([name, sub]) => [name, engineSafeSchema(sub)]));
+    else if (k === 'patternProperties' && v && typeof v === 'object' && !Array.isArray(v)) {
+      const kept = Object.entries(v).filter(([re]) => re2SafePattern(re)).map(([re, sub]) => [re, engineSafeSchema(sub)] as const);
+      if (kept.length) out[k] = Object.fromEntries(kept);
+    } else if (k === 'pattern' && typeof v === 'string') {
+      if (re2SafePattern(v)) out[k] = v;
+    } else if (k === 'enum' || k === 'const' || k === 'default' || k === 'examples' || k === 'required') out[k] = v; // values, not schemas
+    else out[k] = engineSafeSchema(v);
+  }
+  const types = Array.isArray(s.type) ? s.type : [s.type];
+  if (types.includes('array') && (!('items' in s) || s.items === null || s.items === undefined)) out.items = {};
+  return out;
+}
+
+/** A tools/list answer with every tool's schema made safe for the engines (engineSafeSchema); any other answer as is. */
+export function engineSafeAnswer<T>(msg: { method?: string } | null | undefined, answer: T): T {
+  if (msg?.method !== 'tools/list' || !answer || typeof answer !== 'object') return answer;
+  const result = (answer as { result?: { tools?: unknown } }).result;
+  if (!result || !Array.isArray(result.tools)) return answer;
+  const tools = result.tools.map((t) => (t && typeof t === 'object' && 'inputSchema' in t ? { ...t, inputSchema: engineSafeSchema((t as { inputSchema: unknown }).inputSchema) } : t));
+  return { ...answer, result: { ...result, tools } };
+}
+
 /** Which MCP server an agy tool name (`mcp_<server>_<tool>`) belongs to: the longest known server name wins, so a
  *  server with "_" in its name (cua_mac) is not cut at its first "_". */
 export function splitMcpTool(name: string, servers: string[]): { server: string; tool: string } | null {

@@ -41,10 +41,14 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -54,18 +58,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.isSpecified
 
 // The small shared parts of the phone (docs/ui.md, "The set"): StatusMark, the to-do tick, Dot, Badge, Count, Chip,
 // the icon sizes and the row that centres an icon on the first line of its text. The web's are in web/ui/parts.tsx,
 // the iPhone's in ios/Taskdesk. Draw a status, a dot, a badge, a count or a chip only with these.
 
-/** The three icon sizes: 16 inside small text, chips and badges; 20 in rows and buttons; 24 in the app bar and the
- *  bottom bar (Material's default). Bigger only for an empty state's picture. */
+/** Standard icon sizes: 16 inside small text, chips and badges; 20 in rows and buttons; 24 in the app bar and the
+ *  bottom bar (Material's default). Chat and Bot icons share one size in lists, headers and navigation. */
 object IconSize {
     val inline = 16.dp
     val row = 20.dp
     val bar = 24.dp
+    val chat = 32.dp
 }
 
 /** Icon buttons keep Material's default (48 dp to touch). Only a dense toolbar (the server browser's bar) uses 40. */
@@ -131,7 +138,7 @@ fun StatusMark(kind: StatusKind, modifier: Modifier = Modifier, size: Dp = IconS
     val p = LocalPalette.current
     val m = modifier.size(size).let { if (label != null) it.semantics { contentDescription = label } else it }
     if (kind == StatusKind.WORKING) {
-        Box(m, contentAlignment = Alignment.Center) { WorkWave(Modifier.wrapContentSize(unbounded = true)) }
+        Box(m, contentAlignment = Alignment.Center) { WorkWave(Modifier.wrapContentSize(unbounded = true), dotSize = if (size == IconSize.chat) 7.dp else 5.dp) }
         return
     }
     Icon(kind.icon(), null, tint = p.part(kind.token) ?: p.inkMuted, modifier = m)
@@ -146,18 +153,18 @@ internal fun rowWave(ms: Long, dot: Int): Float {
     return (tri * tri * (3 - 2 * tri)).toFloat()
 }
 
-/** Three waving dots (5 dp, the one other dot size): the app's one sign that an agent works (StatusMark WORKING, the
+/** Three waving dots (5 dp inline, 7 dp in a chat icon): the app's one sign that an agent works (StatusMark WORKING, the
  * chat's Working line). The wave runs on the wall clock, not on each view's own start, so every working sign waves in
  * step (web `RowMark`: 1.6 s, a dot every 0.2 s), and around its centre line, so it stays centred on its text. */
 @Composable
-fun WorkWave(modifier: Modifier = Modifier) {
+fun WorkWave(modifier: Modifier = Modifier, dotSize: Dp = 5.dp) {
     val p = LocalPalette.current
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { withFrameNanos { now = System.currentTimeMillis() } } }
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(if (dotSize > 5.dp) 4.dp else 3.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
         for (i in 0..2) {
             val w = rowWave(now, i)
-            Box(Modifier.offset(y = (1.5f - 3f * w).dp).size(5.dp).background(p.live.copy(alpha = 0.3f + 0.7f * w), CircleShape))
+            Box(Modifier.offset(y = (1.5f - 3f * w).dp).size(dotSize).background(p.live.copy(alpha = 0.3f + 0.7f * w), CircleShape))
         }
     }
 }
@@ -239,9 +246,9 @@ fun Badge(text: String, tone: BadgeTone = BadgeTone.neutral, modifier: Modifier 
     val (fill, ink) = when (tone) {
         BadgeTone.neutral -> p.surfaceStrong to p.inkMuted
         BadgeTone.outline -> Color.Transparent to p.inkMuted
-        BadgeTone.ok -> p.live.copy(alpha = 0.08f) to p.live
+        BadgeTone.ok -> p.live.copy(alpha = 0.06f).compositeOver(p.surface) to p.live
         BadgeTone.bad -> p.dangerSoft to p.danger
-        BadgeTone.warn -> p.warn.copy(alpha = 0.14f) to p.warn
+        BadgeTone.warn -> p.warn.copy(alpha = 0.06f).compositeOver(p.surface) to p.warn
         BadgeTone.now -> p.ink to p.onInk
     }
     val shape = RoundedCornerShape(RADIUS_XS)
@@ -266,16 +273,45 @@ val RADIUS_XS = 6.dp
 /** neutral (the default) or strong (ink fill). Never red inside the app; only the bottom bar's Badge stays Material's. */
 enum class CountTone { neutral, strong }
 
-/** Count: a number on a filter, a section or a header, 16 high and at least 16 wide. */
+enum class CountSize(val diameter: Int) { compact(14), regular(16), step(20) }
+
+/** Keep real text for accessibility. Centre the digit height about the baseline,
+ * independently of the extra leading in Material's label style. */
 @Composable
-fun Count(n: Int, tone: CountTone = CountTone.neutral, modifier: Modifier = Modifier) {
+fun Count(n: Int, tone: CountTone = CountTone.neutral, modifier: Modifier = Modifier, size: CountSize = CountSize.regular) {
     val p = LocalPalette.current
-    val (fill, ink) = if (tone == CountTone.strong) p.ink to p.onInk else p.surfaceStrong to p.inkMuted
-    Box(
-        modifier.heightIn(min = 16.dp).widthIn(min = 16.dp).clip(RoundedCornerShape(8.dp)).background(fill).padding(horizontal = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("$n", color = ink, maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelSmall)
+    val compact = size == CountSize.compact
+    val (fill, ink) = when {
+        tone == CountTone.strong -> p.ink to p.onInk
+        compact -> p.onInk to p.ink // on a selected provider
+        else -> p.surfaceStrong to p.inkMuted
+    }
+    val label = MaterialTheme.typography.labelSmall
+    val style = label.copy(
+        lineHeight = if (compact) 14.sp else label.lineHeight,
+        fontWeight = FontWeight.SemiBold, letterSpacing = 0.em, fontFeatureSettings = "tnum",
+    )
+    val face by LocalFontFamilyResolver.current.resolve(style.fontFamily, FontWeight.SemiBold)
+    val paint = remember(face) { android.graphics.Paint().apply { typeface = face as android.graphics.Typeface } }
+    Text(
+        "$n", color = ink, maxLines = 1, softWrap = false, style = style,
+        modifier = modifier.background(fill, CircleShape).layout { measurable, constraints ->
+            val text = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+            val height = maxOf(size.diameter.dp.roundToPx(), text.height).coerceIn(constraints.minHeight, constraints.maxHeight)
+            val width = maxOf(height, text.width + (if (compact) 4.dp else 8.dp).roundToPx()).coerceIn(constraints.minWidth, constraints.maxWidth)
+            paint.textSize = style.fontSize.toPx()
+            val digit = android.graphics.Rect()
+            paint.getTextBounds("0", 0, 1, digit)
+            val top = (height - digit.top - digit.bottom) / 2 - text[FirstBaseline]
+            layout(width, height) { text.placeRelative((width - text.width) / 2, top) }
+        },
+    )
+}
+
+@Composable
+fun NumberedStep(n: Int, text: String, style: TextStyle = LocalTextStyle.current) {
+    IconLabel(icon = { Count(n, size = CountSize.step) }, style = style) {
+        Text(text, color = LocalPalette.current.ink, style = style)
     }
 }
 

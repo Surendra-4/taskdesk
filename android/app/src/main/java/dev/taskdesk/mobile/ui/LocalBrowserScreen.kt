@@ -167,10 +167,7 @@ fun PreviewsButton(
                     val doing = busy[s.name]
                     DropdownMenuItem(
                         leadingIcon = {
-                            Box(
-                                Modifier.size(8.dp).background(if (s.running) p.live else p.inkFaint, androidx.compose.foundation.shape.CircleShape)
-                                    .semantics { contentDescription = if (s.running) tr("Running") else tr("Stopped") },
-                            )
+                            Dot(if (s.running) DotTone.ok else DotTone.muted, label = if (s.running) tr("Running") else tr("Stopped"))
                         },
                         text = {
                             Column {
@@ -241,8 +238,8 @@ fun PreviewPending(preview: TaskItem.PreviewRef, modifier: Modifier = Modifier, 
 
 /**
  * One page of the preview (web/Artifact.tsx on the desktop), full screen or beside the chat (`beside`: a foldable
- * open, a tablet; MainActivity): a task's file through the app's own connection (`fileResponse`: Tailscale or the
- * Taskdesk network alike), a share link on its own origin through the same connection (`shareResponse`), a tailnet
+ * open, a tablet; MainActivity): a task's file through the app's own connection (`fileResponse`, the Taskdesk
+ * network's node), a share link on its own origin through the same connection (`shareResponse`), a web
  * page or claude.ai in the WebView as it is; a page on the person's computer (localhost) only says so. On the
  * Taskdesk network (NetLinks.kt) a page of the server on another port is shared first (`Api.sharePort`), and any other
  * page of the server says that the desktop app opens it. Back goes back in the page first.

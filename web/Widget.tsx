@@ -13,7 +13,7 @@ import { commentsText, embedAspect, fileName, readWidgetMsg, widgetDoc, type Pic
 import { isTyping } from "./typing.ts";
 import { useT } from "./i18n.ts";
 import { isDark, useIsDark } from "./theme.ts";
-import { Button, IconButton, Select } from "./ui.tsx";
+import { Count, Button, IconButton, Select } from "./ui.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { Dialog, DialogContent, DialogPortal, DialogTitle } from "./components/ui/dialog.tsx";
 
@@ -204,7 +204,7 @@ export function FullView({ id: startId, taskId, title, versions, onClose }: { id
             <ol>
               {comments.map((c) => (
                 <li key={c.n}>
-                  <span className="wdg-pin">{c.n}</span>
+                  <Count size="step" className="wdg-pin">{c.n}</Count>
                   <span className="wdg-c-text"><b>{c.label}</b> {c.text}</span>
                   <IconButton size="sm" onClick={() => drop(c.n)} label={tr("Delete")}><I.close /></IconButton>
                 </li>

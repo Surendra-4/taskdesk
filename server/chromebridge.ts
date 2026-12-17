@@ -1,11 +1,12 @@
-// Built-in Chrome extension bridge (server mode): lets the person's own Chrome connect over Taskdesk's existing
-// HTTPS/WSS endpoint (/chromebridge, behind tailscale serve) so agents use it via `browser_mac` with all real tabs,
-// background-only, several agents at once, and per-tab claims.
+// Built-in Chrome extension bridge (server mode): lets the person's own Chrome connect to Taskdesk (/chromebridge,
+// through the desktop app's loopback relay on the Taskdesk network, or the service on this machine itself at
+// 127.0.0.1) so agents use it via `browser_mac` with all real tabs, background-only, several agents at once, and
+// per-tab claims.
 //
 // Security:
 // - One secret 24-byte token per person, stored 0600 in DATA_DIR/chrome-bridge.json, checked with timingSafeEqual.
-// - In multiplayer mode, /chromebridge also goes through ctxOf(req) (Tailscale-User-Login on the serve socket), so one
-//   person's devices can never reach another person's bridge.
+// - In multiplayer mode, /chromebridge also goes through ctxOf(req) (the Taskdesk network login on the serve socket), so
+//   one person's devices can never reach another person's bridge.
 // - Only empty Origin or chrome-extension://<32-char-id> may upgrade; normal web pages are refused.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -14,6 +15,7 @@ import type http from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Ctx } from './ctx.ts';
+import { viaUnixSocket } from './identity.ts';
 import { DATA_DIR, broadcast } from './store.ts';
 import { macAgentFilter } from './macrules.ts';
 import { TabClaims } from './tabclaims.ts';
@@ -387,6 +389,15 @@ function sharedWith(b: PersonBridge, c: ClientEntry, targetId: string | undefine
   return false;
 }
 
+/** `c` owns `targetId`: a tab it created or a popup of one; remembered for its task across reconnects. */
+function ownTarget(b: PersonBridge, c: ClientEntry, targetId: string) {
+  c.own.add(targetId);
+  if (!c.taskId) return;
+  let ids = b.created.get(c.taskId);
+  if (!ids) b.created.set(c.taskId, (ids = new Set()));
+  ids.add(targetId);
+}
+
 type Frame = Record<string, unknown>;
 type Info = { targetId?: string; openerId?: string; type?: string };
 
@@ -411,8 +422,7 @@ function toClient(b: PersonBridge, c: ClientEntry, m: Frame) {
     } else if (pend.method === 'Target.createTarget') {
       c.creating = Math.max(0, c.creating - 1);
       if (res && typeof res.targetId === 'string') {
-        c.own.add(res.targetId);
-        if (c.taskId) (b.created.get(c.taskId) ?? b.created.set(c.taskId, new Set()).get(c.taskId)!).add(res.targetId);
+        ownTarget(b, c, res.targetId);
         touchTab(b, c, res.targetId);
         b.claims.acquire(res.targetId, c.cid, c.label, { targetId: res.targetId });
       }
@@ -444,8 +454,10 @@ function toClient(b: PersonBridge, c: ClientEntry, m: Frame) {
     if (t.type && t.type !== 'page') return send(m);
     if (!mayUse(b, c, t.targetId)) {
       if (t.targetId && t.openerId && mayUse(b, c, t.openerId)) {
-        // A popup: of its own tab it is its own; of a shared tab it lasts as long as that share (OAuth, payment windows).
-        if (c.own.has(t.openerId)) c.own.add(t.targetId);
+        // A popup: of its own tab (or one remembered for its task) it is its own; of a shared tab it lasts as long as
+        // that share (OAuth, payment windows).
+        const ownOpener = c.own.has(t.openerId) || (!!c.taskId && !!b.created.get(c.taskId)?.has(t.openerId));
+        if (ownOpener) ownTarget(b, c, t.targetId);
         else c.via.set(t.targetId, c.via.get(t.openerId) ?? t.openerId);
       }
       else if (c.creating && method !== 'Target.targetInfoChanged') return void c.held.push(m);
@@ -614,10 +626,11 @@ export function bridgeProof(token: string, nonce: string, hostPort: string): str
 const AUTH_MS = 10_000;
 
 /**
- * Upgrades a /chromebridge WebSocket from the person's Chrome extension. v1 (Tailscale, https): the token in the
- * address, over TLS. v2 (`?v=2`, only through the desktop app's relay on the Taskdesk network): no token on the wire; the
- * server sends {challenge}, the extension answers {auth: bridgeProof(token, challenge, 127.0.0.1:<relay port>)}, and
- * only then it is attached ({authed: true}).
+ * Upgrades a /chromebridge WebSocket from the person's Chrome extension. v2 (`?v=2`, through the desktop app's relay on
+ * the Taskdesk network): no token on the wire; the server sends {challenge}, the extension answers
+ * {auth: bridgeProof(token, challenge, 127.0.0.1:<relay port>)}, and only then it is attached ({authed: true}). v1 (the
+ * token in the address) only on this machine's own TCP port (a Chrome next to the service, ws://127.0.0.1), never
+ * over a network: a request through the network node's serve socket must use v2.
  */
 export function handleChromeBridgeUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, ctx: Ctx) {
   const origin = req.headers.origin ?? '';
@@ -660,7 +673,7 @@ export function handleChromeBridgeUpgrade(req: http.IncomingMessage, socket: Dup
     });
     return;
   }
-  if (!verifyBridgeToken(ctx.person, params.get('token') ?? '')) {
+  if (viaUnixSocket(req) || !verifyBridgeToken(ctx.person, params.get('token') ?? '')) {
     socket.end('HTTP/1.1 401 Unauthorized\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
     return;
   }
@@ -851,9 +864,13 @@ export async function shareChromeTab(person: string | null | undefined, taskId: 
   const tab = view(b, taskId, t);
   const owner = b.shareOwner.get(tabId);
   if (owner && owner !== taskId) throw status(`Tab "${tab.title || tab.url}" is shared with another chat. It can use it until that chat unshares it.`, 409);
-  // A tab another task's agent opened (or a popup of its shared tab) stays that task's, whatever its claim says.
+  // A tab another task's agent opened (or a popup of its own tab) stays that task's, also while its client is
+  // disconnected and whatever its claim says.
   for (const c of b.clients.values()) {
     if (c.taskId !== taskId && (c.own.has(t.targetId) || c.via.has(t.targetId))) throw status(`Tab "${tab.title || tab.url}" belongs to another agent (${c.label}). Share one of the person's own tabs.`, 409);
+  }
+  for (const [ownerTask, ids] of b.created) {
+    if (ownerTask !== taskId && ids.has(t.targetId)) throw status(`Tab "${tab.title || tab.url}" belongs to another agent. Share one of the person's own tabs.`, 409);
   }
   if (tab.claimedBy && tab.claimedBy !== 'this chat') throw status(`Tab "${tab.title || tab.url}" is in use by another agent (${tab.claimedBy}). Share another tab or wait until it finishes.`, 409);
   // A tab Chrome put to sleep runs no page script until it loads again; the extension reloads it first (1.1.1+).
@@ -1060,11 +1077,11 @@ export function chromeBridgeStatus(person: string | null | undefined): BridgeSta
   };
 }
 
-/** Derives the extension's wss://.../chromebridge URL from the incoming request host (or TASKDESK_PUBLIC_HOSTS). */
+/** The extension's ws://127.0.0.1:<port>/chromebridge address for the service on this machine itself, or '' for any
+ *  other host (only the relay reaches a server over the network). */
 export function bridgeWsUrl(host: string): string {
   const clean = host.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-  const local = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(clean);
-  return `${local ? 'ws' : 'wss'}://${clean}/chromebridge`;
+  return /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(clean) ? `ws://${clean}/chromebridge` : '';
 }
 
 /** The header the desktop app adds to its own /api/chromebridge calls over the Taskdesk network: its Chrome relay. */
@@ -1080,8 +1097,8 @@ export function isRelayUrl(url: string): boolean {
  * cannot resolve that name and the app's proxy wants a secret Chrome never gets, so the desktop app relays exactly the
  * bridge on a loopback port of its own (electron/chromerelay.cjs, ws://127.0.0.1:<port>/chromebridge/v2: the v2
  * challenge, never the token on the wire; an older extension refuses this address, so it never sends its token there)
- * and names it in RELAY_HEADER; without it (a browser,
- * an older app) there is no address: ''. Any other host: wss://<host>/chromebridge as before.
+ * and names it in RELAY_HEADER; without it (a browser, an older app) there is no address: ''. The service on this
+ * machine (127.0.0.1, localhost): ws://<host>/chromebridge. Any other host: '' (no address).
  */
 export function bridgeUrlFor(host: string, relay: string | string[] | undefined, mesh: string | null): string {
   const name = host.trim().replace(/^https?:\/\//i, '').replace(/[:/].*$/, '').toLowerCase();
@@ -1095,15 +1112,12 @@ export function bridgeUrlFor(host: string, relay: string | string[] | undefined,
 
 /**
  * The address the extension connects to when the person asks from the phone app (Settings › Agent browser › Your
- * Chrome on the phone listener, mobile.ts): the phone's own address (a Tailscale IP or 127.0.0.1 behind the network's
- * node, port 5272) is not one the computer's Chrome reaches. So the server's own names count: its first public name
- * that is not the Taskdesk network name (the tailnet name), else, on the Taskdesk network, the relay of the desktop app
- * on the person's computer, whose loopback port that computer says in its hello (`chromePort`, macchannel.ts). '' when
- * there is none (the desktop app there is too old to say it, or the computer is offline). Pure.
+ * Chrome on the phone listener, mobile.ts): the phone's own address (127.0.0.1 behind the network's node, port 5272)
+ * is not one the computer's Chrome reaches. So on the Taskdesk network it is the relay of the desktop app on the
+ * person's computer, whose loopback port that computer says in its hello (`chromePort`, macchannel.ts). '' when there
+ * is none (no network, the desktop app there is too old to say it, or the computer is offline). Pure.
  */
-export function phoneBridgeUrl(publicHosts: string[], mesh: string | null, chromePort: number | null): string {
-  const named = publicHosts.find((h) => !mesh || h.toLowerCase() !== mesh.toLowerCase());
-  if (named) return bridgeWsUrl(named);
+export function phoneBridgeUrl(mesh: string | null, chromePort: number | null): string {
   if (mesh && chromePort && Number.isInteger(chromePort) && chromePort >= 1024 && chromePort <= 65535) return `ws://127.0.0.1:${chromePort}/chromebridge/v2`;
   return '';
 }
@@ -1119,7 +1133,7 @@ export const PHONE_NO_RELAY_TEXT =
 // Pairing the Chrome Web Store extension (one build for every server): the person's Settings click makes a one-time
 // code; the extension's own confirm page (connect.html) trades it for the person's bridge token at /chromebridge/pair.
 // The code never gives access by itself: it is single use, lives 10 minutes, and the trade must come from a Chrome
-// extension origin with the same person (Tailscale or Taskdesk network login) as the one who made it.
+// extension origin with the same person (Taskdesk network login) as the one who made it.
 
 /**
  * The store item's id for `channel` (chromestore.ts has both). TASKDESK_CHROME_EXTENSION_ID replaces the stable one (a

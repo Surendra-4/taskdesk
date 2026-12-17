@@ -5,8 +5,8 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { cleanEnv } from './env.ts';
+import { kitCommandLine, kitDir } from './kitcmd.ts';
 import { GH_OUT_CAP, capOutput } from './capout.ts';
 import type { Person } from './people.ts';
 import { runAs } from './runas.ts';
@@ -15,16 +15,14 @@ import { kitJson, kitText } from './kit.ts';
 import { INSTALL_URL, appFor, appProblem, ghCliFor, installUrl, loadToken, logout, setApp } from '../kit/lib/github.mjs';
 import { isMultiplayer, listPeople } from './people.ts';
 
-/** Where the kit is (its `taskdesk` command): on a server the copy every person can run, else this checkout's. */
-export const kitDir = () => (isServer() ? '/opt/taskdesk/kit' : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'kit'));
-
 /** What the terminal runs: the sign-in through Taskdesk's own GitHub App ("Taskdesk Agents", `kit/lib/github.mjs`).
  *  It prints a one-time code and github.com/login/device (web/tourSignIn.ts finds both), waits for the approval, hands
  *  the token to `gh` and git's credential helper, then asks the person to pick the repositories on GitHub. Unlike the
  *  GitHub CLI's own login (`repo`: every repository the person can reach, plus `read:org` and `gist`), the token only
  *  reaches the repositories picked at the app's installation, with the app's permissions. The tour opens
- *  github.com/login/device in the person's own browser (web/api.ts `githubLogin`). */
-export const ghLoginCommand = () => `'${kitDir()}/bin/taskdesk' github login`;
+ *  github.com/login/device in the person's own browser (web/api.ts `githubLogin`). A shell command line, so it goes
+ *  through `kitCommandLine` (kitcmd.ts: node runs the kit on Windows, where cmd.exe has no shebang). */
+export const ghLoginCommand = () => kitCommandLine('github login');
 /** The same for an agent's card: `taskdesk` is on the PATH of every session. */
 export const GH_LOGIN_CARD = 'taskdesk github login';
 /** Where the person changes which repositories Taskdesk may use, with Taskdesk Agents (the default app; a person's own

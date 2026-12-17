@@ -101,14 +101,6 @@ enum ServerInfo {
         return tr("Connected")
     }
 
-    static func connectionWord(mesh: Bool) -> String { mesh ? tr("Taskdesk network") : "Tailscale" }
-
-    /// Transition banner (web/serverinfo.ts tailscaleNotice): a pairing over Tailscale works one more release; remove
-    /// with the Tailscale code (TAS-298).
-    static func tailscaleNotice(tailscale: Bool) -> String? {
-        tailscale ? tr("Taskdesk stops supporting Tailscale with the next release. Join this server's Taskdesk network now: on a device that is in already, make a code in Settings › Environments › Taskdesk network.") : nil
-    }
-
     /// An app's version as every app shows it (web/serverinfo.ts appVersionLabel): the Taskdesk version, the same on
     /// every platform, and the build that counts up: "0.3.3 (build 2120)".
     static func appVersion(_ version: String?, build: String?) -> String? {

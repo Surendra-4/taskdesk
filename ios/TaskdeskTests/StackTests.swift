@@ -10,7 +10,14 @@ final class StackTests: XCTestCase {
         var name: String; var fn: String; var skipped: [String]?; var at: String?; var from: String?; var card: String?
         /// A case may bring its own stack instead of the shared one.
         var stack: StackData?
-        var events: [ChatEvent]?; var want: Want
+        var events: [ChatEvent]?
+        var pending: [String: Stacks.PendingPick]?
+        var inFlight: [String]?
+        var option: Int?
+        var actor: String?
+        var now: Double?
+        var filter: String?
+        var want: Want
     }
     /// `want` is a text, a list of texts, a yes or no, null or an object of numbers.
     enum Want: Decodable, Equatable {
@@ -38,6 +45,13 @@ final class StackTests: XCTestCase {
             case "queueOf": got = .list(Stacks.queue(cards, skipped: c.skipped ?? []))
             case "currentOf": got = text(Stacks.current(cards, skipped: c.skipped ?? [], at: c.at)?.id)
             case "nextAfter": got = text(Stacks.next(cards, skipped: c.skipped ?? [], from: c.from))
+            case "nextAfterPending":
+                let eff = Stacks.applyPendingPicks(cards, pending: c.pending ?? [:])
+                got = text(Stacks.next(eff, skipped: c.skipped ?? [], from: c.from))
+            case "decisionPhase":
+                got = text(Stacks.decisionPhase(try XCTUnwrap(card, c.name), inFlight: Set(c.inFlight ?? [])))
+            case "resolvePickConflict":
+                got = .text(Stacks.resolvePickConflict(try XCTUnwrap(card, c.name), attemptedOption: c.option ?? 0, actorId: c.actor))
             case "previousOf": got = text(Stacks.previous(cards, from: c.from))
             case "waitsFor": got = .list(Stacks.waitsFor(cards, try XCTUnwrap(card, c.name)))
             case "countsOf":
@@ -50,6 +64,19 @@ final class StackTests: XCTestCase {
             case "askingCard": got = .bool(Stacks.asking(try XCTUnwrap(card, c.name)))
             case "undoKind": got = text(Stacks.undoKind(try XCTUnwrap(card, c.name)))
             case "openStackOf": got = text(Stacks.openStack(c.events ?? [])?.id)
+            case "monitorStackOf": got = text(Stacks.monitorStack(c.events ?? [])?.id)
+            case "graceInfo":
+                let dueAt = Stacks.graceDueAt(cards)
+                got = .numbers([
+                    "count": Stacks.unsent(cards).count,
+                    "dueAt": Int(dueAt ?? 0),
+                    "sec": Stacks.graceCountdownSec(dueAt, now: c.now ?? 0),
+                ])
+            case "filterStackCards":
+                got = .list(Stacks.filterCards(cards, filter: c.filter ?? "all").map(\.id))
+            case "filterCountsOf":
+                let fc = Stacks.filterCounts(cards)
+                got = .numbers(["all": fc.all, "open": fc.open, "active": fc.active, "done": fc.done])
             default: XCTFail("unknown fn \(c.fn)"); continue
             }
             XCTAssertEqual(got, c.want, c.name)
@@ -77,5 +104,15 @@ final class StackTests: XCTestCase {
         XCTAssertNil(Stacks.openStack(patched))
         // Rollback (removing from closed map) restores the open stack.
         XCTAssertEqual(Stacks.openStack(Stacks.applyingClosed([s1, s2], closed: [:]))?.id, "s1")
+    }
+
+    func testAskKeyAndCardExplain() {
+        XCTAssertEqual(Stacks.askKey(cardId: "c1", text: "  Why?  ", index: nil), "c1||Why?")
+        XCTAssertEqual(Stacks.askKey(cardId: "c1", text: "Why?", index: 0), "c1|0|Why?")
+        XCTAssertNotEqual(Stacks.askKey(cardId: "c1", text: "", index: nil), Stacks.askKey(cardId: "c1", text: "", index: 0))
+        XCTAssertTrue(Stacks.isCardExplain(text: "", index: nil))
+        XCTAssertTrue(Stacks.isCardExplain(text: "   ", index: nil))
+        XCTAssertFalse(Stacks.isCardExplain(text: "Why?", index: nil))
+        XCTAssertFalse(Stacks.isCardExplain(text: "", index: 0))
     }
 }

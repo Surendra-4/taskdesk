@@ -60,10 +60,16 @@ test('address bar: http(s) only', () => {
   assert.equal(navUrl('localhost:5173'), 'http://localhost:5173/');
   assert.equal(navUrl('[::1]:5173'), 'http://[::1]:5173/');
   assert.equal(navUrl('[::1]/a'), 'http://[::1]/a');
+  assert.equal(navUrl('localhost:3000?tab=1'), 'http://localhost:3000/?tab=1');
+  assert.equal(navUrl('localhost:5173#/x'), 'http://localhost:5173/#/x');
+  assert.equal(navUrl('[::1]:3000?tab=1'), 'http://[::1]:3000/?tab=1');
   assert.equal(navUrl('javascript:alert(1)'), null);
   assert.equal(navUrl('file:///etc/passwd'), null);
   assert.equal(navUrl('chrome://settings'), null);
   assert.equal(navUrl('just words'), null);
+  // A number or a version is searched, not opened as an IPv4 address (the URL parser makes 3.14 an IPv4 address).
+  for (const w of ['3.14', '1.2.3', 'v1.2.3']) assert.equal(navUrl(w), null, w);
+  assert.equal(navUrl('10.0.0.1:80'), 'https://10.0.0.1:80/');
   assert.match(desktopUA(150), /Chrome\/150\.0\.0\.0 Safari/);
   assert.doesNotMatch(desktopUA(150), /Headless/);
   assert.deepEqual(profileNames({ TASKDESK_BROWSER_PROFILES: 'default, Work examplecorp ../x' }), ['default', 'work', 'examplecorp']);
@@ -276,7 +282,8 @@ async function extensionNavigation(agent: Awaited<ReturnType<typeof cdpClient>>,
   const { result } = await agent.call('Target.attachToTarget', { targetId, flatten: true });
   assert.ok(result?.sessionId);
   const sid = result.sessionId as string;
-  assert.ok((await agent.call('Runtime.evaluate', { expression: '1+1', returnByValue: true }, sid)).result);
+  // Chrome drops a page's own navigation while the tab's first load is still under way.
+  assert.ok(await until(async () => (await agent.call('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sid)).result?.result.value === pageUrl), 'the tab did not load');
   await agent.call('Runtime.evaluate', { expression: `location.href=${JSON.stringify(war)}` }, sid);
   let last: any = null;
   assert.ok(await until(async () => {

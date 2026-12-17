@@ -14,5 +14,13 @@
   "to pick it": "zum Auswählen",
   "to undo": "zum Rückgängigmachen",
   "After a tap on a main action (Archive, Later, New chat, …) with a keyboard connected, its key shows for a moment; rarely, and no more once you use the key; this device": "Nach einem Tippen auf eine Hauptaktion (Archivieren, Später, Neuer Chat, …) mit angeschlossener Tastatur erscheint kurz ihre Taste; selten, und nicht mehr, sobald du die Taste nutzt; dieses Gerät",
-  "A key without Ctrl does nothing while you type in a text field. Meta+/ lists the keys too.": "Eine Taste ohne Strg tut nichts, während du in einem Textfeld schreibst. Meta+/ listet die Tasten auch auf."
+  "A key without Ctrl does nothing while you type in a text field. Meta+/ lists the keys too.": "Eine Taste ohne Strg tut nichts, während du in einem Textfeld schreibst. Meta+/ listet die Tasten auch auf.",
+  "Search keys": "Tasten suchen",
+  "Reset all": "Alle zurücksetzen",
+  "No key": "Keine Taste",
+  "No matching keys": "Keine passenden Tasten",
+  "Change the key": "Taste ändern",
+  "Key shortcut (e.g. ⇧⌘J or G X)": "Tastenkürzel (z. B. ⇧⌘J oder G X)",
+  "Write keys with ⌃ ⌥ ⇧ ⌘ and one key, or two letters like G X. Leave empty for no key.": "Tasten mit ⌃ ⌥ ⇧ ⌘ und einer Taste angeben, oder zwei Buchstaben wie G X. Leer lassen für keine Taste.",
+  "Back to default": "Zurück zum Standard"
 }

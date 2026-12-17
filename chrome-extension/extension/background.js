@@ -1,5 +1,5 @@
 // Taskdesk Chrome Bridge: emulates a browser-level CDP endpoint on top of chrome.debugger.
-// Protocol with Taskdesk server (/chromebridge) or standalone bridge.mjs:
+// Protocol with the Taskdesk server (/chromebridge, through the desktop app's relay or on this computer):
 //   in:  {cid, label?, id, method, params, sessionId} | {cid, helloClient:{label}} | {cid, clientGone:true} | {reload:true} | {pong:1}
 //        | {ctl:n, listTabs:true} | {ctl:n, cid, shareTab:tabId} | {ctl:n, cid, unshareTab:tabId} | {ctl:n, wakeTab:tabId}
 //   out: {cid, id, result|error} | {cid, method, params, sessionId} | {hello:...} | {tabs:n} | {claims:[...]} | {ping:1}
@@ -8,7 +8,7 @@
 // A client sees only the tabs it opened (and their popups). The person's other tabs stay invisible to it until the
 // server shares one with it (shareTab, asked for by the agent through Taskdesk's API); unshareTab takes it back.
 import { CONFIG } from './config.js'
-import { bridgeProof, isRelay, validServer } from './shared.js'
+import { bridgeProof, closeReason, isRelay, validServer } from './shared.js'
 
 const CLAIM_IDLE_MS = 5 * 60_000
 const PING_MS = 20_000
@@ -27,6 +27,9 @@ const log = (...a) => console.log('[taskdesk-bridge]', ...a)
 
 // wsReady: the connection is open and, through the desktop app's relay, its challenge answered (nothing else goes out before).
 let wsReady = false
+// Why the last connection ended before or after it was ready (shared.js closeReason), for the popup and the confirm
+// page: '' while connected or never tried.
+let lastError = ''
 function send(o) { if (ws && ws.readyState === 1 && wsReady) ws.send(JSON.stringify(o)) }
 // A client sees and uses only the tabs it opened (and their popups) and the tabs shared with it (and their popups, for
 // as long as the share lasts: an OAuth or payment window of a shared tab goes back with it).
@@ -53,6 +56,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local' || !('server' in changes || 'token' in changes || 'off' in changes)) return
   void loadCfg().then(() => {
     if (ws) { try { ws.close(4003, 'config changed') } catch {} ws = null }
+    lastError = ''
     connect()
   })
 })
@@ -61,14 +65,11 @@ function wsUrl() {
   const base = String(cfg.server || '').replace(/\/+$/, '')
   // The desktop app's relay (Taskdesk network): no token in the address; the server asks a challenge (onAuth).
   if (isRelay(base)) return base
-  const sep = base.includes('?') ? '&' : '?'
-  // Built-in Taskdesk endpoint ends with /chromebridge; standalone bridge.mjs expects /ext.
-  const endpoint = /\/(chromebridge|ext)$/i.test(base) ? base : `${base}/ext`
-  return `${endpoint}${sep}token=${encodeURIComponent(cfg.token || '')}`
+  // The Taskdesk service on this computer (loopback only, validServer): the token in the address never leaves it.
+  return `${base}?token=${encodeURIComponent(cfg.token || '')}`
 }
 function configured() {
-  // The standalone bridge.mjs (testing) uses a plain base URL; the store extension only Taskdesk's /chromebridge.
-  return !!(cfg.server && cfg.token && (validServer(cfg.server) || CONFIG.server === cfg.server))
+  return !!(cfg.server && cfg.token && validServer(cfg.server))
 }
 
 // --- connection ---------------------------------------------------------------
@@ -96,6 +97,7 @@ function connect() {
   wsReady = false
   const ready = async () => {
     wsReady = true
+    lastError = ''
     log('connected')
     const tabs = await pageTargets().catch(() => [])
     for (const t of tabs) known.set(t.tabId, t.id)
@@ -131,9 +133,10 @@ function connect() {
     onMessage(m)
   }
   const me = ws
-  ws.onclose = () => {
-    log('closed')
+  ws.onclose = (e) => {
+    log('closed', e?.code)
     if (ws !== me) return // replaced by a newer connection (config changed)
+    lastError = closeReason(e?.code)
     ws = null
     wsReady = false
     tabCount = 0
@@ -162,15 +165,31 @@ chrome.runtime.onStartup.addListener(connect)
 chrome.runtime.onInstalled.addListener(connect)
 connect()
 
-// --- the popup asks for the status (only the extension's own pages can send this) ------------------------------
+// --- the popup and the confirm page ask for the status (only the extension's own pages can send this) -------------
+// 'reconnect' (the confirm page right after pairing): load the saved config and connect now, also when the saved
+// values did not change (storage.onChanged does not fire then).
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
-  if (sender.id !== chrome.runtime.id || m?.type !== 'status') return
+  if (sender.id !== chrome.runtime.id) return
+  if (m?.type === 'reconnect') {
+    void loadCfg().then(() => {
+      if (ws && !wsReady) { try { ws.close(4003, 'reconnect') } catch {} ws = null }
+      lastError = ''
+      connect()
+      reply({ ok: true })
+    })
+    return true
+  }
+  if (m?.type !== 'status') return
   const now = Date.now()
   const inUse = [...claims.values()].filter((c) => now - c.lastAt < CLAIM_IDLE_MS && clients.has(c.cid))
   reply({
     configured: configured(),
     server: cfg.server,
-    connected: !!(ws && ws.readyState === 1),
+    // Connected only once the server accepted this Chrome (through the relay: the challenge answered, {authed}); an
+    // open socket the server has not accepted yet is still connecting.
+    connected: !!(ws && ws.readyState === 1 && wsReady),
+    connecting: !!(ws && ws.readyState <= 1 && !wsReady),
+    error: lastError,
     tabs: tabCount,
     claims: inUse.map((c) => ({ label: c.label || 'An agent', url: c.url || '' })),
   })

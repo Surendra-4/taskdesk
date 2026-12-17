@@ -21,8 +21,8 @@ enum NetLink: Equatable {
     case web
 }
 
-/// `mesh`: the phone is paired over the Taskdesk network (then every `*.ts.net` page counts as the server's: it can
-/// reach no other). `hosts`: the server's own host names as the phone knows them (no port).
+/// `mesh`: the phone is paired over the Taskdesk network (then every `*.ts.net` page, an old link in a chat, counts as
+/// the server's: it can reach no other). `hosts`: the server's own host names as the phone knows them (no port).
 struct NetCtx: Equatable {
     var mesh: Bool
     var hosts: [String]

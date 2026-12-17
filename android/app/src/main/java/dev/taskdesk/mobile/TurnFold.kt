@@ -101,6 +101,8 @@ object TurnFold {
     private fun quietOut(r: Row) = isStep(r) || r.kind == "compact" || r.kind == "fold"
     private fun startsTurn(r: Row) = r.kind == "user" && r.by != "orchestrator" && r.queued != true && r.cardQ != true
     /** "Sent now: the current step was stopped": a queued message went in at once; the turn goes on. */
+    private fun isFileOverlap(r: Row) = r.kind == "activity" && r.act == "overlap" && (r.text ?: "").startsWith("Changes the same files (")
+
     private fun isSentNow(r: Row) = r.kind == "activity" && r.act == "stop" && (r.text ?: "").startsWith("Sent now")
     /** The person (or another task's agent) stopped the turn. */
     private fun isStop(r: Row) = r.kind == "activity" && r.act == "stop" && !isSentNow(r)
@@ -173,6 +175,7 @@ object TurnFold {
             val held = idx.filter { i ->
                 val r = rows[i]
                 if (r.running == true) false
+                else if (isFileOverlap(r)) mode == Mode.FOLD
                 else if (mode == Mode.FOLD && r.keep != null) !r.keep
                 else if (mode == Mode.HIDE && r.keep != null && r.kind != "assistant" && !isStop(r)) !r.keep
                 else if (mode == Mode.HIDE && r.kind == "assistant" && r.keep == true) false
@@ -268,6 +271,7 @@ object TurnFold {
     sealed interface Shown {
         val id: String
         data class One(val e: ChatEvent) : Shown { override val id: String get() = e.id }
+        data class FileOverlaps(val alerts: List<ChatEvent>) : Shown { override val id: String get() = alerts.first().id }
         data class Turn(override val id: String, val events: List<ChatEvent>, val ms: Double?, val stopped: Boolean, val foldId: String? = null) : Shown
     }
 
@@ -291,7 +295,7 @@ object TurnFold {
             end = null,
             by = e.by,
             act = if (activity) e.act else null,
-            text = if ((activity && e.act == "stop") || e.kind == "assistant" || e.kind == "status") e.text else null,
+            text = if ((activity && (e.act == "stop" || e.act == "overlap")) || e.kind == "assistant" || e.kind == "status") e.text else null,
             queued = e.queued == true,
             cardQ = e.cardQ != null,
             tone = noticeTone(e),
@@ -307,14 +311,37 @@ object TurnFold {
 
     /** The chat's rows (tool runs already collapsed, [runs] by their first row's id) in the person's mode. */
     fun shown(rows: List<ChatEvent>, runs: Map<String, List<ChatEvent>>, mode: Mode, live: Boolean, liveSince: Double?): List<Shown> {
-        if (mode == Mode.ALL) return rows.map(::toShown)
         val read = rows.map { e -> toRow(e, runs[e.id]) }
-        return fold(read, mode, live, liveSince).map {
+        val shown = fold(read, mode, live, liveSince).map {
             when (it) {
                 is Out.One -> toShown(rows[it.i])
                 is Out.Fold -> Shown.Turn(it.id, it.rows.map { i -> rows[i] }, it.ms, it.stopped, foldId = null)
             }
         }
+        return groupFileOverlaps(shown)
+    }
+
+    fun groupFileOverlaps(rows: List<Shown>): List<Shown> {
+        val shown = mutableListOf<Shown>()
+        var groupIndex: Int? = null
+        for (item in rows) {
+            val event = (item as? Shown.One)?.e
+            val row = event?.let { toRow(it, null) }
+            if (row != null && startsTurn(row)) groupIndex = null
+            if (event == null || row == null || !isFileOverlap(row)) {
+                shown.add(item)
+                continue
+            }
+            val index = groupIndex
+            if (index == null) {
+                groupIndex = shown.size
+                shown.add(Shown.FileOverlaps(listOf(event)))
+            } else {
+                val group = shown[index] as Shown.FileOverlaps
+                shown[index] = Shown.FileOverlaps(group.alerts + event)
+            }
+        }
+        return shown
     }
 
     /** Deduplicated edited file paths for each finished turn that edited files, keyed by the id of that turn's last
@@ -334,6 +361,7 @@ object TurnFold {
         for (s in shownList) {
             when (s) {
                 is Shown.One -> shownKeyOf[s.id] = s.id
+                is Shown.FileOverlaps -> for (e in s.alerts) shownKeyOf[e.id] = s.id
                 is Shown.Turn -> {
                     shownKeyOf[s.id] = s.id
                     for (e in s.events) shownKeyOf[e.id] = s.id

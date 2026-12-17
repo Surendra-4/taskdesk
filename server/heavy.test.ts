@@ -38,6 +38,12 @@ test('heavy commands: type checks, linters, test runners, builds, browser tests'
     'bun run build',
     'git pull && pnpm build',
     'scripts/check.sh; pnpm lint',
+    // A light command next to it on the same line does not hide it.
+    'pnpm typecheck 2>&1 | grep -v node_modules',
+    'npx tsc --noEmit | grep -v TS6133 | head',
+    'pnpm build && du -h dist',
+    'git diff --stat && pnpm typecheck',
+    'cat package.json; pnpm build',
   ])
     assert.equal(isHeavy(c), true, c);
 });

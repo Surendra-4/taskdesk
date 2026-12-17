@@ -55,12 +55,13 @@ function tokens(q: string): Token[] {
   return out;
 }
 
-/** Keep the fields needed by from: and to: when the list omits older messages. */
+/** Keep the fields needed by from:, to: and has:attachment when the list omits older messages. */
 export function searchParticipants(messages: InboxMessage[]) {
   const from = new Set<string>();
   const to = new Set<string>();
   let sent = false;
   let received = false;
+  let hasAttachment = false;
   for (const m of messages) {
     if (m.fromMe) sent = true;
     else {
@@ -69,8 +70,9 @@ export function searchParticipants(messages: InboxMessage[]) {
       if (m.addr) from.add(m.addr);
     }
     if (m.to) to.add(m.to);
+    if (m.files?.length) hasAttachment = true;
   }
-  return { from: [...from].join("\n"), to: [...to].join("\n"), sent, received };
+  return { from: [...from].join("\n"), to: [...to].join("\n"), sent, received, hasAttachment };
 }
 
 /** Reads what the person typed. Pure. */
@@ -106,11 +108,23 @@ export const searchesLocally = (s: InboxSearch) =>
   !!(s.terms.length || s.not.length || s.from.length || s.notFrom.length || s.to.length || s.notTo.length || s.subject.length || s.notSubject.length || s.unread !== undefined || s.starred !== undefined || s.attachment !== undefined || s.in || s.excludeLater);
 
 const has = (hay: string, v: string) => searchText(hay).includes(v);
+const ADDRESS = /(?<![\w.+'-])([\w.+'-]+)@[a-z0-9.-]+/g;
+/** A value shaped like a domain that is also an address's whole local part, "jane.doe" for jane.doe@example.com, and whose
+ *  words are the person's name there ("Jane Doe", "Doe, Jane"). The name keeps a lookalike out: github.com@evil.example
+ *  does not match from:github.com unless it also calls itself "Github Com". */
+const namedLocalPart = (hay: string, v: string) => {
+  const h = norm(hay);
+  if (![...h.matchAll(ADDRESS)].some((m) => m[1] === v)) return false;
+  const words = new Set(h.replace(ADDRESS, " ").split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+  return v.split(".").every((w) => words.has(w));
+};
 /** A from:/to: value. A bare domain matches only an address's own domain or a subdomain of it (not
- *  evil-example.com or example.com.attacker.net); anything else matches as text. */
+ *  evil-example.com or example.com.attacker.net), or a named person's whole local part (`namedLocalPart`: from:jane.doe);
+ *  anything else matches as text. */
 const personHas = (hay: string, v: string) =>
   /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(v)
-    ? (norm(hay).match(/@[a-z0-9.-]+/g) ?? []).some((a) => { const d = a.slice(1).replace(/\.+$/, ""); return d === v || d.endsWith(`.${v}`); })
+    ? (norm(hay).match(/@[a-z0-9.-]+/g) ?? []).some((a) => { const d = a.slice(1).replace(/\.+$/, ""); return d === v || d.endsWith(`.${v}`); }) ||
+      namedLocalPart(hay, v)
     : has(hay, v);
 const textOf = (m: InboxMessage) => [m.from, m.addr ?? "", m.text, m.to ?? "", ...(m.files ?? [])].join("\n");
 
@@ -124,7 +138,7 @@ export function matchThread(t: InboxThread & { starred?: boolean }, s: InboxSear
   if (s.in === "inbox" && (t.state === "done" || snoozed)) return false;
   if (s.unread !== undefined && !!t.unread !== s.unread) return false;
   if (s.starred !== undefined && !!t.starred !== s.starred) return false;
-  if (s.attachment !== undefined && t.messages.some((m) => m.files?.length) !== s.attachment) return false;
+  if (s.attachment !== undefined && (t.searchParticipants?.hasAttachment ?? t.messages.some((m) => m.files?.length)) !== s.attachment) return false;
   const subject = t.subject ?? "";
   if (!s.subject.every((v) => has(subject, v))) return false;
   if (s.notSubject.some((v) => has(subject, v))) return false;

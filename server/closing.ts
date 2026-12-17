@@ -201,7 +201,7 @@ export function touchedOf(cwd: string, events: ToolEvent[]): Touched {
 export function wipAllScript(own: Touched, others: string[], taskId: string, message: string): string {
   const lines = [
     wipFunction(taskId, message),
-    `td_root() { ( cd "$1" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null ); }`,
+    `td_root() ( d=$1; while [ -n "$d" ] && [ ! -d "$d" ]; do p=\${d%/*}; [ "$p" = "$d" ] && exit 1; d=$p; done; [ -n "$d" ] && cd "$d" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null )`,
     `L=$(mktemp -d 2>/dev/null) || { echo "failed mktemp"; exit 0; }`,
     `: > "$L/roots"; : > "$L/others"`,
     `td_other() { r=$(td_root "$1") && printf '%s\\n' "$r" >> "$L/others"; return 0; }`,

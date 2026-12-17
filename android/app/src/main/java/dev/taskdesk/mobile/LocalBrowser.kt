@@ -12,7 +12,7 @@ object Previews {
     enum class Kind {
         /** `/preview/<token>/…`: the task's own files, served by Taskdesk (server/preview.ts), also on the phone listener. */
         TASK_FILE,
-        /** A page the phone can load itself: a tailnet page, claude.ai, any other http(s) address. */
+        /** A page the phone can load itself: claude.ai, any other https address. */
         WEB,
         /** localhost / 127.0.0.1: it runs on the person's computer, out of the phone's reach. */
         ON_COMPUTER,
@@ -31,7 +31,7 @@ object Previews {
 
     private val LOCAL = Regex("""^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(/|$|\?|#)""", RegexOption.IGNORE_CASE)
 
-    /** `net`: the pairing's NetLinks context (on the Taskdesk network a tailnet page is the server's, NetLinks.kt). */
+    /** `net`: the pairing's NetLinks context (on the Taskdesk network an old `*.ts.net` page of a chat is the server's, NetLinks.kt). */
     fun kindOf(url: String, net: NetLinks.Ctx = NetLinks.NO_CTX): Kind = when {
         url.startsWith("/local-browser/") || url.startsWith("/preview/") -> Kind.TASK_FILE
         else -> when (NetLinks.routeLink(url, net)) {

@@ -59,7 +59,7 @@ class ServersTest {
     }
 
     @Test fun idOfAPairing() {
-        assertEquals("phone://host.tailxxxx.ts.net:5272", Servers.idOf(Pairing("Host.tailXXXX.ts.net", 5272, "t")))
+        assertEquals("phone://host.example.com:5272", Servers.idOf(Pairing("Host.example.com", 5272, "t")))
         assertEquals("phone://100.64.0.1:5272", Servers.idOf(Pairing("100.64.0.1", 5272, "t")))
         assertEquals("net:net.example.com", Servers.idOf(Pairing("office", 5272, "t", MeshLink("https://NET.example.com", "office:5272"))))
     }

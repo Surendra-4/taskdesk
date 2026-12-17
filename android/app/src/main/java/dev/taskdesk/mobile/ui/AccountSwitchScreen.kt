@@ -181,11 +181,7 @@ private fun AccountCard(a: AccountUsage, onUse: (() -> Unit)?, onRelogin: (() ->
             }
             // The one badge set of every account row (SettingsRules.rowState).
             SettingsRules.rowBadge(row)?.let { b ->
-                Text(
-                    b.text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-                    color = if (b.bad) p.danger else if (b.strong) p.onInk else p.inkMuted,
-                    modifier = Modifier.background(if (b.bad) p.danger.copy(alpha = 0.12f) else if (b.strong) p.ink else p.surfaceStrong, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
-                )
+                AccountBadge(b)
             }
         }
         val problem = a.problem
@@ -199,7 +195,7 @@ private fun AccountCard(a: AccountUsage, onUse: (() -> Unit)?, onRelogin: (() ->
             Bar(tr("5 hours"), u?.fiveHour)
             Bar(tr("Week"), u?.sevenDay)
         }
-        AccountFooter(tasks = a.tasks?.size ?: 0, usableAgain = row.usableAgain, checked = SettingsRules.checkedAgo(a.checkedAt ?: a.usage?.at))
+        AccountFooter(tasks = a.tasks?.size, usableAgain = row.usableAgain, checked = SettingsRules.checkedAgo(a.usage?.at ?: a.checkedAt))
         if (onUse != null || onRelogin != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
             onRelogin?.let { r ->
                 if (onUse == null) Button(onClick = r, enabled = enabled) { Text(tr("Sign in again")) }

@@ -20,7 +20,7 @@ export const caps = {
   keychain: !server,
   /** The Electron app shell (window tiling, the app menu). */
   electron: !server,
-  /** Keep awake with pmset while tasks work. */
+  /** Keep awake while tasks work (pmset on macOS, systemd-inhibit on Linux, SetThreadExecutionState on Windows). */
   awake: !server,
   /** Local speech to text with whisper.cpp (dictate.ts still needs whisper-server and the model). On by default, also on
    *  a server, where install-server.sh builds it; TASKDESK_DICTATION=0 turns it off there. */
@@ -48,7 +48,7 @@ export function testInstance(env: NodeJS.ProcessEnv = process.env, home = os.hom
 export const hubName = () => (server ? os.hostname() : 'This computer');
 
 /** Extra Host names the API and the web UI answer to in server mode (TASKDESK_PUBLIC_HOSTS, comma list),
- * for example the tailnet name that `tailscale serve` forwards. Empty on the Mac. */
+ * for example the server's own https name behind a reverse proxy. Empty on the Mac. */
 export function publicHosts(): string[] {
   if (!server) return [];
   return (process.env.TASKDESK_PUBLIC_HOSTS ?? '')
@@ -79,3 +79,25 @@ export function noNewPrivs(status?: string): boolean {
  * /etc/taskdesk/people.sudo, and people with sudo (add-person.sh --sudo) can run `sudo -n …` in their units.
  */
 export const sudoBlocked = () => server && noNewPrivs();
+
+/**
+ * Managed Taskdesk Cloud account URL (e.g. https://app.taskdesk.dev) when this server is hosted by Taskdesk Cloud.
+ * Reads TASKDESK_CLOUD_URL, or falls back to the hosted AI gateway URL (TASKDESK_OPENAI_BASE_URL ending in /ai/v1 with
+ * a tdai_ token) for managed servers provisioned before TASKDESK_CLOUD_URL was written to /etc/taskdesk/env.
+ */
+export function cloudAccountUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.TASKDESK_MODE !== 'server') return null;
+  const raw = env.TASKDESK_CLOUD_URL?.trim();
+  const inferred =
+    !raw && /^tdai_/.test(env.TASKDESK_SECRET_OPENAI_KEY ?? '') && env.TASKDESK_OPENAI_BASE_URL?.trim().endsWith('/ai/v1')
+      ? env.TASKDESK_OPENAI_BASE_URL.trim().slice(0, -'/ai/v1'.length)
+      : null;
+  const candidate = raw || inferred;
+  if (!candidate) return null;
+  try {
+    const u = new URL(candidate);
+    return u.protocol === 'https:' ? u.origin : null;
+  } catch {
+    return null;
+  }
+}

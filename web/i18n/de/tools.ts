@@ -1,6 +1,7 @@
 // German for the steps of the chat: each tool call's label (web/toolitem.ts TOOL_LABEL_KEYS, set by the server) and the
 // group line (web/toolgroup.ts). The phone apps have the same German in their chat dictionaries.
 export const DE_TOOLS: Record<string, string> = {
+  'File overlap': 'Überschneidende Dateien',
   'Ran {command}': '{command} ausgeführt',
   'Ran {command} on the computer': '{command} auf dem Computer ausgeführt',
   'Read the output of a command': 'Ausgabe eines Befehls gelesen',

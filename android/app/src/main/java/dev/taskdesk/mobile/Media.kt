@@ -5,10 +5,12 @@ import dev.taskdesk.mobile.api.ChatEvent
 /** Images and videos in the chat, like `Media` in ios/Taskdesk/TaskDetailView.swift. Pure, tested. */
 object Media {
     private val EXTS = setOf("mp4", "webm", "mov", "png", "jpg", "jpeg", "gif", "webp")
+    private val IMAGES = setOf("png", "jpg", "jpeg", "gif", "webp")
     private val VIDEO = setOf("mp4", "webm", "mov")
 
     private fun ext(p: String) = p.substringAfterLast('/').substringAfterLast('.', "").lowercase()
     fun isMedia(p: String) = ext(p) in EXTS
+    fun isImage(p: String) = ext(p) in IMAGES
     fun isVideo(p: String) = ext(p) in VIDEO
 
     /** The card's media plus file:// links to an image or a video (as on the computer). */
@@ -26,9 +28,31 @@ object Attachments {
     /** An image's number after its path ("/x.png (image #2)", web/imagerefs.ts); not part of the path. */
     private val IMAGE_NUMBER = Regex("""\s+\(image #\d+\)$""")
 
-    /** The message with the saved files' paths after it. */
-    fun compose(text: String, paths: List<String>): String =
-        if (paths.isEmpty()) text.trim() else "$text\n\n$MARKER\n${paths.joinToString("\n") { "- $it" }}".trim()
+    /** The message with the saved files' paths after it (with `(image #n)` when `[image #n]` labels are used). */
+    fun compose(text: String, paths: List<String>): String {
+        if (paths.isEmpty()) return text.trim()
+        val hasRefs = REF.containsMatchIn(text)
+        var img = 0
+        val lines = paths.map { p ->
+            if (hasRefs && Media.isImage(p)) "- $p (image #${++img})" else "- $p"
+        }
+        return "$text\n\n$MARKER\n${lines.joinToString("\n")}".trim()
+    }
+
+    /** Inserts `[image #n]` into the composer text. */
+    fun insertRef(text: String, n: Int): String {
+        val lead = if (text.isNotEmpty() && !text.last().isWhitespace()) " " else ""
+        return "$text$lead[image #$n] "
+    }
+
+    /** Removes `[image #n]` and renumbers later `[image #k]` labels down by one. */
+    fun dropRef(text: String, n: Int): String {
+        val stripped = text.replace(Regex("""\[image[ \u00A0]#$n\] ?"""), "")
+        return REF.replace(stripped) { m ->
+            val k = m.groupValues[1].toInt()
+            if (k > n) "[image #${k - 1}]" else m.value
+        }
+    }
 
     /** The typed part and the files of a message. */
     fun split(text: String): Pair<String, List<String>> {
@@ -47,6 +71,19 @@ object Attachments {
         }.toMap()
     }
     private val NUMBERED = Regex("""^(.*\S)\s+\(image #(\d+)\)$""")
+
+    /**
+     * A message on its way back into the reply box, behind `taken` pictures already there: its text and its file paths.
+     * Its "[image #n]" labels get the number each picture now has in the box, as `compose` will number them.
+     */
+    fun restore(message: String, taken: Int = 0): Pair<String, List<String>> {
+        val (body, paths) = split(message)
+        val numbers = imageRefs(message).entries.associate { (n, path) -> path to n }
+        var n = taken
+        val renumbered = paths.filter(Media::isImage).mapNotNull { path -> (++n).let { now -> numbers[path]?.let { it to now } } }.toMap()
+        val text = REF.replace(body) { m -> renumbered[m.groupValues[1].toInt()]?.let { "[image #$it]" } ?: m.value }
+        return text to paths
+    }
 
     /** The text split around "[image #n]" labels: each part is its text and, for a label, its number (web refParts). */
     fun refParts(body: String): List<Pair<String, Int?>> {

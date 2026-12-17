@@ -1,10 +1,9 @@
-// The person's connector gateway (kit/lib/gateway.mjs) for their own computer, through Taskdesk's web port. On
-// Tailscale the computer reaches the gateway directly at http://<MagicDNS name>:<port>. On the Taskdesk network
-// (docs/mesh.md) the desktop app's proxy reaches only the server's web port, and the gateway listens on loopback (and
-// tailnet addresses, which a mesh-only server has none of). So Taskdesk forwards
+// The person's connector gateway (kit/lib/gateway.mjs) for their own computer, through Taskdesk's web port. The
+// desktop app's proxy on the Taskdesk network (docs/mesh.md) reaches only the server's web port, and the gateway
+// listens on loopback only. So Taskdesk forwards
 //   /gateway/u/<person>/connectors and /gateway/u/<person>/mcp/<name>
-// to that person's own gateway on 127.0.0.1, and nothing else: only the person the request comes from (their mesh or
-// Tailscale login), only these two paths. The gateway still checks its bearer key (the gateway key) on every call, as
+// to that person's own gateway on 127.0.0.1, and nothing else: only the person the request comes from (their Taskdesk
+// network login), only these two paths. The gateway still checks its bearer key (the gateway key) on every call, as
 // before; Taskdesk passes it on and never reads it.
 import http from 'node:http';
 

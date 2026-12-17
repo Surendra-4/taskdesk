@@ -255,7 +255,7 @@ export function smsView(person: string, now = Date.now()) {
   sweepSms(now);
   return [...all().values()]
     .filter((r) => r.person === person)
-    .sort((a, b) => b.createdAt - a.createdAt)
+    .sort((a, b) => (a.state === 'pending' ? 0 : 1) - (b.state === 'pending' ? 0 : 1) || b.createdAt - a.createdAt)
     .slice(0, 20)
     .map((r) => ({ id: r.id, taskId: r.taskId, taskTitle: r.taskTitle, reason: r.reason, site: r.site, host: r.host, from: r.from ?? null, state: r.state, createdAt: r.createdAt, decidedAt: r.decidedAt ?? null, sender: r.sender ?? null, until: r.state === 'approved' ? (r.decidedAt ?? r.createdAt) + CODE_MS : 0 }));
 }

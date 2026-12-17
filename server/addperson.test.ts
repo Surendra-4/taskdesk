@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { checkNewPerson, checkRemove, checkRoleChange, freeId, idFromName, parseAddStatus } from './addperson.ts';
 
-const people = [{ id: 'tim', name: 'Tim', logins: ['tim@example.com'] }, { id: 'ana', name: 'Ana', logins: ['ana@example.com'] }];
+const people = [{ id: 'tim', name: 'Tim' }, { id: 'ana', name: 'Ana' }];
 
 test('idFromName: ASCII id from a name', () => {
   assert.equal(idFromName('Ana Weber'), 'ana-weber');
@@ -34,28 +34,28 @@ test('freeId: numbers a taken or reserved id', () => {
   assert.equal(freeId('company', []), 'company-2');
 });
 
-test('checkNewPerson: a Tailscale server needs a login, a Taskdesk network server makes one', () => {
-  const ts = checkNewPerson({ name: 'Bob Brown', login: 'bob@example.com', admin: true }, people, false, 'abcd1234abcd1234');
-  assert.deepEqual(ts, { ok: true, request: { rid: 'abcd1234abcd1234', id: 'bob-brown', name: 'Bob Brown', login: 'bob@example.com', admin: true, mesh: false } });
-  const mesh = checkNewPerson({ name: 'Bob', login: 'ignored@example.com' }, people, true, 'abcd1234abcd1234');
-  assert.deepEqual(mesh, { ok: true, request: { rid: 'abcd1234abcd1234', id: 'bob', name: 'Bob', login: 'bob@taskdesk.invalid', admin: false, mesh: true } });
+test('checkNewPerson: the login is made from the id; without the Taskdesk network nobody is added', () => {
+  const mesh = checkNewPerson({ name: 'Bob Brown', admin: true }, people, true, 'abcd1234abcd1234');
+  assert.deepEqual(mesh, { ok: true, request: { rid: 'abcd1234abcd1234', id: 'bob-brown', name: 'Bob Brown', login: 'bob-brown@taskdesk.invalid', admin: true, mesh: true } });
+  // A login typed by the client (the old Tailscale field) is never used.
+  const typed = checkNewPerson({ name: 'Bob', login: 'bob@example.com' } as never, people, true, 'abcd1234abcd1234');
+  assert.equal(typed.ok && typed.request.login, 'bob@taskdesk.invalid');
+  const none = checkNewPerson({ name: 'Bob' }, people, false, 'abcd1234abcd1234');
+  assert.equal(none.ok, false);
+  assert.match((none as { error: string }).error, /Taskdesk network/);
 });
 
 test('checkNewPerson: says what to change', () => {
-  const bad = (input: Parameters<typeof checkNewPerson>[0], mesh = false) => {
-    const r = checkNewPerson(input, people, mesh, 'abcd1234abcd1234');
+  const bad = (input: Parameters<typeof checkNewPerson>[0]) => {
+    const r = checkNewPerson(input, people, true, 'abcd1234abcd1234');
     assert.equal(r.ok, false);
     return (r as { error: string }).error;
   };
   assert.match(bad({ name: '' }), /name/);
-  assert.match(bad({ name: '-rf', login: 'x@example.com' }), /dash/);
-  assert.match(bad({ name: 'Tim', login: 'x@example.com' }), /name/);
-  assert.match(bad({ name: '李雷', login: 'x@example.com' }), /letter/);
-  assert.match(bad({ name: 'Bob' }), /Tailscale login/);
-  assert.match(bad({ name: 'Bob', login: 'no at sign' }), /Tailscale login/);
-  assert.match(bad({ name: 'Bob', login: '-x@example.com' }), /Tailscale login/);
-  assert.match(bad({ name: 'Bob', login: 'ANA@example.com' }), /already/);
-  assert.match(bad({ name: 'Admin', login: 'a@example.com' }), /reserved/);
+  assert.match(bad({ name: '-rf' }), /dash/);
+  assert.match(bad({ name: 'Tim' }), /name/);
+  assert.match(bad({ name: '李雷' }), /letter/);
+  assert.match(bad({ name: 'Admin' }), /reserved/);
 });
 
 test('parseAddStatus: keeps only what it can trust', () => {
@@ -83,7 +83,7 @@ function run(req: unknown, opts: { mesh?: boolean; addFails?: boolean; gatewayFa
   const data = path.join(dir, 'data');
   const state = path.join(dir, 'state');
   fs.mkdirSync(path.join(data, 'people'), { recursive: true });
-  fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify(opts.people ?? { people: [{ id: 'tim', name: 'Tim', logins: ['tim@example.com'], admin: true }] }));
+  fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify(opts.people ?? { people: [{ id: 'tim', name: 'Tim', admin: true }] }));
   const stub = (name: string, body: string) => {
     const f = path.join(dir, name);
     fs.writeFileSync(f, `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
@@ -95,7 +95,7 @@ function run(req: unknown, opts: { mesh?: boolean; addFails?: boolean; gatewayFa
   const gateway = stub('gateway.sh', opts.gatewayFails ? `echo "gateway $* [${step}]" >> "${dir}/calls"; echo "no kit"; exit 1` : `echo "gateway $* [${step}]" >> "${dir}/calls"`);
   const mesh = stub('mesh.sh', `echo "mesh $* [${step}]" >> "${dir}/calls"; echo "noise"; echo "taskdesk://join?control=https%3A%2F%2Fx.example&target=a%3A80&key=k1"`);
   const env = path.join(dir, 'env');
-  fs.writeFileSync(env, opts.mesh ? 'TASKDESK_MESH_CONTROL=https://x.example\n' : 'OTHER=1\n');
+  fs.writeFileSync(env, opts.mesh === false ? 'OTHER=1\n' : 'TASKDESK_MESH_CONTROL=https://x.example\n');
   fs.writeFileSync(path.join(data, 'people', 'request.json'), typeof req === 'string' ? req : JSON.stringify(req));
   const r = spawnSync('bash', [SCRIPT, data], {
     encoding: 'utf8',
@@ -105,31 +105,23 @@ function run(req: unknown, opts: { mesh?: boolean; addFails?: boolean; gatewayFa
   const status = fs.existsSync(path.join(state, 'status.json')) ? JSON.parse(read(path.join(state, 'status.json'))) : null;
   return { r, status, calls: read(path.join(dir, 'calls')), requestLeft: fs.existsSync(path.join(data, 'people', 'request.json')) };
 }
-const REQ = { rid: 'abcd1234abcd1234', id: 'bob', name: 'Bob Brown', login: 'bob@example.com', admin: true, mesh: false };
+const REQ = { rid: 'abcd1234abcd1234', id: 'bob', name: 'Bob Brown', login: 'bob@taskdesk.invalid', admin: true, mesh: true };
 
-test('people-request.sh: adds the person in steps, never runs install-server.sh, deletes the request', { skip: noTools }, () => {
+test('people-request.sh: adds the person in steps, never runs install-server.sh, deletes the request, carries the invite link', { skip: noTools }, () => {
   const { r, status, calls, requestLeft } = run(REQ);
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.equal(requestLeft, false);
-  // The account without a gateway of its own, then the gateway as its own step; no restart, no install-server.sh.
-  assert.deepEqual(calls.trim().split('\n'), ['added bob --login bob@example.com --name Bob Brown --no-gateway --admin [running:account]', 'gateway td-bob [running:gateway]']);
+  // The account without a gateway of its own, then the gateway as its own step, the invite last; no restart, no install-server.sh.
+  assert.deepEqual(calls.trim().split('\n'), ['added bob --name Bob Brown --no-gateway --admin [running:account]', 'gateway td-bob [running:gateway]', 'mesh --join bob --raw [running:invite]']);
   assert.doesNotMatch(calls, /install/);
   assert.equal(status.state, 'done');
   assert.equal(status.step, undefined, 'a finished run names no step');
   assert.equal(status.id, 'bob');
-  assert.equal(status.code, undefined);
-});
-
-test('people-request.sh: on a Taskdesk network server the invite is the last step and the status carries the link', { skip: noTools }, () => {
-  const { r, status, calls } = run({ ...REQ, login: 'bob@taskdesk.invalid', mesh: true, admin: false }, { mesh: true });
-  assert.equal(r.status, 0, r.stderr + r.stdout);
-  assert.deepEqual(calls.trim().split('\n'), ['added bob --login bob@taskdesk.invalid --name Bob Brown --no-gateway [running:account]', 'gateway td-bob [running:gateway]', 'mesh --join bob --raw [running:invite]']);
-  assert.equal(status.state, 'done');
   assert.equal(status.code, 'taskdesk://join?control=https%3A%2F%2Fx.example&target=a%3A80&key=k1');
 });
 
 test('people-request.sh: a gateway that does not start is a note in the log, not a failed add', { skip: noTools }, () => {
-  const { r, status, calls } = run({ ...REQ, login: 'bob@taskdesk.invalid', mesh: true }, { mesh: true, gatewayFails: true });
+  const { r, status, calls } = run(REQ, { gatewayFails: true });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.match(calls, /mesh --join bob/);
   assert.equal(status.state, 'done');
@@ -157,15 +149,14 @@ test('people-request.sh: refuses requests that are odd, wrong for the server or 
   refused({ ...REQ, id: 'admin' }, {}, /reserved/);
   refused({ ...REQ, name: '--sudo' }, {}, /valid name/);
   refused({ ...REQ, name: 'Bob\nBrown' }, {}, /valid name/);
-  refused({ ...REQ, login: '-x@example.com' }, {}, /valid login/);
-  refused({ ...REQ, login: 'a b@example.com' }, {}, /valid login/);
+  refused({ ...REQ, login: '-x@taskdesk.invalid' }, {}, /valid login|login is bob@taskdesk\.invalid/);
+  refused({ ...REQ, login: 'a b@taskdesk.invalid' }, {}, /valid login|login is bob@taskdesk\.invalid/);
   refused({ ...REQ, admin: 'yes' }, {}, /admin flag/);
   refused({ ...REQ, rid: '../../x' }, {}, /valid id/);
-  refused({ ...REQ, mesh: true, login: 'bob@taskdesk.invalid' }, {}, /network changed/);
-  refused({ ...REQ, login: 'bob@example.com' }, { mesh: true }, /network changed/);
-  refused({ ...REQ, mesh: true, login: 'someone@taskdesk.invalid' }, { mesh: true }, /login is bob@taskdesk\.invalid/);
-  refused({ ...REQ, id: 'tim' }, {}, /already/);
-  refused({ ...REQ, login: 'TIM@example.com' }, {}, /already/);
+  refused(REQ, { mesh: false }, /network/);
+  refused({ ...REQ, mesh: false, login: 'bob@example.com' }, {}, /network/);
+  refused({ ...REQ, login: 'someone@taskdesk.invalid' }, {}, /login is bob@taskdesk\.invalid/);
+  refused({ ...REQ, id: 'tim', login: 'tim@taskdesk.invalid' }, {}, /already/);
 });
 
 test('people-request.sh: nothing happens without a request file or with junk', { skip: noTools }, () => {
@@ -212,7 +203,7 @@ function runRemove(req: unknown, opts: { people?: unknown; allow?: string; remov
   const state = path.join(dir, 'state');
   fs.mkdirSync(path.join(data, 'people'), { recursive: true });
   if (opts.home) fs.mkdirSync(path.join(dir, 'home', opts.home), { recursive: true });
-  fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify(opts.people ?? { people: [{ id: 'tim', name: 'Tim', logins: ['tim@example.com'], admin: true }] }));
+  fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify(opts.people ?? { people: [{ id: 'tim', name: 'Tim', admin: true }] }));
   const allow = path.join(dir, 'people.allow');
   fs.writeFileSync(allow, opts.allow ?? 'td-alice\ntd-bob\n');
   const stub = (name: string, body: string) => {
@@ -223,7 +214,7 @@ function runRemove(req: unknown, opts: { people?: unknown; allow?: string; remov
   const remove = stub('remove.sh', opts.removeFails ? 'echo "systemctl: boom"; exit 1' : `echo "removed $*" >> "${dir}/calls"`);
   const add = stub('add.sh', `echo "added $*" >> "${dir}/calls"`);
   const env = path.join(dir, 'env');
-  fs.writeFileSync(env, 'OTHER=1\n');
+  fs.writeFileSync(env, 'TASKDESK_MESH_CONTROL=https://x.example\n');
   fs.writeFileSync(path.join(data, 'people', 'request.json'), JSON.stringify(req));
   const r = spawnSync('bash', [SCRIPT, data], {
     encoding: 'utf8',
@@ -297,7 +288,7 @@ test('remove-person.sh: checks the id; a dry run changes nothing and says the ho
 const ADD_SCRIPT = path.resolve(import.meta.dirname, '../scripts/add-person.sh');
 test('add-person.sh: grants the service the home by ACL and bind (no restart), installs no engine', { skip: noJq }, () => {
   const dropins = fs.mkdtempSync(path.join(os.tmpdir(), 'td-dropin-'));
-  const dry = spawnSync('bash', [ADD_SCRIPT, 'zed-test', '--login', 'zed@example.com', '--no-gateway', '--dry-run'], {
+  const dry = spawnSync('bash', [ADD_SCRIPT, 'zed-test', '--no-gateway', '--dry-run'], {
     encoding: 'utf8',
     env: { ...process.env, SKIP_SYSTEMD: '1', TASKDESK_DROPIN_DIR: dropins },
   });
@@ -314,6 +305,13 @@ test('add-person.sh: grants the service the home by ACL and bind (no restart), i
   assert.deepEqual(fs.readdirSync(dropins), [], 'a dry run writes nothing');
 });
 
+// People join with a code (TAS-298): a Tailscale login is refused before anything changes.
+test('add-person.sh: --login is refused and says how people join now', { skip: noJq }, () => {
+  const r = spawnSync('bash', [ADD_SCRIPT, 'zed-test', '--login', 'zed@example.com', '--dry-run'], { encoding: 'utf8', env: { ...process.env, SKIP_SYSTEMD: '1' } });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr + r.stdout, /--login is gone.*Settings › Environments › Taskdesk network/);
+});
+
 // Step 4 of add-person.sh reads people.json, then writes it back with the new person. The service writes the same file
 // (a role change, a rename); one that lands in between must not be undone. A stand-in for `ss` (called while the script
 // picks the gateway port, between its read and its write) plays the service and demotes kim; the dry run prints
@@ -321,14 +319,14 @@ test('add-person.sh: grants the service the home by ACL and bind (no restart), i
 test('add-person.sh: a role change the service writes during step 4 is kept', { skip: noJq || (process.platform === 'win32' && 'bash stand-ins need a Linux shell') }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-addrace-'));
   const file = path.join(dir, 'people.json');
-  const entry = (id: string, admin: boolean, port: number) => ({ id, name: id, logins: [`${id}@example.com`], linuxUser: `td-${id}`, admin, git: { name: id, email: `${id}@example.com` }, gateway: { port }, accountOrder: [], allowAgentWake: 'notify' });
+  const entry = (id: string, admin: boolean, port: number) => ({ id, name: id, linuxUser: `td-${id}`, admin, git: { name: id, email: `${id}@example.com` }, gateway: { port }, accountOrder: [], allowAgentWake: 'notify' });
   fs.writeFileSync(file, `${JSON.stringify({ people: [entry('tim', true, 7391), entry('kim', true, 7392)] }, null, 2)}\n`);
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
   const demoted = `${JSON.stringify({ people: [entry('tim', true, 7391), entry('kim', false, 7392)] }, null, 2)}\n`;
   fs.writeFileSync(path.join(dir, 'demoted.json'), demoted);
   fs.writeFileSync(path.join(bin, 'ss'), `#!/bin/sh\ncp "${path.join(dir, 'demoted.json')}" "${file}"\n`, { mode: 0o755 });
-  const dry = spawnSync('bash', [ADD_SCRIPT, 'zed-test', '--login', 'zed@example.com', '--no-gateway', '--dry-run'], {
+  const dry = spawnSync('bash', [ADD_SCRIPT, 'zed-test', '--no-gateway', '--dry-run'], {
     encoding: 'utf8',
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SKIP_SYSTEMD: '1', TASKDESK_DROPIN_DIR: dir, TASKDESK_PEOPLE_FILE: file },
   });

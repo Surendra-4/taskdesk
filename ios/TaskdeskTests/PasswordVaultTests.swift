@@ -132,4 +132,83 @@ final class PasswordVaultTests: XCTestCase {
         ]
         XCTAssertEqual(l.ranks(rows).map(\.item.id), ["c", "b", "a"])
     }
+
+    @MainActor
+    func testFailedSaveKeepsPlainCacheIntactSoRetrySendsChangedFields() async throws {
+        let key = P256.KeyAgreement.PrivateKey()
+        let pub = key.publicKey.x963Representation.base64EncodedString()
+        let person = "alice"
+        var vault = PwVault(slug: "personal", name: "Personal", level: "approval", publicKey: pub, keep: nil, from: nil, items: [])
+        let oldCard = PwCardValue(number: "4111111111111111", name: "Alice", expMonth: "01", expYear: "2030", cvc: "123", zip: nil)
+        let newCard = PwCardValue(number: "4242424242424242", name: "Alice", expMonth: "12", expYear: "2031", cvc: "456", zip: nil)
+        let item = PwItem(
+            id: "item01",
+            kind: "login",
+            title: "Example",
+            urls: ["https://example.com"],
+            hosts: ["example.com"],
+            folder: nil,
+            last4: "1111",
+            exp: "01/2030",
+            updatedAt: 0,
+            archived: false,
+            versions: 0,
+            fields: [
+                "password": try PwCrypto.seal("old-pw", vault: vault, person: person, item: "item01", field: "password"),
+                "notes": try PwCrypto.seal("old-note", vault: vault, person: person, item: "item01", field: "notes"),
+                "card": try PwCrypto.seal(oldCard.json(), vault: vault, person: person, item: "item01", field: "card"),
+            ]
+        )
+        vault.items = [item]
+
+        let session = PwSession()
+        session.page = PwPage(person: person, vaults: [vault])
+        session.openForTests(vault: vault.slug, key: key)
+        XCTAssertEqual(session.value(vault, item, "password"), "old-pw")
+        XCTAssertEqual(session.value(vault, item, "notes"), "old-note")
+        XCTAssertEqual(session.value(vault, item, "card"), oldCard.json())
+
+        // First attempt fails before reaching the server: cached plaintext must stay at the saved values.
+        let firstOk = await session.save(
+            vault: vault,
+            item: item,
+            title: "Example",
+            url: "https://example.com",
+            values: ["password": "new-pw", "notes": ""],
+            card: newCard
+        ) { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        XCTAssertFalse(firstOk)
+        XCTAssertNotNil(session.error)
+        XCTAssertEqual(session.value(vault, item, "password"), "old-pw")
+        XCTAssertEqual(session.value(vault, item, "notes"), "old-note")
+        XCTAssertEqual(session.value(vault, item, "card"), oldCard.json())
+
+        // Retry with the same edits must still detect and send every changed field, then update the cache.
+        var sentBody: [String: Any]?
+        let retryOk = await session.save(
+            vault: vault,
+            item: item,
+            title: "Example",
+            url: "https://example.com",
+            values: ["password": "new-pw", "notes": ""],
+            card: newCard
+        ) { body in
+            sentBody = body
+        }
+        XCTAssertTrue(retryOk)
+        XCTAssertNil(session.error)
+        let fields = try XCTUnwrap(sentBody?["fields"] as? [String: Any])
+        XCTAssertTrue(fields["notes"] is NSNull)
+        let pwMap = try XCTUnwrap(fields["password"] as? [String: Any])
+        let pwSealed = PwSealed(v: pwMap["v"] as! Int, epk: pwMap["epk"] as! String, box: pwMap["box"] as! String, kid: pwMap["kid"] as! String)
+        XCTAssertEqual(try PwCrypto.open(pwSealed, key: key, person: person, vault: vault.slug, item: item.id, field: "password"), "new-pw")
+        let cardMap = try XCTUnwrap(fields["card"] as? [String: Any])
+        let cardSealed = PwSealed(v: cardMap["v"] as! Int, epk: cardMap["epk"] as! String, box: cardMap["box"] as! String, kid: cardMap["kid"] as! String)
+        XCTAssertEqual(try PwCrypto.open(cardSealed, key: key, person: person, vault: vault.slug, item: item.id, field: "card"), newCard.json())
+        XCTAssertEqual(session.value(vault, item, "password"), "new-pw")
+        XCTAssertEqual(session.value(vault, item, "notes"), "")
+        XCTAssertEqual(session.value(vault, item, "card"), newCard.json())
+    }
 }

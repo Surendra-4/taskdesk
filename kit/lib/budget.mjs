@@ -17,7 +17,12 @@ export function claudeMdFiles(home = HOME) {
   const out = []
   const seen = new Set()
   const walk = (file, depth) => {
-    if (seen.has(file) || depth > 5 || !fs.existsSync(file)) return
+    if (seen.has(file) || depth > 5) return
+    try {
+      if (!fs.statSync(file).isFile()) return
+    } catch {
+      return
+    }
     seen.add(file)
     const text = fs.readFileSync(file, 'utf8')
     out.push({ file, lines: text.split('\n').length - (text.endsWith('\n') ? 1 : 0), bytes: Buffer.byteLength(text) })

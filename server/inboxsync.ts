@@ -92,13 +92,13 @@ export const sendsInCode = (s: InboxSource) => !!s.connector && (s.channel === '
 export type SendHow = { mode?: 'reply' | 'all' | 'forward'; msg?: string; to?: string; cc?: string; files?: unknown; /** Slack: also send to the channel */ broadcast?: unknown };
 export function sendInput(t: Pick<InboxThread, 'ext' | 'messages'>, s: InboxSource, text: string, how: SendHow = {}): SendInput {
   const base = { channel: s.channel, connector: s.connector, account: s.account, text };
+  const msg = typeof how.msg === 'string' && t.messages.some((m) => m.id === how.msg) ? how.msg : undefined;
   if (s.channel === 'slack') {
-    const r = slackReplyTarget(t);
+    const r = slackReplyTarget(t, msg);
     return { ...base, channelId: r.channel, threadTs: r.threadTs, ...(how.broadcast === true ? { broadcast: true } : {}) };
   }
   const own = (v: unknown) => (typeof v === 'string' && v.trim() ? v.replace(/[\r\n]+/g, ' ').trim().slice(0, 2000) : undefined);
   const mode = how.mode === 'reply' || how.mode === 'forward' ? how.mode : undefined;
-  const msg = typeof how.msg === 'string' && t.messages.some((m) => m.id === how.msg) ? how.msg : undefined;
   // A forward's attachments the person kept: their numbers in the message (default all).
   const files = mode === 'forward' && Array.isArray(how.files) ? [...new Set(how.files.filter((n): n is number => Number.isInteger(n) && n >= 0 && n < 100))] : undefined;
   return { ...base, ext: t.ext, ...(mode ? { mode } : {}), ...(msg ? { msg } : {}), ...(own(how.to) ? { to: own(how.to) } : {}), ...(own(how.cc) ? { cc: own(how.cc) } : {}), ...(files ? { files } : {}) };

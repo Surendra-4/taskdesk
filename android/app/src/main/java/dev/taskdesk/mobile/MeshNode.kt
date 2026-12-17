@@ -154,7 +154,7 @@ object MeshNode {
         // Without a key the node can only come back with its saved keys; never wait for a login that cannot come.
         if (key.isNullOrEmpty() && dir.list().isNullOrEmpty()) throw StartException(tr("This phone has left the Taskdesk network. Connect it again."), left = true)
         dir.mkdirs()
-        // The interface the node binds to is the process's (tailscale's netmon), not the node's: name the phone's
+        // The interface the node binds to is the process's (the engine's netmon), not the node's: name the phone's
         // current one, else a node started after a network change in the background binds to the interface that is
         // gone and never reaches its server ("tsnet.Up: context deadline exceeded").
         if (lastNetwork != null) runCatching { engine.networkChanged(lastIf, lastGateway) }
@@ -277,8 +277,7 @@ object MeshNode {
      * A report of the phone's default network: an id of it (network, interface, addresses), or "none"; `ifName` and
      * `gateway` from its LinkProperties. The first one is only remembered. A different one while a node runs is told
      * to the node, which keeps running with the same port and secret: the Go node learns nothing of Android's network
-     * by itself (it would look again only after 10 minutes) and would hang on the address that is gone. As the
-     * Tailscale app does. Measured with scripts/mesh-netswitch.sh: requests go on about 2 s after a 2 s gap, against
+     * by itself (it would look again only after 10 minutes) and would hang on the address that is gone. Measured with scripts/mesh-netswitch.sh: requests go on about 2 s after a 2 s gap, against
      * 4 to 6 s untold (on Android much longer) and 5 s plus the gap for a stop and start.
      */
     fun networkChanged(network: String, usable: Boolean, ifName: String = "", gateway: String = "", now: Long = System.currentTimeMillis()) {

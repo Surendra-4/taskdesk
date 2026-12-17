@@ -6,12 +6,19 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isServer } from './mode.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-terminal-'));
 process.env.TASKDESK_DATA = dir;
 process.env.SHELL = '/bin/bash';
-const { openTerminal, attachTerminal, plainTail, killTerminal, runningTerminals, setTerminalGrace, clampResize, terminalOutput, writeTerminal, MAX_COLS, MAX_ROWS } = await import('./terminal.ts');
+const { openTerminal, attachTerminal, plainTail, killTerminal, runningTerminals, setTerminalGrace, clampResize, terminalOutput, writeTerminal, terminalShell, shellArgs, MAX_COLS, MAX_ROWS } = await import('./terminal.ts');
 const store = await import('./store.ts');
+
+/** A command that keeps the terminal open for about 30 s in the shell here (cmd.exe has no `sleep`). */
+const SLEEP = process.platform === 'win32' ? 'ping -n 31 127.0.0.1 >nul' : 'sleep 30';
+/** One that reads a line from its terminal and writes it back: `read -r` on POSIX, `set /p` and a second expansion
+ *  on cmd.exe (`%x%` would otherwise be expanded before the read runs). */
+const READ_BACK = process.platform === 'win32' ? 'echo ready & set /p x=& call echo got:%x%' : 'echo ready; read -r x; echo "got:$x"';
 
 /** A stand-in for the pane's WebSocket. */
 class FakeSocket extends EventEmitter {
@@ -26,7 +33,7 @@ const ws = () => new FakeSocket() as unknown as import('ws').WebSocket & FakeSoc
 function sleeper(taskId?: string) {
   let id = '';
   const exited = new Promise<number>((resolve) => {
-    id = openTerminal({ cwd: dir, taskId, command: 'sleep 30', onExit: (code) => resolve(code) });
+    id = openTerminal({ cwd: dir, taskId, command: SLEEP, onExit: (code) => resolve(code) });
   });
   return { id, exited };
 }
@@ -90,7 +97,7 @@ test('the requester can attach to an account sign-in terminal', async () => {
   const { openAccountTerminal } = await import('./routes/accounts.ts');
   const { canAttachTerminal } = await import('./authz.ts');
   const requester = { person: 'alice', actor: { kind: 'person' as const, person: 'alice' } };
-  const id = openAccountTerminal(requester, { cwd: dir, command: 'true' });
+  const id = openAccountTerminal(requester, { cwd: dir, command: 'exit 0' });
   assert.equal(canAttachTerminal(requester, id), true);
   assert.equal(canAttachTerminal({ person: 'bob', actor: { kind: 'person', person: 'bob' } }, id), false);
 });
@@ -100,12 +107,18 @@ test('writeTerminal types into a running terminal (a sign-in code from the phone
   setTerminalGrace(60_000);
   let id = '';
   const exited = new Promise<number>((resolve) => {
-    id = openTerminal({ cwd: dir, command: 'echo ready; read -r x; echo "got:$x"', onExit: (code) => resolve(code) });
+    // The second read keeps the shell open until the test has seen the answer: output a shell prints right
+    // before it exits can miss the buffer on a busy machine (node-pty gives up on it 200 ms after the exit).
+    const command = `${READ_BACK}${process.platform === 'win32' ? ' & set /p _=' : '; read -r _'}`;
+    id = openTerminal({ cwd: dir, command, onExit: (code) => resolve(code) });
   });
-  await until('terminal ready', () => /ready/.test(terminalOutput(id)?.output ?? ''), 5_000);
+  const output = () => terminalOutput(id)?.output ?? '';
+  // "ready" on a line of its own: the buffer starts with the command, which has the word in it too.
+  await until('terminal ready', () => /\nready\r?\n/.test(output()), 5_000, { detail: output });
   assert.equal(writeTerminal(id, '4/0AbCd\r'), true);
+  await until('the code read back', () => /got:4\/0AbCd/.test(output()), 10_000, { detail: output });
+  assert.equal(writeTerminal(id, '\r'), true);
   await within(exited, 10_000);
-  assert.match(terminalOutput(id)?.output ?? '', /got:4\/0AbCd/);
   assert.equal(writeTerminal(id, 'more\r'), false);
   assert.equal(writeTerminal('nope', 'x'), false);
 });
@@ -121,4 +134,46 @@ test('clampResize: validates finite positive integers and clamps to safe PTY bou
   assert.equal(clampResize(Number.POSITIVE_INFINITY, 24), null);
   assert.equal(clampResize('80', 24), null);
   assert.equal(clampResize(80, null), null);
+});
+
+test('phone terminal input requires the task, person and session key; a secret echo never enters scrollback', async () => {
+  const { phoneSession, phoneIO } = await import('./terminal.ts');
+  setTerminalGrace(5000);
+  let id = '';
+  const ended = new Promise<string>(resolve => {
+    id = openTerminal({ cwd: dir, taskId: 'phone', person: true, command: 'read -r value; echo "$value"', onExit: (_, output) => resolve(output) });
+  });
+  const { token } = phoneSession(id, true);
+  assert.equal(phoneIO('other', 'phone', token), null);
+  assert.equal(phoneIO(null, 'other', token), null);
+  assert.equal(phoneIO(null, 'phone', id), null);
+  assert.throws(() => phoneSession(id, false));
+  assert.equal(terminalOutput(id), null);
+  assert.equal(writeTerminal(id, 'other'), false);
+  const other = ws();
+  let closed = false;
+  other.on('close', () => { closed = true });
+  attachTerminal(id, other);
+  assert.ok(closed);
+  assert.deepEqual(phoneIO(null, 'phone', token, 'private-test-input\r'), {ok: true});
+  assert.doesNotMatch(await within(ended, 6000), /private-test-input/);
+  assert.equal(phoneIO(null, 'phone', token)?.exitCode, 0);
+  assert.equal(phoneIO(null, 'phone', token, 'extra\r'), null);
+});
+
+test('the shell a terminal runs and what it runs a command with', () => {
+  if (process.platform === 'win32') {
+    // No /bin/zsh on Windows: cmd.exe (ComSpec), one command line rather than shell arguments — node-pty passes a
+    // string through verbatim, an array it escapes itself, which would break cmd.exe's inner quotes.
+    assert.equal(terminalShell(), process.env.ComSpec || 'cmd.exe');
+    assert.deepEqual(shellArgs(undefined), []);
+    assert.equal(shellArgs('claude'), '/d /s /c claude');
+    // cmd.exe strips the first and last quote of what follows /c, so a command that starts quoted is wrapped once more.
+    assert.equal(shellArgs('"C:\\node.exe" "C:\\kit\\bin\\taskdesk" github login'), '/d /s /c ""C:\\node.exe" "C:\\kit\\bin\\taskdesk" github login"');
+  } else {
+    // A login shell, interactive so a command can ask for input (a sign-in code) and the person's own profile runs.
+    assert.equal(terminalShell(), process.env.SHELL || (isServer() ? '/bin/bash' : '/bin/zsh'));
+    assert.deepEqual(shellArgs(undefined), ['-l']);
+    assert.deepEqual(shellArgs('sleep 30'), ['-lic', 'sleep 30']);
+  }
 });

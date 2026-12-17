@@ -252,15 +252,17 @@ struct MacView: View {
         }
     }
 
-    /// A paired computer: its name, platform word, state and Default; its menu has Make default and Forget this computer.
+    /// A paired computer (web Mac.tsx): the dot says online or offline (since when on a long press), the platform's icon
+    /// before the name, "Offline" under it only when it is; on the right a star for the default computer and its CPU in
+    /// use, in fixed columns (their words on a long press). Its menu has Make default and Forget this computer.
     private func computerRow(_ c: MacPage.Paired, several: Bool) -> some View {
-        HStack(spacing: 10) {
-            Circle().fill(c.online == true ? Color.green : Color.secondary.opacity(0.5)).frame(width: 8, height: 8)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(c.label)
-                Text([ComputerCheck.word(c.platform ?? "mac"), c.online == true ? tr("Connected") : tr("Offline"), several && c.primary == true ? tr("Default") : nil].compactMap { $0 }.joined(separator: " · ")) // i18n-ignore: its parts go through tr()
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+        let on = c.online == true
+        return HStack(spacing: 8) {
+            Dot(tone: on ? .ok : .muted).tipOnHold(on ? (c.since.map { tr("Connected for {when}", ["when": IconCol.span($0)]) } ?? tr("Connected")) : tr("Offline"))
+            IconCell(symbol: PlatformIcon.of(c.platform), tip: ComputerCheck.word(c.platform ?? "mac"))
+            IconColWho(name: c.label, sub: on ? nil : tr("Offline"))
+            IconCell(symbol: several && c.primary == true ? "star.fill" : nil, tip: tr("Default: agents use it when they name no computer"), tone: .on)
+            NumCell(n: on ? c.info?.cpuPct.map { Int($0.rounded()) } : nil, symbol: "cpu", tip: tr("{n} % of its CPU in use", ["n": Int((c.info?.cpuPct ?? 0).rounded())]), text: on ? c.info?.cpuPct.map { "\(Int($0.rounded()))%" } : nil)
             Spacer()
             Menu {
                 if several && c.primary != true {

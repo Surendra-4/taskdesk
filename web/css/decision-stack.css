@@ -8,12 +8,53 @@
 .stack-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .stack-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stack-meta { flex: 1; min-width: 0; color: var(--ink-faint); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stack-meta-jump { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
+.stack-meta-jump:hover { color: var(--ink); text-decoration-color: var(--ink-muted); }
 
-.stack-dots { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 2px; }
-.stack-dot { width: 12px; height: 12px; padding: 0; border: 0; border-radius: var(--radius-2xs); background: var(--line); cursor: pointer; }
+/* Explicit 5 s batch-grace bar with countdown track, Send now, and instant Undo. */
+.stack-grace { display: flex; flex-direction: column; gap: 6px; padding: 7px 10px 0; border-radius: var(--radius-sm); background: var(--surface-hover); overflow: hidden; }
+.stack-grace-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.stack-grace-label { flex: 1; min-width: 140px; font-size: var(--fs-xs); font-weight: 500; color: var(--ink); }
+.stack-grace-actions { display: flex; align-items: center; gap: 4px; }
+.stack-grace-track { height: 2px; margin-inline: -10px; background: var(--line-soft); }
+.stack-grace-fill { height: 100%; background: var(--action); transition: width 0.25s linear; }
+
+/* Segmented progress bar and horizontally scrollable filter pills for Overview & Live Monitor. */
+.stack-progress { display: flex; height: 4px; border-radius: var(--radius-full); overflow: hidden; background: var(--line-soft); gap: 1px; }
+.stack-progress .stack-seg { height: 100%; transition: width 0.2s ease; }
+.stack-progress .stack-seg.done { background: var(--live); }
+.stack-progress .stack-seg.failed { background: var(--danger); }
+.stack-progress .stack-seg.active { background: var(--info); }
+.stack-progress .stack-seg.queued { background: var(--ink-muted); }
+
+.stack-filters { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding-block: 2px; scrollbar-width: none; }
+.stack-filters::-webkit-scrollbar { display: none; }
+.stack-filter { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 1px solid var(--line-soft); border-radius: var(--radius-full); background: transparent; color: var(--ink-muted); font-size: var(--fs-xs); font-weight: 500; cursor: pointer; }
+.stack-filter:hover { background: var(--surface-hover); color: var(--ink); }
+.stack-filter.on { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.stack-filter-n { font-family: var(--font-mono); font-size: var(--fs-2xs); opacity: 0.78; }
+
+.stack-overview-wrap { display: flex; flex-direction: column; gap: 8px; padding-block: 4px; }
+.stack-monitor { display: flex; flex-direction: column; gap: 8px; padding-block: 6px 4px; }
+.stack-monitor-list { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto; }
+.stack-monitor-row { display: flex; align-items: center; gap: 6px; border-radius: var(--radius-sm); border: 0.5px solid var(--line-soft); background: var(--surface); padding-right: 6px; }
+.stack-monitor-row:hover { background: var(--surface-hover); }
+.stack-monitor-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; border: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.stack-monitor-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.stack-monitor-q { flex: 1; min-width: 0; font-size: var(--fs-sm); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stack-monitor-sub { font-size: var(--fs-xs); color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stack-monitor-ans { color: var(--ink); }
+.stack-monitor-phase { font-size: var(--fs-xs); font-weight: 500; flex: none; }
+.stack-monitor-phase.running { color: var(--info); }
+
+.stack-dots { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 4px; }
+.stack-dot { position: relative; width: 12px; height: 12px; padding: 0; border: 0; border-radius: var(--radius-2xs); background: var(--line); cursor: pointer; }
+.stack-dot::after { content: ""; position: absolute; inset: -5px; }
 .stack-dot.open { background: var(--surface-strong); box-shadow: inset 0 0 0 1px var(--line); }
 .stack-dot.back { background: var(--warn); }
 .stack-dot.decided { background: var(--ink-muted); }
+.stack-dot.saving { background: var(--ink-muted); opacity: 0.55; }
+.stack-dot.sent { background: var(--info); opacity: 0.72; }
 .stack-dot.running { background: var(--info); }
 .stack-dot.done { background: var(--live); }
 .stack-dot.failed { background: var(--danger); }
@@ -21,6 +62,10 @@
 
 .stack-kicker { display: flex; align-items: center; gap: 6px; }
 .stack-id { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-faint); }
+.stack-phase { font-size: var(--fs-xs); color: var(--ink-muted); }
+.stack-phase-line { font-size: var(--fs-xs); color: var(--ink-muted); }
+.stack-decided-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.card-ask-bar { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
 .stack-banner { padding: 6px 10px; border-radius: var(--radius-sm); font-size: var(--fs-sm); background: var(--surface-hover); color: var(--ink-muted); }
 .stack-banner.back { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--ink); }
 .stack-banner.changed { background: var(--info-soft); color: var(--ink); }
@@ -59,12 +104,19 @@
 .stack-overview tr.go { cursor: pointer; }
 .stack-overview tr.go:hover td { background: var(--surface-hover); }
 
-/* Where the stack was put up in the chat: one line, a click shows the overview. */
+/* Where the stack was put up in the chat: one line, a click shows the overview and lets the person inspect every card. */
 .stack-row { margin: 6px 0; border-radius: var(--radius-md); box-shadow: 0 0 0 1px var(--line-soft); background: var(--surface); }
-.stack-row-line { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px; border: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.stack-row-line { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; border: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.stack-row-line .card-icon { width: 18px; height: 18px; flex: none; background: var(--surface-strong); color: var(--ink-muted); }
+.stack-row-line .chev { display: inline-flex; flex: none; color: var(--ink-faint); transition: transform 0.15s; }
+.stack-row-line .chev.open { transform: rotate(90deg); }
 .stack-row-title { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stack-row-counts { margin-left: auto; flex: none; color: var(--ink-faint); font-size: var(--fs-xs); }
 .stack-row .stack-overview { padding: 0 8px 8px; }
+.stack-past { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 10px; border-top: 0.5px solid var(--line-soft); }
+.stack-past-nav { display: flex; align-items: center; gap: 8px; padding-top: 8px; }
+.stack-past-body { display: flex; flex-direction: column; gap: 8px; }
+.stack-item.skipped { color: var(--ink-faint); text-decoration: line-through; }
 /* Questions on a card (CardQA.tsx): the card with an open question, and the note after asking. */
 .stack-banner.asking { background: var(--info-soft); color: var(--ink); }
 .stack-banner.info { background: var(--surface-hover); color: var(--ink-muted); }

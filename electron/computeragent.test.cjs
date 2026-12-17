@@ -80,12 +80,12 @@ test('file actions only; the kit\'s actions need the Mac', () => {
 });
 
 test('the agent runs only in the desktop app outside macOS, with a server', () => {
-  assert.equal(a.shouldRun({ platform: 'win32', url: 'https://box.tailxxxx.ts.net', env: {} }), true);
-  assert.equal(a.shouldRun({ platform: 'linux', url: 'https://box.tailxxxx.ts.net', env: {} }), true);
-  assert.equal(a.shouldRun({ platform: 'darwin', url: 'https://box.tailxxxx.ts.net', env: {} }), false, 'the Mac has its service');
+  assert.equal(a.shouldRun({ platform: 'win32', url: 'https://taskdesk.example.com', env: {} }), true);
+  assert.equal(a.shouldRun({ platform: 'linux', url: 'https://taskdesk.example.com', env: {} }), true);
+  assert.equal(a.shouldRun({ platform: 'darwin', url: 'https://taskdesk.example.com', env: {} }), false, 'the Mac has its service');
   assert.equal(a.shouldRun({ platform: 'win32', url: 'http://127.0.0.1:5270', env: {} }), false);
-  assert.equal(a.shouldRun({ platform: 'win32', url: 'https://box.tailxxxx.ts.net', env: { TASKDESK_SMOKE: '1' } }), false);
-  assert.equal(a.shouldRun({ platform: 'win32', url: 'https://box.tailxxxx.ts.net', env: { TASKDESK_COMPUTER_CHANNEL: 'off' } }), false);
+  assert.equal(a.shouldRun({ platform: 'win32', url: 'https://taskdesk.example.com', env: { TASKDESK_SMOKE: '1' } }), false);
+  assert.equal(a.shouldRun({ platform: 'win32', url: 'https://taskdesk.example.com', env: { TASKDESK_COMPUTER_CHANNEL: 'off' } }), false);
   assert.equal(a.shouldRun({ platform: 'linux', url: 'http://127.0.0.1:5271', env: { TASKDESK_COMPUTER_CHANNEL: 'on' } }), true, 'a local test instance');
   assert.equal(a.shouldRun({ platform: 'linux', url: 'http://127.0.0.1:31000', env: {}, mesh: true }), true, 'a server on the Taskdesk network');
   assert.equal(a.shouldRun({ platform: 'darwin', url: 'http://127.0.0.1:31000', env: {}, mesh: true }), false, 'the Mac: its service');
@@ -332,6 +332,27 @@ test('on the Taskdesk network the channel carries the proxy\'s secret', async ()
   }
 });
 
+test('a server that went silent without a close: the computer gives the connection up and connects again', async (t) => {
+  const ch = await channel();
+  const agent = a.createAgent({ server: ch.url, home: os.homedir() });
+  agent.start();
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const realNow = Date.now;
+  let dead;
+  try {
+    await ch.next((m) => m.t === 'hello');
+    dead = ch.sock();
+    dead._socket.pause(); // it reads nothing more, so it never answers a close
+    t.mock.method(Date, 'now', () => realNow() + 90_000);
+    t.mock.timers.tick(30_000);
+    await until('a new connection', () => ch.sock() !== dead, 10_000);
+  } finally {
+    agent.stop();
+    dead?.terminate();
+    ch.close();
+  }
+});
+
 test("commands find the app's own command line first (Linux, Mac); Windows keeps its PATH", () => {
   const env = a.baseEnv('/home/ann', ['/opt/Taskdesk/resources/service/bin']);
   if (process.platform === 'win32') return;
@@ -446,4 +467,50 @@ test('Update now from the phone or the web: the app’s own update answers as th
   assert.deepEqual(hello.update, feed);
   assert.equal(hello.available, true);
   assert.deepEqual(a.updateFields({ feed: () => ({ ...feed, at: Date.now() - 3600_000 }), available: () => null }), {}, 'an old step and an unknown state stay out');
+});
+
+test('onBusy tracks running jobs and tool leases so the desktop app can hold keep awake', async () => {
+  assert.equal(a.isToolSpawn({ kind: 'tool', argv: ['anything'] }), true);
+  assert.equal(a.isToolSpawn({ kind: 'agent', argv: ['cua-driver', 'mcp'] }), false);
+  assert.equal(a.isToolSpawn({ argv: ['cua-driver', 'mcp'] }), true);
+  assert.equal(a.isToolSpawn({ argv: ['claude'] }), false);
+
+  const ch = await channel();
+  const events = [];
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-busy-'));
+  const agent = a.createAgent({
+    server: ch.url,
+    platform: process.platform === 'win32' ? 'windows' : 'linux',
+    host: 'test-pc',
+    home,
+    confirm: async () => true,
+    onBusy: (b) => events.push(b),
+    toolLeaseMs: 80,
+  });
+  agent.start();
+  try {
+    await ch.next((m) => m.t === 'hello');
+    ch.send({ t: 'ready', id: 'c1', name: 'PC' });
+    ch.send({ t: 'run', id: 'j1', command: 'echo ok', auto: true, task: { id: 't1' } });
+    await ch.next((m) => m.t === 'result' && m.id === 'j1');
+    assert.deepEqual(events, [true, false]);
+
+    if (process.platform !== 'win32') {
+      events.length = 0;
+      const sent = [];
+      agent._onProc('p1', { t: 'spawn', kind: 'tool', script: 'cat', auto: true, task: { id: 't1' } }, (m) => sent.push(m));
+      await until('tool lease starts busy', () => events[0] === true, 5_000);
+      await until('tool lease expires after idle', () => events.at(-1) === false, 5_000);
+      assert.deepEqual(events, [true, false]);
+      // New stdin renews the lease, then killing drops it cleanly.
+      agent._onProc('p1', { t: 'stdin', d: Buffer.from('hi\n').toString('base64') }, (m) => sent.push(m));
+      await until('tool lease renews on stdin', () => events.at(-1) === true, 5_000);
+      agent._onProc('p1', { t: 'kill' }, (m) => sent.push(m));
+      await until('tool exit releases busy', () => events.at(-1) === false, 5_000);
+    }
+  } finally {
+    agent.stop();
+    ch.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });

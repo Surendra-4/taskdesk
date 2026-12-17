@@ -2600,6 +2600,210 @@
     "sub1",
     "a1"
    ]
+  },
+  {
+   "name": "file overlap alerts fold with actual steps without adding work time",
+   "mode": "fold",
+   "rows": [
+    {
+     "id": "u1",
+     "kind": "user",
+     "at": 1700000000000
+    },
+    {
+     "id": "t1",
+     "kind": "tool",
+     "at": 1700000001000
+    },
+    {
+     "id": "o1",
+     "kind": "activity",
+     "act": "overlap",
+     "text": "Changes the same files (src/chat.ts) as",
+     "keep": true,
+     "at": 1700000002000
+    },
+    {
+     "id": "a1",
+     "kind": "assistant",
+     "text": "Done.",
+     "at": 1700000003000
+    },
+    {
+     "id": "o2",
+     "kind": "activity",
+     "act": "overlap",
+     "text": "Changes the same files (src/main.ts) as",
+     "keep": false,
+     "at": 1700000009000
+    },
+    {
+     "id": "peer",
+     "kind": "activity",
+     "act": "overlap",
+     "text": "Note from another chat: ready.",
+     "at": 1700000010000
+    }
+   ],
+   "want": [
+    "u1",
+    "[Worked for 3s: t1 o1 o2]",
+    "a1",
+    "peer"
+   ]
+  },
+  {
+   "name": "file overlap alerts survive hide steps and stale keep flags",
+   "mode": "hide",
+   "rows": [
+    {
+     "id": "u1",
+     "kind": "user",
+     "at": 1700000000000
+    },
+    {
+     "id": "t1",
+     "kind": "tool",
+     "at": 1700000001000
+    },
+    {
+     "id": "o1",
+     "kind": "activity",
+     "act": "overlap",
+     "text": "Changes the same files (src/chat.ts) as",
+     "keep": true,
+     "at": 1700000002000
+    },
+    {
+     "id": "a1",
+     "kind": "assistant",
+     "text": "Done.",
+     "at": 1700000003000
+    },
+    {
+     "id": "o2",
+     "kind": "activity",
+     "act": "overlap",
+     "text": "Changes the same files (src/main.ts) as",
+     "keep": false,
+     "at": 1700000009000
+    },
+    {
+     "id": "peer",
+     "kind": "activity",
+     "act": "overlap",
+     "text": "Note from another chat: ready.",
+     "at": 1700000010000
+    }
+   ],
+   "want": [
+    "u1",
+    "o1",
+    "a1",
+    "o2",
+    "peer"
+   ]
+  },
+  {
+   "name": "live file overlap alerts stay available",
+   "mode": "fold",
+   "live": true,
+   "rows": [
+    {
+     "id": "u1",
+     "kind": "user",
+     "at": 1700000000000
+    },
+    {
+     "id": "t1",
+     "kind": "tool",
+     "at": 1700000001000
+    },
+    {
+     "id": "o1",
+     "kind": "activity",
+     "act": "overlap",
+     "text": "Changes the same files (src/chat.ts) as",
+     "keep": true,
+     "at": 1700000002000
+    },
+    {
+     "id": "a1",
+     "kind": "assistant",
+     "text": "Done.",
+     "at": 1700000003000
+    },
+    {
+     "id": "o2",
+     "kind": "activity",
+     "act": "overlap",
+     "text": "Changes the same files (src/main.ts) as",
+     "keep": false,
+     "at": 1700000009000
+    },
+    {
+     "id": "peer",
+     "kind": "activity",
+     "act": "overlap",
+     "text": "Note from another chat: ready.",
+     "at": 1700000010000
+    }
+   ],
+   "want": [
+    "u1",
+    "t1",
+    "o1",
+    "a1",
+    "o2",
+    "peer"
+   ]
+  },
+  {
+   "name": "file overlap alerts alone do not create a Worked row",
+   "mode": "fold",
+   "rows": [
+    {
+     "id": "u1",
+     "kind": "user",
+     "at": 1700000000000
+    },
+    {
+     "id": "o1",
+     "kind": "activity",
+     "act": "overlap",
+     "text": "Changes the same files (src/chat.ts) as",
+     "keep": true,
+     "at": 1700000002000
+    },
+    {
+     "id": "a1",
+     "kind": "assistant",
+     "text": "Done.",
+     "at": 1700000003000
+    },
+    {
+     "id": "o2",
+     "kind": "activity",
+     "act": "overlap",
+     "text": "Changes the same files (src/main.ts) as",
+     "keep": false,
+     "at": 1700000009000
+    },
+    {
+     "id": "peer",
+     "kind": "activity",
+     "act": "overlap",
+     "text": "Note from another chat: ready.",
+     "at": 1700000010000
+    }
+   ],
+   "want": [
+    "u1",
+    "o1",
+    "a1",
+    "o2",
+    "peer"
+   ]
   }
  ],
  "substantive": [

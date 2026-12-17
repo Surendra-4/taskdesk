@@ -106,6 +106,19 @@ class MessageActionsTest {
         assertEquals("the agent's message", r.quote?.who)
     }
 
+    /** Fork, Rewind and Edit: the files come back beside the text, numbered after the picture already in the box. */
+    @Test
+    fun aMessageComesBackWithItsFiles() {
+        val list = "Attached files (open them with the Read tool):"
+        val back = QueuedEdit.restore("Build the page like [image #1]\n\n$list\n- /u/plan.png (image #1)\n- /u/notes.pdf", emptyList(), "")
+        val (text, files) = Attachments.restore(back.text + back.files, taken = 1)
+        assertEquals("Build the page like [image #2]", text)
+        assertEquals(
+            "$text\n\n$list\n- /u/mine.png (image #1)\n- /u/plan.png (image #2)\n- /u/notes.pdf",
+            Attachments.compose(text, listOf("/u/mine.png") + files),
+        )
+    }
+
     @Test
     fun toolInputJsonFallback() {
         val plan = ChatEvent(id = "t1", at = 1.0, kind = "tool", name = "TaskCreate", args = """{"subject":"A"}""")

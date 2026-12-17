@@ -14,7 +14,7 @@ process.env.TASKDESK_DATA = data;
 process.env.TASKDESK_PEOPLE_HOME = homes;
 process.env.TASKDESK_STREAM_HEARTBEAT_MS = '600000';
 for (const u of ['td-ann', 'td-bob', 'td-cy']) fs.mkdirSync(path.join(homes, u));
-const person = (id: string) => ({ id, name: id, logins: [`${id}@example.com`], linuxUser: `td-${id}`, admin: false, git: { name: id, email: `${id}@example.com` }, gateway: { port: 7400 }, accountOrder: [], allowAgentWake: 'no' });
+const person = (id: string) => ({ id, name: id, linuxUser: `td-${id}`, admin: false, git: { name: id, email: `${id}@example.com` }, gateway: { port: 7400 }, accountOrder: [], allowAgentWake: 'no' });
 fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify({ people: [person('ann'), person('bob'), person('cy')] }));
 
 const { reloadPeople } = await import('./people.ts');
@@ -25,8 +25,7 @@ console.error = orig;
 const { mobileHandler, mobileTokenFor } = await import('./mobile.ts');
 const { streamCount } = await import('./mobilestream.ts');
 
-const whois = async (ip: string) => (ip === '127.0.0.1' ? undefined : null);
-const server = http.createServer(mobileHandler(async () => {}, () => {}, whois));
+const server = http.createServer(mobileHandler(async () => {}, () => {}));
 await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
 const port = (server.address() as { port: number }).port;
 after(() => {

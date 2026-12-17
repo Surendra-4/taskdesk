@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { until } from './testuntil.ts';
-import { Acp, BRIDGE, Updates, agySupportsSteer, isAcpSteerDeclined, allowPermission, guardedPermission, isReadOnlyPermission, permissionCall, readOnlyPermission, rejectPermission, bridgeServer, parseModels, parseUsage, toolEvent, type AcpPromptResult, type ToolEv } from './antigravity.ts';
+import { Acp, BRIDGE, Updates, agySupportsSteer, isAcpSteerDeclined, allowPermission, guardedPermission, isReadOnlyPermission, permissionCall, readOnlyPermission, rejectPermission, bridgeServer, parseAgyWarning, parseModels, parseUsage, toolEvent, type AcpPromptResult, type ToolEv } from './antigravity.ts';
 
 test('parseModels reads the id and label lines of agy models', () => {
   const out = 'Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n';
@@ -119,6 +119,15 @@ test('Updates: text collects into one message per step, tools and context go to 
   u.on({ sessionUpdate: 'usage_update', used: 0, size: 1048576 });
   u.on({ sessionUpdate: 'usage_update', used: 10, size: 0 });
   assert.deepEqual(context, [[1234, 1048576], [0, 1048576]]);
+});
+
+test('Updates: the text before a taskdesk tool call goes into the chat before the call (ask_user reads it)', () => {
+  const order: string[] = [];
+  const u = new Updates({ text: (t) => order.push(`text:${t}`), tool: (id) => order.push(`tool:${id}`), context: () => {} });
+  u.on({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Die Antwort steht hier.' } });
+  u.on({ sessionUpdate: 'tool_call', toolCallId: 't1', name: 'mcp_taskdesk_ask_user', status: 'in_progress', rawInput: { question: 'Weiter?' } });
+  assert.deepEqual(order, ['text:Die Antwort steht hier.']);
+  assert.equal(u.held, '');
 });
 
 /** A fake `agy acp`: answers initialize, session/new, session/prompt (with updates and a permission request first). */
@@ -446,4 +455,91 @@ test('Updates tracks active tools and fires onStepBoundary when the last tool fi
   u.on({ sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'completed' });
   assert.equal(u.busy, false);
   assert.equal(boundaries, 1);
+});
+
+test('agyStartFailure: only the start failure on the last line counts', async () => {
+  const { agyStartFailure } = await import('./antigravity.ts');
+  assert.equal(
+    agyStartFailure('⚠ agent executor error: generating and executing: serializing trajectory: maxMessageTokens must be positive, got 0'),
+    'agent executor error: generating and executing: serializing trajectory: maxMessageTokens must be positive, got 0',
+  );
+  assert.ok(agyStartFailure('Some text.\n⚠ agent executor error: x: maxMessageTokens must be positive, got 0'));
+  assert.equal(agyStartFailure('⚠ agent executor error: building toolbox: tool "x" advertises an invalid parameter schema'), null);
+  assert.equal(agyStartFailure('The log said maxMessageTokens must be positive, got 0.'), null);
+  assert.equal(agyStartFailure(undefined), null);
+});
+
+test('parseAgyWarning classifies Antigravity API, executor, quota and verification warnings and leaves ordinary text alone', () => {
+  const badArg = '⚠ INVALID_ARGUMENT (code 400): * GenerateContentRequest.tools[0].function_declarations[476].parameters.properties[values].items: missing field.';
+  assert.deepEqual(parseAgyWarning(badArg), {
+    before: '',
+    message: badArg.slice(2),
+    kind: 'error',
+  });
+
+  const notFound = '⚠ NOT_FOUND (code 404): Requested entity was not found.';
+  assert.deepEqual(parseAgyWarning(notFound), {
+    before: '',
+    message: notFound.slice(2),
+    kind: 'error',
+  });
+
+  const multiLine = '⚠ agent executor error: building toolbox: tool "mcp_canva_import" advertises an invalid parameter schema\n- at \'/properties/url/pattern\': invalid or unsupported Perl syntax: `(?!`';
+  assert.deepEqual(parseAgyWarning(multiLine), {
+    before: '',
+    message: multiLine.slice(2),
+    kind: 'error',
+  });
+
+  const trajectory = '⚠ agent executor error: generating and executing: serializing trajectory: maxMessageTokens must be positive, got 0';
+  assert.deepEqual(parseAgyWarning(trajectory), {
+    before: '',
+    message: trajectory.slice(2),
+    kind: 'error',
+  });
+
+  const quota = 'I checked the file.\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h55m16s.';
+  assert.deepEqual(parseAgyWarning(quota), {
+    before: 'I checked the file.',
+    message: 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h55m16s.',
+    kind: 'limit',
+  });
+
+  assert.deepEqual(parseAgyWarning('⚠ Verification Required'), {
+    before: '',
+    message: 'Verification Required',
+    kind: 'verification',
+  });
+
+  assert.deepEqual(parseAgyWarning('⚠ UNAUTHENTICATED (code 401): Credentials expired.'), {
+    before: '',
+    message: 'UNAUTHENTICATED (code 401): Credentials expired.',
+    kind: 'signed_out',
+  });
+
+  // Ordinary assistant messages — even ones using the warning sign — are not mistaken for agy failures.
+  assert.equal(parseAgyWarning('⚠ Please review the migration before deploying.'), null);
+  assert.equal(parseAgyWarning('Done! No issues found.'), null);
+  assert.equal(parseAgyWarning(''), null);
+});
+
+test('Updates.replaceHeld strips a trailing warning before flush without emitting an empty assistant message', () => {
+  const seen: string[] = [];
+  const u = new Updates({ text: (t) => seen.push(t), tool: () => {}, context: () => {} });
+  u.on({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '⚠ INVALID_ARGUMENT (code 400): bad schema' } });
+  const w = parseAgyWarning(u.held);
+  assert.equal(w?.kind, 'error');
+  u.replaceHeld(w!.before);
+  u.flush();
+  assert.deepEqual(seen, []);
+  assert.equal(u.last, '');
+
+  // When real text preceded the warning, only the real text flushes.
+  u.on({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Checked the diff.\n⚠ NOT_FOUND (code 404): missing' } });
+  const w2 = parseAgyWarning(u.held);
+  assert.equal(w2?.kind, 'error');
+  u.replaceHeld(w2!.before);
+  u.flush();
+  assert.deepEqual(seen, ['Checked the diff.']);
+  assert.equal(u.last, 'Checked the diff.');
 });

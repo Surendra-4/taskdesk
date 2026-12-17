@@ -1,5 +1,5 @@
-// Bot avatars: Taskdesk-logo ring Bots in onboarding mint with selectable subtle 3/4-outlined forms
-// ("g:smile:<color>:<theme>" or legacy "g:<glyph>:<color>"). BotFaceEdit opens the picker on hover or focus.
+// Bot avatars: round Taskdesk-logo ring Bots in onboarding mint by default, with optional pastel colors
+// editable in Bot settings ("g:smile:<color>" or legacy "g:<glyph>:<color>"). BotFaceEdit opens the picker on hover or focus.
 import type { Expression } from "./botface.ts";
 import { useEffect, useRef, useState, type AnimationEvent, type PointerEvent } from "react";
 import { statusShape } from "./icons.tsx";
@@ -18,66 +18,28 @@ const KNOWN_GLYPHS = new Set([
 const companions = ["rim", "doctor", "banker", "developer", "builder", "gardener"] as const;
 const isCompanion = (glyph: string): glyph is typeof companions[number] => companions.some((name) => name === glyph);
 
-/** Canonical theme IDs for the 6 selectable Bot forms, in picker order. */
-export const BOT_FORM_THEMES = ["rim", "developer", "banker", "builder", "gardener", "doctor"] as const;
-export type BotFormTheme = typeof BOT_FORM_THEMES[number];
-export type BotForm = "round" | "squircle" | "pebble" | "hex" | "petal" | "shield";
+/** Pastel color options for Bot settings ("" is the default onboarding mint). */
+export const BOT_COLORS: { id: string; accent: string }[] = [
+  { id: "", accent: "var(--live)" },
+  { id: "teal", accent: "var(--tile-green)" },
+  { id: "blue", accent: "var(--tile-blue)" },
+  { id: "purple", accent: "var(--tile-purple)" },
+  { id: "pink", accent: "var(--tile-purple)" },
+  { id: "red", accent: "var(--danger)" },
+  { id: "orange", accent: "var(--tile-orange)" },
+  { id: "yellow", accent: "var(--prio)" },
+];
 
-const FORM_FOR_GLYPH: Record<string, BotForm> = {
-  rim: "round",
-  smile: "round",
-  star: "round",
-  planet: "round",
-  sun: "round",
-  moon: "round",
-  timer: "round",
-  atom: "round",
-  developer: "squircle",
-  checklist: "squircle",
-  note: "squircle",
-  calendar: "squircle",
-  book: "squircle",
-  ticket: "squircle",
-  inbox: "pebble",
-  banker: "pebble",
-  coffee: "pebble",
-  home: "pebble",
-  cloud: "pebble",
-  bell: "pebble",
-  gift: "pebble",
-  builder: "hex",
-  flask: "hex",
-  bolt: "hex",
-  cap: "hex",
-  dna: "hex",
-  gardener: "petal",
-  palette: "petal",
-  brush: "petal",
-  owl: "petal",
-  ghost: "petal",
-  doctor: "shield",
-  heart: "shield",
-  bulb: "shield",
-};
-
-export function botFormOf(glyph: string): BotForm {
-  return FORM_FOR_GLYPH[glyph] ?? "round";
+export function botColorIdOf(face: string): string {
+  const c = parseFace(face)?.color ?? "";
+  if (!c || c === "mint" || c === "green") return "";
+  return BOT_COLORS.some((x) => x.id === c) ? c : "";
 }
 
-/** Subtle geometric forms: every path starts near top-left (~11:45) and traces clockwise so
- *  pathLength="100" strokeDasharray="66 34" leaves the 3/4 open Taskdesk gap cleanly at 10 o'clock. */
-const FORM_PATHS: Record<Exclude<BotForm, "round">, string> = {
-  squircle:
-    "M 31 11.5 L 43.5 11.5 C 51 11.5 56 16.5 56 24 L 56 42 C 56 49.5 51 54.5 43.5 54.5 L 26.5 54.5 C 19 54.5 14 49.5 14 42 L 14 24 C 14 16.5 19 11.5 26.5 11.5 Z",
-  pebble:
-    "M 32 13 C 48.5 13 58.5 19.2 58.5 33 C 58.5 46.8 48.5 53 35 53 C 21.5 53 11.5 46.8 11.5 33 C 11.5 19.2 20.5 13 32 13 Z",
-  hex:
-    "M 31.5 12.2 L 42 12.2 Q 48 12.2 51 17.4 L 56 27 Q 59 33 56 39 L 51 48.6 Q 48 53.8 42 53.8 L 28 53.8 Q 22 53.8 19 48.6 L 14 39 Q 11 33 14 27 L 19 17.4 Q 22 12.2 28 12.2 Z",
-  petal:
-    "M 33 13.5 C 39.8 10.6 48 11.8 52.6 17 C 56.8 21.6 56.8 27.6 54.3 33 C 56.8 38.4 56.8 44.4 52.6 49 C 48 54.2 39.8 55.4 35 52.5 C 30.2 55.4 22 54.2 17.4 49 C 13.2 44.4 13.2 38.4 15.7 33 C 13.2 27.6 13.2 21.6 17.4 17 C 22 11.8 28.2 10.8 33 13.5 Z",
-  shield:
-    "M 31.5 12 C 45.5 10.8 56.5 17.6 56.5 29.5 C 56.5 42.2 46.8 55 35 55 C 23.2 55 13.5 42.2 13.5 29.5 C 13.5 18.6 21.2 12.8 31.5 12 Z",
-};
+export function botAccentCss(face: string): string {
+  const id = botColorIdOf(face);
+  return BOT_COLORS.find((x) => x.id === id)?.accent ?? "var(--live)";
+}
 
 function pointerFace(target: Element) {
   return target instanceof SVGSVGElement ? target : target.querySelector<SVGSVGElement>(".srow-face .rim, .rim");
@@ -209,46 +171,8 @@ function StateBadge({ state, alert, cx = 12.4, cy = 22.6, scale = 0.94 }: { stat
   return null;
 }
 
-function BotFormShell({ form }: { form: BotForm }) {
-  if (form === "round") {
-    return (
-      <>
-        <circle cx="35" cy="33" r="22.5" fill="var(--rim-c-face)" />
-        <circle
-          cx="35" cy="33" r="22.5"
-          fill="none"
-          className="rim-c-ring"
-          stroke="var(--rim-c-ring)"
-          strokeWidth="4.1"
-          strokeLinecap="round"
-          pathLength={100}
-          strokeDasharray="66 34"
-          transform="rotate(-98 35 33)"
-        />
-      </>
-    );
-  }
-  const d = FORM_PATHS[form];
-  return (
-    <>
-      <path d={d} fill="var(--rim-c-face)" />
-      <path
-        d={d}
-        fill="none"
-        className="rim-c-ring"
-        stroke="var(--rim-c-ring)"
-        strokeWidth="4.1"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        pathLength={100}
-        strokeDasharray="66 34"
-      />
-    </>
-  );
-}
-
 function Rim({
-  glyph,
+  colorId,
   size,
   state,
   rowHover,
@@ -256,7 +180,7 @@ function Rim({
   showStateBadge = true,
   mascot = false,
 }: {
-  glyph: string;
+  colorId?: string;
   size?: number;
   state: Expression;
   rowHover: boolean;
@@ -264,14 +188,13 @@ function Rim({
   showStateBadge?: boolean;
   mascot?: boolean;
 }) {
-  const form: BotForm = mascot ? "round" : botFormOf(glyph);
   const alertClass = alert ? ` rim-alert-${alert}` : "";
   const hasBadge = !mascot && showStateBadge && (alert != null || state === "Happy" || state === "Asleep");
+  const cColor = mascot || !colorId ? undefined : colorId;
   return (
     <svg
       className={`bot-glyph rim rim-${state} rim-v-c${alertClass}`}
-      data-theme={glyph}
-      data-form={form}
+      data-c-color={cColor}
       onPointerEnter={rowHover ? undefined : followBotPointer}
       onPointerMove={rowHover ? undefined : followBotPointer}
       onPointerLeave={rowHover ? undefined : stopBotPointer}
@@ -285,7 +208,18 @@ function Rim({
       aria-hidden="true"
     >
       <g className="rim-head">
-        <BotFormShell form={form} />
+        <circle cx="35" cy="33" r="22.5" fill="var(--rim-c-face)" />
+        <circle
+          cx="35" cy="33" r="22.5"
+          fill="none"
+          className="rim-c-ring"
+          stroke="var(--rim-c-ring)"
+          strokeWidth="4.1"
+          strokeLinecap="round"
+          pathLength={100}
+          strokeDasharray="66 34"
+          transform="rotate(-98 35 33)"
+        />
         <g className="rim-eyes">
           {!mascot && state === "Asleep" ? (
             <path d="M24.6 32.5q3.4 3.8 6.8 0M38.6 32.5q3.4 3.8 6.8 0" fill="none" stroke="var(--rim-c-ink)" strokeWidth="3.8" strokeLinecap="round" />
@@ -372,34 +306,29 @@ export function BotFace({
   showStateBadge?: boolean;
   mascot?: boolean;
 }) {
-  const g = parseFace(face);
-  const theme = g && g.glyph !== "smile" ? g.glyph : "rim";
-  return <Rim glyph={theme} state={state} size={size} rowHover={rowHover} alert={alert} showStateBadge={showStateBadge} mascot={mascot} />;
+  const colorId = botColorIdOf(face);
+  return <Rim colorId={colorId} state={state} size={size} rowHover={rowHover} alert={alert} showStateBadge={showStateBadge} mascot={mascot} />;
 }
 
-/** Form picker for Bot settings and the inline avatar popover. */
+/** Color picker for Bot settings and the inline avatar popover (circle-only, onboarding mint default). */
 export function FacePicker({ face, onPick }: { face: string; onPick: (f: string) => void }) {
   const tr = useT();
-  const cur = parseFace(face) ?? { glyph: "", color: "" };
-  const activeForm = botFormOf(!cur.glyph || cur.glyph === "smile" ? "rim" : cur.glyph);
-  const formLabels: Record<BotFormTheme, string> = {
-    rim: tr("Round"),
-    developer: tr("Squircle"),
-    banker: tr("Pebble"),
-    builder: tr("Hexagon"),
-    gardener: tr("Petal"),
-    doctor: tr("Shield"),
-  };
+  const activeColor = botColorIdOf(face);
   return (
     <div className="face-picker">
-      <div className="face-glyphs" role="radiogroup" aria-label={tr("Avatar")}>
-        {BOT_FORM_THEMES.map((n) => {
-          const label = formLabels[n];
-          const selected = activeForm === botFormOf(n);
-          const preview = makeFace(n, "");
+      <div className="face-colors" role="radiogroup" aria-label={tr("Color")}>
+        {BOT_COLORS.map((c) => {
+          const preview = makeFace("smile", c.id);
           return (
-            <Chip key={n} radio square on={selected} aria-label={label} title={label} onClick={() => onPick(preview)}>
-              <BotFace face={preview} size={56} />
+            <Chip
+              key={c.id || "mint"}
+              radio
+              square
+              on={activeColor === c.id}
+              aria-label={c.id || tr("Default")}
+              onClick={() => onPick(preview)}
+            >
+              <BotFace face={preview} size={32} />
             </Chip>
           );
         })}

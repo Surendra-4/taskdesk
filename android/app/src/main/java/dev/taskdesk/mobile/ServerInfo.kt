@@ -42,13 +42,6 @@ object ServerInfo {
         return tr("Connected")
     }
 
-    fun connectionWord(mesh: Boolean): String = if (mesh) tr("Taskdesk network") else "Tailscale"
-
-    /** Transition banner (web/serverinfo.ts tailscaleNotice): a pairing over Tailscale works one more release; remove
-     *  with the Tailscale code (TAS-298). */
-    fun tailscaleNotice(tailscale: Boolean): String? =
-        if (tailscale) tr("Taskdesk stops supporting Tailscale with the next release. Join this server's Taskdesk network now: on a device that is in already, make a code in Settings › Environments › Taskdesk network.") else null
-
     /** An app's version as every app shows it (web/serverinfo.ts appVersionLabel): the Taskdesk version, the same on
      *  every platform, and the build that counts up: "0.3.3 (build 195)". */
     fun appVersion(version: String?, build: String?): String? {

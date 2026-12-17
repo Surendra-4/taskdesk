@@ -75,6 +75,6 @@ test('the task prompt shows built pages in the preview next to the chat', async 
   const widget = taskdeskTools('t1', () => ({ ask: null, done: null })).find((t) => t.name === 'widget')!;
   assert.match(widget.description, /inside a frame of the product/);
   const { previewCommand } = await import('./prompts.ts');
-  assert.match(previewCommand({}), /^tailscale serve --bg --https=<port> /);
+  assert.equal(previewCommand({}), null);
   assert.equal(previewCommand({ TASKDESK_PREVIEW_COMMAND: ' sudo my-preview <port> ' }), 'sudo my-preview <port>');
 });

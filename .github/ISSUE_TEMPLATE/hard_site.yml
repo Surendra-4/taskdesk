@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Taskdesk keeps one list of sites that refuse servers or lock accounts that sign in from one (`server/hardsites.json`, docs/hard-sites.md). Sites on it get a warning before a sign-in and go through the home IP by default. From the app, the "Report to Taskdesk" tickbox on the blocked-site card does the same without GitHub.
+        Taskdesk keeps one list of sites that refuse servers or lock accounts that sign in from one (`server/hardsites.json`, docs/hard-sites.md). Sites on it get a warning before a sign-in and go through the residential IP by default. From the app, the "Report to Taskdesk" tickbox on the blocked-site card does the same without GitHub.
   - type: input
     id: site
     attributes:
@@ -33,7 +33,7 @@ body:
       options:
         - The server's own address
         - A VPN or datacenter proxy
-        - A home IP (residential or ISP proxy), and it still failed
+        - A residential IP (residential or ISP proxy), and it still failed
         - I don't know
     validations:
       required: true
@@ -41,4 +41,4 @@ body:
     id: details
     attributes:
       label: Details
-      description: Whose check it showed (Cloudflare, Akamai, DataDome, …), how often, and whether a home IP helped. Remove anything private.
+      description: Whose check it showed (Cloudflare, Akamai, DataDome, …), how often, and whether a residential IP helped. Remove anything private.

@@ -375,7 +375,7 @@ struct SetupPhaseBar: View {
                         .fill(p.state == .todo ? Palette.line : Palette.ink)
                         .frame(height: 3)
                     HStack(spacing: 3) {
-                        if p.state == .done { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)) }
+                        if p.state == .done { Image(systemName: "checkmark").font(.caption2.weight(.bold)) }
                         Text(tr(p.label)).font(.caption2.weight(p.state == .now ? .semibold : .regular)).lineLimit(1)
                     }
                     .foregroundStyle(p.state == .todo ? Palette.inkFaint : Palette.ink)
@@ -432,9 +432,7 @@ struct SetupChoiceRow: View {
                     HStack(spacing: 6) {
                         Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
                         if !badge.isEmpty {
-                            Text(badge).font(.caption2.weight(.semibold)).foregroundStyle(Palette.live)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .overlay(Capsule().strokeBorder(Palette.live.opacity(0.5)))
+                            Badge(badge, tone: .outline, size: .sm)
                         }
                     }
                     if !subtitle.isEmpty {

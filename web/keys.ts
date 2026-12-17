@@ -12,6 +12,11 @@ const IS_MAC = isMacLike();
 /** ⌘ on the Mac, Ctrl elsewhere: the key that holds an app shortcut (⌘K / Ctrl+K). */
 export const modKey = (e: { metaKey: boolean; ctrlKey: boolean }, mac = IS_MAC) => (mac ? e.metaKey : e.ctrlKey);
 
+/** `modKey` without the other one: ⌘ but not ⌃ on the Mac, Ctrl but not ⊞ elsewhere. For a shortcut whose key the
+ *  system also uses with both held: ⌃⌘F is the Mac's Enter Full Screen (the item macOS adds to the desktop app's menu),
+ *  which only gets the key when the page leaves it alone; Ctrl+F alone is forward one character in a Mac text field. */
+export const onlyModKey = (e: { metaKey: boolean; ctrlKey: boolean }, mac = IS_MAC) => (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
+
 /**
  * A character typed with AltGr, which Windows reports with Ctrl and Alt held: "\\", "@" or "€" on a German keyboard,
  * "ą" on a Polish one. It is text, not a Ctrl shortcut. Ctrl+Alt with a plain letter or digit stays a shortcut.
@@ -39,8 +44,9 @@ export function keyText(text: string, mac = IS_MAC): string {
   return text.replace(/((?:[⌃⌘⌥⇧] ?)+)(,(?=$|\)|\s·)|[^\s⌃⌘⌥⇧·,()]*)/g, (_m, mods: string, key: string) => {
     const names = [...new Set([...mods.replace(/ /g, '')].map((c) => NAME[c]))].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
     const head = names.join('+');
-    const tail = mods.endsWith(' ') && !key ? ' ' : '';
-    if (!key) return head + tail;
+    const spaced = mods.endsWith(' ');
+    // "hold ⌘ to see numbers": a word after a lone modifier and a space goes on with the sentence, it is no key.
+    if (!key || (spaced && /^\p{L}{2,}/u.test(key))) return head + (spaced ? ' ' : '') + key;
     return key.startsWith('-') ? `${head}${key}` : `${head}+${key}`;
   });
 }

@@ -9,8 +9,8 @@
 .ib-row:hover { background: var(--surface-hover); }
 .ib-row.sel { background: color-mix(in srgb, var(--info) 10%, transparent); }
 .ib-row.sel::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: var(--radius-2xs) 0 0 var(--radius-2xs); background: var(--info); }
-.ib-udot { width: 6px; height: 6px; border-radius: 50%; }
-.ib-row.unread .ib-udot { background: var(--info); }
+.ib-udot { visibility: hidden; }
+.ib-row.unread .ib-udot { visibility: visible; }
 .ib-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
 .ib-row.unread .ib-who { font-weight: 650; }
 .ib-line { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; overflow: hidden; }
@@ -24,9 +24,9 @@
 .ib-acts { display: none; gap: 2px; }
 .ib-row:hover .ib-acts, .ib-row.sel .ib-acts { display: flex; }
 .ib-row:hover .ib-time, .ib-row.sel .ib-time { display: none; }
-.ib-acts .icon-btn { width: 26px; height: 26px; color: var(--ink-faint); }
+.ib-acts .icon-btn { color: var(--ink-faint); }
 .ib-acts .icon-btn:hover { color: var(--ink); }
-.ib-acts svg { width: 15px; height: 15px; }
+.ib-acts svg { width: 16px; height: 16px; }
 
 /* Done or later, like Superhuman: the row's height folds up while it fades out (150 ms, ease-out); the selection is on
    the next row from the first frame. J/K moves the selection with no motion at all. */

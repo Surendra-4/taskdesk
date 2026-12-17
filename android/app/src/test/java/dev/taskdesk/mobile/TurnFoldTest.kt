@@ -118,4 +118,26 @@ class TurnFoldTest {
         assertEquals("Hide steps: the message and the final answer", listOf("u1", "a2"), TurnFold.shown(rows, runs, TurnFold.Mode.HIDE, live = false, liveSince = null).map { it.id })
         assertEquals("running: the texts as they come", listOf("u1", "a1", "a2"), TurnFold.shown(rows, runs, TurnFold.Mode.HIDE, live = true, liveSince = null).map { it.id })
     }
+
+    @Test
+    fun fileOverlapGrouping() {
+        val u1 = ChatEvent("u1", 1000.0, "user", text = "Edit", by = "person")
+        val t1 = ChatEvent("t1", 2000.0, "tool")
+        val o1 = ChatEvent("o1", 3000.0, "activity", text = "Changes the same files (a.ts) as", act = "overlap")
+        val a1 = ChatEvent("a1", 4000.0, "assistant", text = "Done.")
+        val o2 = ChatEvent("o2", 5000.0, "activity", text = "Changes the same files (b.ts) as", act = "overlap")
+        val rows = listOf(u1, t1, o1, a1, o2)
+        val runs = mapOf("t1" to listOf(t1))
+
+        val all = TurnFold.shown(rows, runs, TurnFold.Mode.ALL, live = false, liveSince = null)
+        val allGroups = all.filterIsInstance<TurnFold.Shown.FileOverlaps>().map { g -> g.alerts.map { it.id } }
+        assertEquals(listOf(listOf("o1", "o2")), allGroups)
+
+        val folded = TurnFold.shown(rows, runs, TurnFold.Mode.FOLD, live = false, liveSince = null)
+        val turn = folded.filterIsInstance<TurnFold.Shown.Turn>().single()
+        val innerGroups = TurnFold.groupFileOverlaps(turn.events.map { TurnFold.Shown.One(it) })
+            .filterIsInstance<TurnFold.Shown.FileOverlaps>()
+            .map { g -> g.alerts.map { it.id } }
+        assertEquals(listOf(listOf("o1", "o2")), innerGroups)
+    }
 }

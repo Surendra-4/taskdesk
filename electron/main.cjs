@@ -3,7 +3,7 @@
 // service and start it themselves when no server is set (localservice.cjs); a server stays the second choice on the
 // start page. Windows has no local service and no AppleScript: the app shows a Taskdesk server (its address on the
 // start page or `--server=…`).
-const { app, autoUpdater, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences } = require('electron');
+const { app, autoUpdater, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, systemPreferences } = require('electron');
 const updater = require('./updater.cjs');
 // Squirrel gives the shortcut hook 15 seconds. Handle it before loading the normal desktop startup modules.
 if (process.platform === 'win32' && updater.handleSquirrelEvent(app)) return;
@@ -20,7 +20,7 @@ const netcheck = require('./netcheck.cjs');
 const dictation = require('./dictation.cjs');
 const lifecycle = require('./lifecycle.cjs');
 const server = require('./server.cjs');
-const { mainWindowOptions, showMainWindow, windowBackground } = require('./window.cjs');
+const { mainWindowOptions, showMainWindow, windowBackground, markFullScreen } = require('./window.cjs');
 const approval = require('./approval.cjs');
 const launchd = require('./launchd.cjs');
 const perms = require('./permissions.cjs');
@@ -115,7 +115,7 @@ if (SERVER_ARG) {
 }
 const URL = server.resolve({ file: SERVER_FILE });
 // The Taskdesk network (mesh.cjs, docs/mesh.md): a server joined with an invite link, reached through the app's own helper
-// instead of Tailscale. URL is then the helper's proxy on this computer. TASKDESK_URL (development) wins.
+// (the one way to a server). URL is then the helper's proxy on this computer. TASKDESK_URL (development) wins.
 const MESH = process.env.TASKDESK_URL ? null : server.readMesh(SERVER_FILE);
 // The Taskdesk service this app carries (macOS, Linux; localservice.cjs, scripts/desktop-service.mjs), null in a build
 // without it (Windows, `pnpm app`, install.sh's Mac app). TASKDESK_LOCAL_SERVICE=0 leaves it off.
@@ -230,9 +230,10 @@ function openInBrowser(url) {
 }
 
 // Local browser (artifacts): the page shows claude.ai artifacts in a <webview> with its own persistent session.
-// Only claude.ai pages, pages on this computer (localhost, 127.0.0.1), on the tailnet (*.ts.net) and the Taskdesk
-// network's share links on the app's own proxy (`http://<id>.share.localhost:<port>`) may load there, without Node and
-// without a preload. The same rule as PREVIEW_OK in web/links.ts (web/netlinks.test.ts checks it).
+// Only claude.ai pages, pages on this computer (localhost, 127.0.0.1), *.ts.net pages (old chats' links, which on the
+// Taskdesk network count as the server's, web/netlinks.ts) and the Taskdesk network's share links on the app's own
+// proxy (`http://<id>.share.localhost:<port>`) may load there, without Node and without a preload. The same rule as
+// PREVIEW_OK in web/links.ts (web/netlinks.test.ts checks it).
 const ARTIFACT_PARTITION = 'persist:claude';
 const WEBVIEW_OK =
   /^(https:\/\/((?:[\w-]+\.)*claude\.ai|(?:[\w-]+\.)*claude\.site|[\w-]+\.[\w-]+\.ts\.net)(:\d+)?|https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?|http:\/\/[a-f0-9]{12,32}\.share\.localhost(:\d+)?)(\/|$)/;
@@ -390,7 +391,6 @@ ipcMain.handle('approval:open', async (e, raw) => {
   const script = approval.frontScript(url);
   const stale = approval.closeScript(url, { exact: true });
   if (stale) await osa(stale);
-  warnSecureDns(url);
   // Chrome's own program, not `open -na`: a second launch hands the window to the running Chrome; `open -na` while
   // Chrome ran gave a "Something went wrong" window instead of the page on some Macs.
   if (!spawnDetached(chrome, platform.chromeAppArgs(approval.openArgs(url, bounds, area)))) {
@@ -468,22 +468,6 @@ ipcMain.handle('oauth-callback:cancel', (e) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
   stopOauthWait();
 });
-// Chrome's Secure DNS in "secure" mode (a public resolver, no fallback) cannot find a tailnet name (*.ts.net is not in
-// public DNS): the approval window then stays empty. Say so once per app start, with the setting that fixes it.
-let secureDnsWarned = false;
-function warnSecureDns(url) {
-  if (secureDnsWarned) return;
-  const state = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'Local State');
-  fs.readFile(state, 'utf8', (err, text) => {
-    if (err || !approval.secureDnsBlocks(text, url)) return;
-    secureDnsWarned = true;
-    new Notification({
-      title: L('Chrome cannot open this approval page'),
-      body: L('Chrome’s Secure DNS uses a public resolver that does not know tailnet names. In Chrome › Settings › Privacy and security › Use secure DNS, pick “OS default”.'),
-    }).show();
-  });
-}
-
 // The drag helper next to System Settings (allowpanel.cjs, native/allowpanel.swift, built into the app as
 // taskdesk-allow): it opens the permission's pane and shows a small panel with the app to drag into the list. One at a
 // time. Without the helper (a build without swiftc) the buttons work as before: macOS' prompt or the pane alone.
@@ -614,18 +598,14 @@ ipcMain.handle('server:join', (e, code) => {
   if (!fromWizard(e)) throw new Error('not allowed');
   const value = String(code || '').trim();
   try {
-    if (mesh.looksLikeJoin(value)) {
-      mesh.parseJoin(value);
-      void joinServer(value);
-      return { ok: true };
-    }
-    if (!/^https:\/\//i.test(value)) throw new Error(L('This is not an invite link. It starts with taskdesk://join.'));
-    server.write(SERVER_FILE, value);
+    // Only an invite link: the Taskdesk network is the one way to a server (docs/mesh.md).
+    if (!mesh.looksLikeJoin(value)) throw new Error(L('This is not an invite link. It starts with taskdesk://join.'));
+    mesh.parseJoin(value);
+    void joinServer(value);
+    return { ok: true };
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }
-  restart();
-  return { ok: true };
 });
 // The same tour screen's "Set up a new server" (older pages): the tour's server wizard (openWizard).
 ipcMain.handle('server:setup', (e) => {
@@ -754,11 +734,15 @@ ipcMain.handle('update:set-channel', (e, channel) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
   return updater.setUpdateChannel(String(channel));
 });
-ipcMain.handle('update:now', () => new Promise((resolve) => updateNow(resolve)));
+ipcMain.handle('update:now', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return new Promise((resolve) => updateNow(resolve));
+});
 // The welcome tour's "About you" step (and the end of the tour): start at login from now on. Only on the Mac does it
 // need the page: there macOS shows a notice when the item is added, and the tour says so right before. Windows (at
 // start, through Squirrel) and Linux (XDG autostart, linux.cjs) set it up quietly by themselves.
-ipcMain.handle('app:start-at-login', () => {
+ipcMain.handle('app:start-at-login', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
   if (!MAC || !app.getPath('exe').includes('/Applications/')) return false;
   if (!app.getLoginItemSettings().openAtLogin) app.setLoginItemSettings({ openAtLogin: true });
   return true;
@@ -894,9 +878,9 @@ app.on('web-contents-created', (_e, contents) => {
 
 // The connection to the service. Root cause of the old "Waiting for the Taskdesk service…" hang: the retry chain
 // could die (loading the waiting page was aborted by a second, parallel retry loop from did-fail-load, the error
-// escaped the catch and nothing scheduled the next try), and the probe had no timeout (a half-up network or
-// Tailscale at login kept it open for minutes). Now: one retry loop, a timeout on every step, backoff, and an
-// immediate try when the network comes back, the Mac wakes or the person clicks Retry.
+// escaped the catch and nothing scheduled the next try), and the probe had no timeout (a half-up network at login kept
+// it open for minutes). Now: one retry loop, a timeout on every step, backoff, and an immediate try when the network
+// comes back, the computer wakes or the person clicks Retry.
 let attempt = 0;
 let retryTimer = null;
 let loading = false;
@@ -1423,21 +1407,18 @@ function watchNetwork() {
   }, 2000);
 }
 
-// The start page's "Connect" (Windows, Linux): save the address and start the app again on it.
+// The start page's "Connect": join the server of the invite link pasted there (the only way in, docs/mesh.md).
 function setServer(url) {
   demoOpen = false;
   let value = '';
   try {
     value = (new globalThis.URL(url).searchParams.get('url') || '').trim();
-    if (mesh.looksLikeJoin(value)) return void joinServer(value);
-    if (!/^https?:\/\//i.test(value)) value = `https://${value}`;
-    server.write(SERVER_FILE, value);
+    if (!mesh.looksLikeJoin(value)) throw new Error(L('This is not an invite link. It starts with taskdesk://join.'));
+    void joinServer(value);
   } catch (err) {
     const state = connect.pageState({ url: URL, reason: { kind: 'noservice' }, mac: MAC, selfService: SELF_SERVICE, ask: true });
     showOffline({ ...state, body: String(err?.message || err), server: value, failed: true });
-    return;
   }
-  restart();
 }
 
 // Taskdesk is a normal app with a Dock icon and the menu bar. Should anything turn it into a UIElement (Electron does
@@ -1525,6 +1506,7 @@ function createWindow() {
   // The page loaded but drew nothing (a script that failed, a stuck start): check a while after each load.
   // Also when it drew its frame but never reached the server (no internet at start): watchPage.
   win.webContents.on('did-finish-load', watchPage);
+  markFullScreen(win);
   // Back from sleep or from a hidden window, Chromium sometimes keeps a blank surface: paint again.
   win.on('show', () => win?.webContents.invalidate());
   win.on('restore', () => win?.webContents.invalidate());
@@ -1774,6 +1756,18 @@ const role = (r, en, extra = {}) => (i18n.getLang() === 'en' ? { role: r, ...ext
 // "Run on your computer" on Windows and Linux (computeragent.cjs): this app is the computer's end of the server's
 // channel while it shows a server. The Mac's local service does this on a Mac (server/macagent.ts).
 let computer = null;
+let awakeBlockId = null;
+function setComputerAwake(busy) {
+  if (busy && awakeBlockId === null) awakeBlockId = powerSaveBlocker.start('prevent-app-suspension');
+  else if (!busy && awakeBlockId !== null) {
+    try {
+      if (powerSaveBlocker.isStarted(awakeBlockId)) powerSaveBlocker.stop(awakeBlockId);
+    } catch {
+      // already stopped
+    }
+    awakeBlockId = null;
+  }
+}
 function computerLabel() {
   const s = computer?.status().state;
   const word = s === 'connected' ? L('connected') : s === 'waiting-for-ok' ? L('waiting for your OK in Settings › Your computer') : s === 'connecting' ? L('connecting…') : L('offline');
@@ -1943,6 +1937,7 @@ function startComputer() {
     // The Chrome relay's port on the Taskdesk network: the phone app makes a connect code for this Chrome with it.
     chromePort: () => relayPort,
     log: (...a) => console.log('[computer]', ...a),
+    onBusy: setComputerAwake,
     onStatus: (s) => (console.log(`[computer] ${s.state}${s.error ? `: ${s.error}` : ''}`), menu()),
   });
   computer.start();
@@ -2059,12 +2054,12 @@ function menu() {
     {
       label: L('Go'),
       submenu: [
-        // Same names and order as the tabs of the web app (TABS in web/App.tsx), so ⌘1 to ⌘5 open the same view.
-        item('Needs You', 'tab-input', 'Cmd+1'),
-        item('Working', 'tab-working', 'Cmd+2'),
-        item('Archived', 'tab-archived', 'Cmd+3'),
-        item('Later', 'tab-reminders', 'Cmd+4'),
-        item('Scheduled', 'tab-workflows', 'Cmd+5'),
+        // Same names and order as the views of the web app (TABS in web/App.tsx); ⌘1–⌘9 jump to chats/Bots in the sidebar.
+        item('Needs You', 'tab-input', 'G I', true),
+        item('Working', 'tab-working', 'G W', true),
+        item('Archived', 'tab-archived', 'G A', true),
+        item('Later', 'tab-reminders', 'G R', true),
+        item('Scheduled', 'tab-workflows', 'G F', true),
         { type: 'separator' },
         item('Next Chat', 'next', 'J', true),
         item('Previous Chat', 'prev', 'K', true),
@@ -2108,7 +2103,7 @@ function menu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-if (!app.requestSingleInstanceLock()) app.quit();
+if (!app.requestSingleInstanceLock()) app.exit(0);
 // Linux: Electron picks a keyring by the desktop's name only, so on Hyprland, Sway, i3, an unset desktop and others it
 // would keep the device key without one. Before the app is ready (the switch is read once), the app asks D-Bus which
 // keyring answers and names it (devicekey.cjs pickPasswordStore; none: the key goes into a file only this user reads).
@@ -2174,14 +2169,14 @@ function openShareWindow(shareId) {
     return { action: 'deny' };
   });
   shareWin.webContents.on('will-navigate', (e, url) => {
-    if (mesh.staysInShare(url, URL, shareId, shareWin.webContents.getURL())) return;
+    if (mesh.staysInShare(url, URL, shareId)) return;
     e.preventDefault();
     openInBrowser(url);
   });
   // A redirect does not fire will-navigate: the shared app's 30x to another site would show it here without an address
-  // bar. The share's own redirect to its tailnet address (meshshare.ts shareTailnetRedirect) stays.
+  // bar.
   shareWin.webContents.on('will-redirect', (e) => {
-    if (!e.isMainFrame || mesh.staysInShare(e.url, URL, shareId, shareWin.webContents.getURL()) || mesh.shareTailnetHop(e.url, URL)) return;
+    if (!e.isMainFrame || mesh.staysInShare(e.url, URL, shareId)) return;
     e.preventDefault();
     openInBrowser(e.url);
   });
@@ -3236,6 +3231,7 @@ function startLocalService() {
     version: app.getVersion(),
     home: os.homedir(),
     appPath: MAC ? path.resolve(process.execPath, '..', '..', '..') : null,
+    appImage: !!APPIMAGE,
     uid: process.getuid?.(),
     deps: {
       spawn,
@@ -3397,7 +3393,7 @@ app.whenReady().then(async () => {
     openProtocol(linux.protocolUrl(process.argv));
   }
 });
-app.on('before-quit', () => (quitGuard.begin('quit'), stopOauthWait(), dict?.quit(), cua?.stop(), computer?.stop(), stopMesh(), killWatchers(), local?.stop(), allowProc?.kill('SIGTERM')));
+app.on('before-quit', () => (quitGuard.begin('quit'), stopOauthWait(), dict?.quit(), cua?.stop(), computer?.stop(), setComputerAwake(false), stopMesh(), killWatchers(), local?.stop(), allowProc?.kill('SIGTERM')));
 // app.exit() (a restart on the Mac and Windows: a join, a server switch, a new port; Linux's fallback) skips before-quit: the helper gets its SIGTERM here, so
 // it never outlives the app holding its port and node (the app that starts again needs both).
 process.on('exit', () => {

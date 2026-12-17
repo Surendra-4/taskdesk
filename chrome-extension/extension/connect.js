@@ -1,9 +1,38 @@
-import { ARM_MS, confirmState, hostOf, originOf, pairUrl } from './shared.js'
+import { ARM_MS, CONNECT_WAIT_MS, bridgeErrorText, confirmState, fetchFailText, hostOf, originOf, pairUrl, permissionsPage } from './shared.js'
 
 const $ = (id) => document.getElementById(id)
 
 // Inside a frame a hostile page could lay this page, invisible, over a button of its own: show nothing at all.
 const framed = (() => { try { return window.top !== window } catch { return true } })()
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const status = () => chrome.runtime.sendMessage({ type: 'status' }).catch(() => null)
+
+/** Chrome's Local network access permission for this extension ('granted', 'denied', 'prompt'), '' when Chrome does not say. */
+async function lnaState() {
+  // Chrome 145 and newer split it; the old name stays an alias of both.
+  for (const name of ['loopback-network', 'local-network-access']) {
+    try { return (await navigator.permissions.query({ name })).state } catch {}
+  }
+  return ''
+}
+
+/**
+ * After pairing: wakes the service worker and waits until it says the server accepted this Chrome on `server` (through
+ * the relay: the challenge answered). The pair call only proves the code; the bridge connection is a second way in
+ * (the service worker's WebSocket), which Chrome, the desktop app or the server can still refuse.
+ */
+async function waitConnected(server) {
+  await chrome.runtime.sendMessage({ type: 'reconnect' }).catch(() => null)
+  const until = Date.now() + CONNECT_WAIT_MS
+  let s = null
+  while (Date.now() < until) {
+    s = await status()
+    if (s?.connected && s.server === server) return ''
+    if (s?.error === 'unauthorized') return s.error
+    await sleep(400)
+  }
+  return s?.error || 'unreachable'
+}
 
 async function main() {
   if (framed) { document.documentElement.textContent = ''; return }
@@ -39,31 +68,58 @@ async function main() {
   }
   arm($('ok'))
 
-  const pair = async (btn, err) => {
+  const openPerms = () => void chrome.tabs.create({ url: permissionsPage(location.origin) })
+  for (const id of ['perm', 'perm2', 'perm3']) $(id).addEventListener('click', openPerms)
+  const only = (id) => { for (const p of ['ask', 'replace', 'wait', 'fail', 'done']) $(p).hidden = p !== id }
+
+  // Shows "Connected" only once the service worker's bridge connection is accepted, else what is wrong.
+  const verify = async () => {
+    $('waitHost').textContent = originOf(server)
+    only('wait')
+    const error = await waitConnected(server)
+    if (!error) {
+      $('doneHost').textContent = hostOf(server)
+      only('done')
+      return
+    }
+    $('failText').textContent = bridgeErrorText(error, server)
+    // A refused key needs a new Connect from Taskdesk; anything else this Chrome retries by itself.
+    $('failKeep').hidden = error === 'unauthorized'
+    $('retry').hidden = error === 'unauthorized'
+    $('perm3').hidden = error !== 'unreachable'
+    only('fail')
+  }
+  $('retry').addEventListener('click', () => void verify())
+
+  const pair = async (btn, err, perm) => {
     btn.dataset.busy = '1'
     btn.disabled = true
     $(err).hidden = true
-    try {
-      // text/plain keeps this a simple request (no preflight); the server answers with CORS for extension origins.
-      const r = await fetch(pairUrl(server), { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ code }), credentials: 'omit' })
-      const j = await r.json().catch(() => ({}))
-      if (!r.ok || typeof j.token !== 'string' || j.token.length < 32) throw new Error(j.error || `Taskdesk answered ${r.status}.`)
-      await chrome.storage.local.set({ server, token: j.token, off: false })
-      $('ask').hidden = true
-      $('replace').hidden = true
-      $('doneHost').textContent = hostOf(server)
-      $('done').hidden = false
-      armed = null
-    } catch (e) {
-      $(err).textContent = `Could not connect: ${e.message || e}`
+    $(perm).hidden = true
+    const failed = (text, lna = false) => {
+      $(err).textContent = text
       $(err).hidden = false
+      $(perm).hidden = !lna
       delete btn.dataset.busy
       btn.disabled = false
     }
+    let r
+    try {
+      // text/plain keeps this a simple request (no preflight); the server answers with CORS for extension origins.
+      r = await fetch(pairUrl(server), { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ code }), credentials: 'omit' })
+    } catch {
+      // No answer at all ("Failed to fetch"): Chrome's Local network access, or nothing listens there.
+      return failed(fetchFailText(server, await lnaState()), true)
+    }
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok || typeof j.token !== 'string' || j.token.length < 32) return failed(`Could not connect: ${j.error || `Taskdesk answered ${r.status}.`}`)
+    await chrome.storage.local.set({ server, token: j.token, off: false })
+    armed = null
+    await verify()
   }
 
   $('ok').addEventListener('click', () => {
-    if (st.state !== 'replace') return void pair($('ok'), 'err')
+    if (st.state !== 'replace') return void pair($('ok'), 'err', 'perm')
     // The second, explicit step: name both servers once more.
     $('ask').hidden = true
     $('oldHost2').textContent = st.replaces
@@ -71,8 +127,8 @@ async function main() {
     $('replace').hidden = false
     arm($('ok2'))
   })
-  $('ok2').addEventListener('click', () => void pair($('ok2'), 'err2'))
-  for (const id of ['cancel', 'cancel2', 'close']) $(id).addEventListener('click', () => window.close())
+  $('ok2').addEventListener('click', () => void pair($('ok2'), 'err2', 'perm2'))
+  for (const id of ['cancel', 'cancel2', 'close', 'close2']) $(id).addEventListener('click', () => window.close())
 }
 
 main()

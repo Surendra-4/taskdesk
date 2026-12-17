@@ -20,6 +20,8 @@ export const DM_MAX = 40
 export const IMG_MAX_N = 12
 export const IMG_MAX_BYTES = 1_500_000
 const MAX_TEXT = 40_000
+// Slack's named attachment colors: Slack documents only the names, these are the hex values commonly used for them.
+const SLACK_COLORS = new Map([['good', '#2eb886'], ['warning', '#daa038'], ['danger', '#a30200']])
 
 /** A message's link in Slack (pure). A reply in a thread links into that thread. */
 export function permalink(teamUrl, channel, ts, threadTs) {
@@ -107,7 +109,7 @@ export function viewMessage(m, me, teamUrl, channel) {
     attachments: (m.attachments ?? [])
       .slice(0, 5)
       .map(a => ({
-        ...(a.color ? { color: /^#?[0-9a-f]{3,8}$/i.test(a.color) ? `#${String(a.color).replace(/^#/, '')}` : undefined } : {}),
+        ...(a.color ? { color: SLACK_COLORS.get(a.color) ?? (/^#?[0-9a-f]{3,8}$/i.test(a.color) ? `#${String(a.color).replace(/^#/, '')}` : undefined) } : {}),
         ...(a.author_name ? { author: String(a.author_name).slice(0, 200) } : {}),
         ...(a.pretext ? { pretext: String(a.pretext).slice(0, 2000) } : {}),
         ...(a.title ? { title: String(a.title).slice(0, 500) } : {}),

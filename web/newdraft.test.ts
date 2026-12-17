@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { notStarted, openDraft, readWaiting, rescueStart, saveDraft, saveWaiting, shownError } from './newdraft.ts';
+import { interruptedStart, notStarted, openDraft, readWaiting, rescueStart, startFiles, saveDraft, saveWaiting, shownError } from './newdraft.ts';
 import { onViewOnly, setViewOnly, VIEW_ONLY } from './api.ts';
 
 test('a failed start waits across a reopen and further edits to another draft', () => {
@@ -83,5 +83,22 @@ test('a failed start keeps its uploaded files with the waiting draft (#2970)', (
   assert.deepEqual(readWaiting(), [{ text: 'Fix [image #1]', project: null, files }]);
   saveWaiting([{ text: 'No files', project: null }]);
   assert.deepEqual(readWaiting(), [{ text: 'No files', project: null }]);
+  saveWaiting([]);
+});
+
+test('reloading a pending start keeps the selected folder and already uploaded files', async () => {
+  saveDraft();
+  const image = { path: '/uploads/screen.png', image: true };
+  const doc = { path: '/uploads/notes.txt', image: false };
+  let finish!: (file: typeof doc) => void;
+  const first = new Promise<typeof doc>((resolve) => { finish = resolve; });
+  const files = startFiles([first, Promise.resolve(image), Promise.resolve(null)]);
+  await Promise.resolve();
+  const draft = { text: 'See [image #1]', project: null, folder: '~/repo', id: 'pending' };
+  saveWaiting(rescueStart([], interruptedStart(draft.id, draft.text, { folder: draft.folder, files })));
+  assert.deepEqual(openDraft(readWaiting()), { ...draft, files: [image] });
+  finish(doc);
+  assert.deepEqual(await files.settled, [doc, image]);
+  assert.deepEqual(files.uploaded(), [doc, image]);
   saveWaiting([]);
 });

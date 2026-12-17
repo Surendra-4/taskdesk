@@ -23,11 +23,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { BEFORE } from './merge-needs-green.mjs'
 
 export const MIN_DAYS = Number(process.env.TASKDESK_KIT_MIN_RELEASE_DAYS ?? 3)
 
 // Start of a command: line start, after ; & | ( or a shell keyword, with optional sudo/env/timeout prefixes.
-const AT = String.raw`(?:^|[;&|(\n]|\b(?:then|do|else)\s)\s*(?:(?:sudo(?:\s+-\S+)*|command|exec|nohup|env|\w+=\S*|timeout\s+\S+)\s+)*`
+const AT = String.raw`(?<=(?:^|[;&|(\n]|\b(?:then|do|else)\s)\s*${BEFORE})`
 
 /** The words after a matched command up to the next shell separator (the & of a redirection, 2>&1 or &>, is none). */
 function argsAfter(cmd, index) {

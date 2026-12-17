@@ -8,7 +8,7 @@ import { scheduleFlush } from './stackflow.ts';
 
 export type AskTarget = { cardId: string; index?: number } | { stack: string; card: string; index?: number };
 
-export type Asked = { question: CardQuestion; ref: CardQRef; chat: string; note: string };
+export type Asked = { question: CardQuestion; ref: CardQRef; chat: string; note: string; existing?: true };
 
 /** Stores the person's question on its card. `text` empty: the ? button's default question. Null when the card or the
  *  option is gone, or the card no longer takes questions (a closed stack, a withdrawn card). */
@@ -21,10 +21,10 @@ export function askOnCard(taskId: string, t: AskTarget, text: string | undefined
     const opt = t.index !== undefined ? card.options[t.index] : undefined;
     if (t.index !== undefined && !opt) return null;
     const q = text?.trim() || defaultQuestion(opt ? 'option' : 'card', opt?.label);
-    const { list, question } = addQuestion(card.qa, { q, ...(t.index !== undefined ? { option: t.index } : {}), ...(by ? { by } : {}) }, now);
-    patchEvent(taskId, ev.id, { cards: ev.cards.map((c) => (c.id === card.id ? { ...c, qa: list } : c)) });
+    const { list, question, existing } = addQuestion(card.qa, { q, ...(t.index !== undefined ? { option: t.index } : {}), ...(by ? { by } : {}) }, now);
+    if (!existing) patchEvent(taskId, ev.id, { cards: ev.cards.map((c) => (c.id === card.id ? { ...c, qa: list } : c)) });
     const about = opt ? { label: opt.label, ...(opt.description ? { description: opt.description } : {}), kind: 'option' as const } : undefined;
-    return { question, ref: { card: ev.id, stackCard: card.id, q: question.id }, chat: q, note: questionNote({ who, card: `[${card.id}] ${card.question}`, cardKind: 'stack card', about, id: question.id }) };
+    return { question, ref: { card: ev.id, stackCard: card.id, q: question.id }, chat: q, note: questionNote({ who, card: `[${card.id}] ${card.question}`, cardKind: 'stack card', about, id: question.id }), ...(existing ? { existing } : {}) };
   }
   const ev = events.find((e) => e.id === t.cardId);
   if (!ev || (ev.kind !== 'ask' && ev.kind !== 'done')) return null;
@@ -33,11 +33,11 @@ export function askOnCard(taskId: string, t: AskTarget, text: string | undefined
   if (t.index !== undefined && (!Number.isInteger(t.index) || !item)) return null;
   const kind = ev.kind === 'done' ? 'next step' : 'option';
   const q = text?.trim() || defaultQuestion(item ? kind : 'card', item?.label);
-  const { list, question } = addQuestion(ev.qa, { q, ...(t.index !== undefined ? { option: t.index } : {}), ...(by ? { by } : {}) }, now);
-  patchEvent(taskId, ev.id, { qa: list });
+  const { list, question, existing } = addQuestion(ev.qa, { q, ...(t.index !== undefined ? { option: t.index } : {}), ...(by ? { by } : {}) }, now);
+  if (!existing) patchEvent(taskId, ev.id, { qa: list });
   const title = ev.kind === 'ask' ? ev.question : ev.summary.split('\n')[0].slice(0, 120);
   const about = item ? { label: item.label, ...(item.description ? { description: item.description } : {}), kind: kind as 'option' | 'next step' } : undefined;
-  return { question, ref: { card: ev.id, q: question.id }, chat: q, note: questionNote({ who, card: title, cardKind: ev.kind === 'ask' ? 'question card' : 'done card', about, id: question.id }) };
+  return { question, ref: { card: ev.id, q: question.id }, chat: q, note: questionNote({ who, card: title, cardKind: ev.kind === 'ask' ? 'question card' : 'done card', about, id: question.id }), ...(existing ? { existing } : {}) };
 }
 
 /** The note only the agent reads after the person's question (send's `explain`). */

@@ -83,6 +83,7 @@ export function register(router: Router) {
       }
       // Several Macs: which one is the default (run_on_mac without `mac`, "my-mac").
       if (parts[2] === 'primary') {
+        if (agent) return json(res, 403, { error: 'Only the person can do this, in Settings > Your computer.' });
         if (typeof body.mac !== 'string') return json(res, 400, { error: 'mac must be a Mac id' });
         setPrimaryMac(ctx.person, body.mac);
         return json(res, 200, macStatus(ctx.person));
@@ -122,11 +123,13 @@ export function register(router: Router) {
         return json(res, 200, macStatus(ctx.person));
       }
       if (parts[2] === 'rename') {
+        if (agent) return json(res, 403, { error: 'Only the person can do this, in Settings > Your computer.' });
         if (typeof body.mac !== 'string' || typeof body.name !== 'string') return json(res, 400, { error: 'mac and name are needed' });
         renameMac(ctx.person, body.mac, body.name);
         return json(res, 200, macStatus(ctx.person));
       }
       if (parts[2] === 'unpair') {
+        if (agent) return json(res, 403, { error: 'Only the person can do this, in Settings > Your computer.' });
         unpair(ctx.person, typeof body.mac === 'string' ? body.mac : undefined);
         return json(res, 200, macStatus(ctx.person));
       }

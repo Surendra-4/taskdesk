@@ -1,9 +1,9 @@
-// The phone app's download as a QR code (the TestFlight link), next to the codes the phone scans to join or pair
-// (Settings › Environments › Taskdesk network › Add a phone, and Settings › Phone app). Pointing the phone's camera at it
-// opens TestFlight, so nobody has to copy a link from the computer to the phone.
+// The phone app's download as a QR code (the App Store link), next to the codes the phone scans to join or pair
+// (Settings › Environments › Add phone, and Settings › Phone app). Pointing the phone's camera at it opens the App
+// Store, so nobody has to copy a link from the computer to the phone. The TestFlight beta is a link below it.
 // Every QR code is drawn by web/QrCode.tsx (sharp, black on white, opens full screen).
 import { useState, type ReactNode } from 'react';
-import { TESTFLIGHT_PUBLIC } from './phoneapp.ts';
+import { ANDROID_BUILD, APP_STORE, TESTFLIGHT_PUBLIC } from './phoneapp.ts';
 import { useT } from './i18n.ts';
 import { Button } from './ui.tsx';
 import { I } from './icons.tsx';
@@ -22,14 +22,22 @@ export function QrTile({ step, text, alt, children }: { step: string; text: stri
   );
 }
 
-/** Step 1: get the app. The iPhone app from TestFlight by QR code; Android's Google Play test is by invitation for now. */
+/** Step 1: get the app. The iPhone app from the App Store by QR code, the beta on TestFlight as a link; Android is not
+ *  on Google Play for everyone yet, so a link to building it yourself (docs/android.md). */
 export function GetAppTile({ step }: { step?: string }) {
   const tr = useT();
   return (
-    <QrTile step={step ?? tr('Get the phone app')} text={TESTFLIGHT_PUBLIC} alt={tr('QR code: the Taskdesk phone app on TestFlight')}>
-      <span>{tr('iPhone: point the Camera at it, it opens TestFlight.')}</span>
+    <QrTile step={step ?? tr('Get the phone app')} text={APP_STORE} alt={tr('QR code: the Taskdesk phone app on the App Store')}>
+      <span>{tr('iPhone: point the Camera at it, it opens the App Store.')}</span>
+      <a href={APP_STORE} target="_blank" rel="noreferrer">
+        {tr('Open in the App Store')}
+      </a>
       <a href={TESTFLIGHT_PUBLIC} target="_blank" rel="noreferrer">
-        {tr('Open the TestFlight link')}
+        {tr('Or try the beta on TestFlight')}
+      </a>
+      <span>{tr('Android: Google Play is coming soon; until then, build it yourself.')}</span>
+      <a href={ANDROID_BUILD} target="_blank" rel="noreferrer">
+        {tr('How to build the Android app')}
       </a>
     </QrTile>
   );

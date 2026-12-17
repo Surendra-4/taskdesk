@@ -1,29 +1,88 @@
 {
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/ChatHistory.kt": {
+    "icon-size": 1,
+    "part-raw": 2
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/ChatScreen.kt": {
+    "icon-size": 1
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/ComposerExtrasUi.kt": {
+    "icon-size": 3
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/ConnectorsScreen.kt": {
+    "icon-size": 1
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/DevicesScreen.kt": {
+    "icon-size": 1
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/IconCells.kt": {
+    "icon-size": 4
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/InboxScreen.kt": {
+    "part-raw": 2
+  },
   "android/app/src/main/java/dev/taskdesk/mobile/ui/IssuesScreen.kt": {
-    "color-raw": 3
+    "color-raw": 3,
+    "icon-size": 1,
+    "part-raw": 1
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/LinkCardRow.kt": {
+    "icon-size": 1
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/MessageActionsUi.kt": {
+    "icon-text": 1
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/Passwords.kt": {
+    "icon-size": 1
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/ProjectScreen.kt": {
+    "icon-size": 3,
+    "part-raw": 2
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/Protected.kt": {
+    "icon-size": 1
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/SearchField.kt": {
+    "icon-size": 2
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/SettingsMore.kt": {
+    "icon-size": 3
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/StackCards.kt": {
+    "icon-size": 5
+  },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/TaskListScreen.kt": {
+    "icon-size": 5
   },
   "android/app/src/main/java/dev/taskdesk/mobile/ui/TodosScreen.kt": {
     "color-raw": 1
   },
+  "android/app/src/main/java/dev/taskdesk/mobile/ui/ToolSteps.kt": {
+    "icon-size": 2
+  },
   "ios/Taskdesk/BotFace.swift": {
     "color-raw": 4
   },
+  "ios/Taskdesk/IconCells.swift": {
+    "icon-size": 4
+  },
   "ios/Taskdesk/Issues.swift": {
-    "color-raw": 3,
-    "loading-static": 1
+    "color-raw": 3
+  },
+  "ios/Taskdesk/PasswordSettings.swift": {
+    "icon-size": 1
+  },
+  "ios/Taskdesk/TaskDetailView.swift": {
+    "icon-size": 1
   },
   "ios/Taskdesk/TaskListView.swift": {
-    "color-raw": 2,
-    "loading-static": 1
+    "color-raw": 2
   },
   "ios/Taskdesk/Todos.swift": {
     "color-raw": 1
   },
-  "ios/Taskdesk/UsageReport.swift": {
-    "loading-static": 1
-  },
-  "ios/Taskdesk/UsageView.swift": {
-    "loading-static": 1
+  "ios/Taskdesk/TurnFold.swift": {
+    "icon-size": 1
   },
   "web/AccountRow.tsx": {
     "button-raw": 1,
@@ -43,8 +102,7 @@
     "button-raw": 2
   },
   "web/BotFace.tsx": {
-    "color-raw": 8,
-    "svg-inline": 2
+    "color-raw": 8
   },
   "web/Bots.tsx": {
     "button-raw": 1
@@ -143,11 +201,14 @@
   "web/css/agent-cites.css": {
     "radius-raw": 1
   },
+  "web/css/bots-parts.css": {
+    "icon-size": 6
+  },
   "web/css/groups-panel.css": {
     "z-index-raw": 1
   },
-  "web/css/modelpicker.css": {
-    "font-size-raw": 1
+  "web/css/icon-cols.css": {
+    "icon-size": 4
   },
   "web/css/motion.css": {
     "selector-dup": 1
@@ -155,9 +216,18 @@
   "web/css/new-divider.css": {
     "selector-dup": 1
   },
+  "web/css/new-session.css": {
+    "icon-size": 4
+  },
+  "web/css/note-row.css": {
+    "icon-size": 2
+  },
   "web/css/panel-sections.css": {
     "selector-dup": 3,
     "selector-slow": 1
+  },
+  "web/css/password-lists.css": {
+    "icon-size": 6
   },
   "web/css/progress.css": {
     "radius-raw": 3
@@ -167,6 +237,12 @@
   },
   "web/css/reactions.css": {
     "radius-raw": 1
+  },
+  "web/css/search-field.css": {
+    "icon-size": 2
+  },
+  "web/css/secrets-page.css": {
+    "icon-size": 8
   },
   "web/css/segmented.css": {
     "color-raw": 1,
@@ -178,18 +254,23 @@
   "web/css/side-pane.css": {
     "font-size-raw": 3
   },
+  "web/css/sidebar-row.css": {
+    "icon-size": 4
+  },
   "web/css/sidebar-toggle.css": {
     "z-index-raw": 1
   },
   "web/css/slash-commands.css": {
     "z-index-raw": 1
   },
+  "web/css/tool-steps.css": {
+    "icon-size": 2
+  },
   "web/css/who-switch.css": {
     "radius-raw": 2
   },
   "web/css/widgets.css": {
     "color-raw": 4,
-    "font-size-raw": 1,
     "radius-raw": 2,
     "z-index-raw": 3
   },
@@ -200,13 +281,14 @@
     "svg-inline": 2
   },
   "web/styles.css": {
-    "color-raw": 119,
+    "color-raw": 112,
     "css-unset": 6,
     "font-size-raw": 20,
-    "radius-raw": 105,
+    "icon-size": 2,
+    "radius-raw": 97,
     "selector-dup": 9,
     "selector-slow": 3,
-    "styles-rule": 2341,
-    "z-index-raw": 26
+    "styles-rule": 2309,
+    "z-index-raw": 23
   }
 }

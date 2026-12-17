@@ -67,7 +67,7 @@ struct ModelPicker: View {
         ]
         return ModelOptions.Descriptor(
             id: routeModeId,
-            label: "Mode", // i18n-ignore: translated where shown
+            label: "Automatic", // i18n-ignore: translated where shown
             description: nil,
             type: "select",
             options: choices.map { ModelOptions.Choice(id: $0.id, label: $0.label, description: $0.tip, isDefault: $0.id == personMode ? true : nil) },
@@ -189,11 +189,8 @@ struct ModelPicker: View {
     }
 
     private func chip<C: View>(on: Bool, @ViewBuilder _ content: () -> C) -> some View {
-        HStack(spacing: 5) { content() }
-            .font(.subheadline)
-            .foregroundStyle(on ? Palette.onInk : Palette.ink)
-            .padding(.horizontal, 12).frame(height: 34)
-            .background(on ? Palette.ink : Color(uiColor: .tertiarySystemFill), in: Capsule())
+        HStack(spacing: 6) { content() }
+            .chipLook(on: on)
     }
 
     private func setOption(_ id: String, _ v: ModelOptions.Value) {
@@ -220,16 +217,15 @@ struct ModelPicker: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 railButton(id: ModelRows.fav, label: tr("Favorites"), dim: false) { on in
-                    Image(systemName: "heart.fill").font(.system(size: 18)).foregroundStyle(on ? Palette.onInk : Palette.ink)
+                    Image(systemName: "heart.fill").iconSize(.large).foregroundStyle(on ? Palette.onInk : Palette.ink)
                 }
                 Rectangle().fill(Palette.line).frame(width: 1, height: 28)
                 ForEach(shown, id: \.id) { p in
                     railButton(id: p.id, label: p.ready == false ? tr("{name}: Not ready", ["name": p.name]) : p.name, dim: p.ready == false) { on in
                         ProviderLogo(key: ModelRows.logoKey(p), size: 22, tint: on ? Palette.onInk : nil)
                             .overlay(alignment: .bottomTrailing) {
-                                if let t = tags[p.id] {  // i18n-ignore: a number
-                                    Text(t).font(.system(size: 9, weight: .bold)).foregroundStyle(on ? Palette.ink : Palette.onInk)
-                                        .padding(.horizontal, 3).background(on ? Palette.onInk : Palette.ink, in: Capsule()).offset(x: 6, y: 5)
+                                if let t = tags[p.id], let n = Int(t) {
+                                    Count(n, strong: !on, size: .compact).offset(x: 6, y: 5)
                                 }
                             }
                     }

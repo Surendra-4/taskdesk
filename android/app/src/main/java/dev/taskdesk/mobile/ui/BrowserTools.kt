@@ -242,7 +242,7 @@ internal fun LiveTools(browser: LiveBrowser, api: Api, taskId: String?, panel: T
                             } else Text(if (d.state == "progress") tr("Downloading…") else tr("Canceled"))
                         }
                         ToolSheet.Pins -> {
-                            Text(d.n.toString() + ". " + d.note)
+                            NumberedStep(d.n, d.note)
                             TextButton(onClick = { d.id.toIntOrNull()?.let { id -> browser.send(mapOf("t" to "unpin", "id" to id)) } }) { Text(tr("Fixed")) }
                         }
                         ToolSheet.Return -> Unit

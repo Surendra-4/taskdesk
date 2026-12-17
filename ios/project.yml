@@ -11,7 +11,7 @@ settings:
     # The version name (CFBundleShortVersionString): package.json's version, on every platform the same (docs/RELEASING.md,
     # "Version names"). Kept equal to package.json (release-lib.test.mjs; promote.mjs raises both); testflight.yml sets it
     # from package.json too. The build number (CURRENT_PROJECT_VERSION) is the counter.
-    MARKETING_VERSION: "0.5.0"
+    MARKETING_VERSION: "0.5.1"
     CURRENT_PROJECT_VERSION: "1"
     # Defaults for a plain `xcodegen generate` without the TASKDESK_* variables: xcodegen leaves an unset ${VAR} as is and
     # Xcode resolves it from these. Without a bundle id the app's Info.plist has no CFBundleIdentifier and Xcode's
@@ -84,7 +84,6 @@ targets:
           - CFBundleURLName: dev.taskdesk.otpauth  # verification codes: a site's QR code or link (AddCodeSheet)
             CFBundleURLSchemes: [otpauth]
         NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true  # Tailscale IPs (100.64/10) are not "local" for ATS; Pairing.isTailnet limits the hosts, WireGuard encrypts
           # The Taskdesk network: plain http only to the app's own node on this device (MeshNet.swift); WireGuard encrypts.
           NSExceptionDomains:
             127.0.0.1:

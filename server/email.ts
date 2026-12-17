@@ -256,8 +256,9 @@ const noComments = (h: string) => {
  * one of `trusted` or a host under it (RFC 8601 says a provider removes such headers that come from outside). Each
  * result counts only with the properties of its own clause: dmarc=pass for header.from, dkim=pass for header.d/i,
  * spf=pass for smtp.mailfrom, each for the From domain or a domain under it.
- * Of those, only the topmost counts (`headers` are in mail order, top first): the provider adds its verdict above
- * the headers the mail came with, so one below it that names the provider was written by the sender.
+ * Of those, only the topmost with a dmarc, dkim or spf result counts (`headers` are in mail order, top first): the
+ * provider adds its verdict above the headers the mail came with, so one below it that names the provider was written
+ * by the sender. iCloud and Fastmail write others (bimi, arc, x-csa) above their verdict.
  */
 export function senderVerified(headers: string[], from: string, trusted: string[]): boolean {
   const d = domainOf(from);
@@ -268,6 +269,7 @@ export function senderVerified(headers: string[], from: string, trusted: string[
     const [id, ...clauses] = noComments(raw).split(';').map((c) => c.trim());
     const authserv = id.split(' ')[0];
     if (!trusted.some((t) => under(authserv, t))) continue;
+    if (!clauses.some((c) => /^(dmarc|dkim|spf)\b/.test(c))) continue;
     for (const c of clauses) {
       // The whole value up to the next space (a quoted one without its quotes), its domain after the last "@": a value
       // with anything else in it (header.d=example.com_x.evil.test) is no domain, never its first part, and an empty
@@ -311,7 +313,7 @@ export function emailStatus(person: string | null): EmailStatus {
 
 const live = (person: string | null) => conns.get(keyOf(person))?.state === 'connected' && isLinked(person) && !!files.read(person).to;
 
-/** An address on this machine, a private network, link-local or the tailnet (100.64.0.0/10): never a mail server. */
+/** An address on this machine, a private network, link-local or the CGNAT range of the Taskdesk network (100.64.0.0/10): never a mail server. */
 export { internalAddress };
 
 /** The server's address, looked up once and checked, so the connection goes where the check looked. */
@@ -571,6 +573,9 @@ async function onMail(person: string | null, mail: ParsedMail) {
 
 // ---------- the adapter ----------
 
+/** The largest file that goes out with a mail. */
+const ATTACHMENT_MAX = 20_000_000;
+
 export const emailChannel: Channel = {
   id: 'email',
   label: 'Email',
@@ -579,6 +584,7 @@ export const emailChannel: Channel = {
   linked: isLinked,
   format: toEmail,
   maxLen: 60_000,
+  mediaMax: ATTACHMENT_MAX,
   commands: '"new" (as the whole mail) starts a fresh chat, "stop" stops what I am doing, "help" shows this',
   async send(person, msg) {
     const sec = files.secret(person);
@@ -613,7 +619,7 @@ registerChannel(emailChannel);
 /** An outgoing attachment of `person`'s chat, read once and checked on what was opened (`readMediaFor`), so a file
  *  swapped for a link after the check cannot go out instead (nodemailer would open the path again later). */
 function readAttachment(person: string | null, f: string): { filename: string; content: Buffer } | null {
-  const content = readMediaFor(person, f, 20_000_000);
+  const content = readMediaFor(person, f, ATTACHMENT_MAX);
   return content ? { filename: path.basename(f), content } : null;
 }
 

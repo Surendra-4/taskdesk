@@ -60,7 +60,7 @@ function sameText(a, b) {
   return diff === 0;
 }
 
-/** The counts per site, newest first: different servers, those that were blocked through a home IP, and by whom. */
+/** The counts per site, newest first: different servers, those that were blocked through a residential IP, and by whom. */
 export async function tally(db, now = Date.now()) {
   const { results } = await db.prepare('SELECT site, server, how, exit, listed, first, last FROM reports WHERE last > ?').bind(now - KEEP_MS).all();
   const by = new Map();

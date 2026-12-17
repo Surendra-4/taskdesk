@@ -3,4 +3,5 @@
     <cache-path name="camera" path="camera/" />
     <cache-path name="paste" path="paste/" />
     <cache-path name="export" path="export/" />
+    <files-path name="sounds" path="sounds/" />
 </paths>

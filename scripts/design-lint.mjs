@@ -8,6 +8,10 @@
 //   radius-raw      a CSS border-radius in px that is not a var(--radius-*) token (0, 50 %, 999px pills are fine)
 //   z-index-raw     a CSS z-index of 10 or more instead of a var(--z-*) layer (0-9 order things inside one part)
 //   inline-style    a React style={{…}} with a fixed color, size, radius or layer (dynamic values are fine)
+//   icon-text       a standalone text glyph used as an icon instead of an accessible platform symbol
+//   icon-size       an off-scale inline symbol, or a compressed Material icon button
+//   icon-offset     hand-adjusted vertical positioning next to text
+//   part-raw        a small filled circle or a platform filter chip outside the shared phone parts
 //   svg-inline      an <svg> outside web/icons.tsx and the brand logo files
 //   dialog-raw      role="dialog" outside the shared parts (web/ui.tsx, web/ui/)
 //   menu-raw        role="menu" outside the shared parts: a popover menu of its own instead of <Menu>
@@ -15,7 +19,7 @@
 //                   read as part of its name; the control gives the key in aria-keyshortcuts, web/keys.ts ariaKeys)
 //   btn-class       a hand-written className="btn …" or "icon-btn" instead of <Button>/<IconButton> (web/ui.tsx)
 //   button-raw      a <button> with a class of its own (not btn/icon-btn): a one-off button beside the shared ones
-//   part-class      a hand-written class of a shared part that has a component ("badge" → <Badge>, "notice"/"field-error" → <Notice>, "dot" → <Dot>, "progress" → <Progress>, "empty" → <Empty>, "seg" → <Segmented>, "chip-btn" → <Chip>, "menu"/"menu-sep" → <Menu>/<MenuSep>, "side-row" → <SidebarRow>)
+//   part-class      a hand-written class of a shared part that has a component ("count" → <Count>, "badge" → <Badge>, "notice"/"field-error" → <Notice>, "dot" → <Dot>, "progress" → <Progress>, "empty" → <Empty>, "seg" → <Segmented>, "chip-btn" → <Chip>, "menu"/"menu-sep" → <Menu>/<MenuSep>, "side-row" → <SidebarRow>)
 //   css-unset       `all: unset` in CSS: a control rebuilt from nothing instead of a shared part
 //   selector-dup    a CSS selector given a rule again in another place (outside @media/@supports): one definition each
 //   styles-rule     a rule in web/styles.css: new CSS goes into its own file in web/css/ (the count only falls)
@@ -74,6 +78,7 @@ export const EXEMPT = {
   'btn-class': [/^web\/ui\.tsx$/, /^web\/ui\//],
   'button-raw': [/^web\/ui\.tsx$/, /^web\/ui\//, /^web\/surface\.tsx$/],
   'control-raw': [/^web\/ui\.tsx$/, /^web\/ui\//, /^web\/surface\.tsx$/, /^web\/components\/ui\//],
+  'part-raw': [/\/Parts\.(swift|kt)$/],
   'part-class': [/^web\/ui\.tsx$/, /^web\/ui\//, /^web\/DesignGallery\.tsx$/],
 }
 
@@ -164,6 +169,8 @@ export function slowSelector(list) {
   })
 }
 
+/** An iPhone accessibility label given as a Text: `.accessibilityLabel(Text(tr("…")))`. */
+const SWIFT_A11Y_LABEL = /\.accessibilityLabel\(\s*Text\(\s*tr\(\s*"[^"]*"\s*\)\s*\)\s*\)/g
 /** A plain Text of a phone app that says it waits ("Loading…", "Connecting…"): it must shimmer (ShimmerText). */
 const PHONE_WAIT_TEXT = /\bText\(\s*tr\(\s*"(?:Loading|Searching|Checking|Connecting|Starting|Fetching)[^"]*…"/
 
@@ -207,6 +214,7 @@ export function lintText(file, text, defined = null) {
     if (defined && (kind === 'css' || kind === 'tsx')) {
       for (const m of l.matchAll(/(?:var\(\s*|[\w\]]-\()(--[\w-]+)/g)) if (!m[1].startsWith('--radix-') && !m[1].startsWith('--tw-') && !defined.has(m[1])) { hit('token-unknown', i); break }
     }
+    if ((kind === 'swift' || kind === 'kt') && /\bText\(\s*"[✓✔✗✕×▾▸◐○⚡✦✨🤖📎→↗]\uFE0F?"/u.test(l)) hit('icon-text', i)
     if (kind === 'css') {
       if (roots.has(i)) return
       // url(#id) and data: images are not colors.
@@ -238,6 +246,8 @@ export function lintText(file, text, defined = null) {
       if (selectInLabel) hit('select-in-label', i)
       if (HEX.test(l.replace(/href=["'][^"']*["']|#\/[\w/-]+|url\(#[^)]*\)/g, '')) || CSS_FN_COLOR.test(l)) hit('color-raw', i)
       if (/style=\{\{/.test(l) && INLINE_STYLE.test(l.slice(l.indexOf('style={{')))) hit('inline-style', i)
+      if (/<(?:span|button|i|b|div|strong|a)\b[^>]*>\s*[✓✔✗✕×▾▸◐○⚡✦✨🤖📎→↗]\uFE0F?\s*<\//u.test(l)) hit('icon-text', i)
+      if (/<I\.\w+\b[^>]*\bsize=\{(?!12\}|16\}|20\})\d+\}/.test(l)) hit('icon-size', i)
       if (/<svg[\s>]/.test(l)) hit('svg-inline', i)
       if (/role=["']dialog["']/.test(l)) hit('dialog-raw', i)
       if (/className=["'`{][^"'`}]*\bspin\b/.test(l) || /<Spinner\b/.test(l)) hit('spinner', i)
@@ -258,19 +268,31 @@ export function lintText(file, text, defined = null) {
         const cls = /className=(\{[^}]*\}|["'][^"']*["'])/.exec(tag)
         if (cls && !/(?:^|[\s"'`{])(?:btn|icon-btn)(?=[\s"'`$}])/.test(cls[1])) hit('button-raw', i)
       }
-      if (/className=(?:["']|\{\s*`|\{\s*["'])(?:[^"'`]*\s)?(badge|notice|field-error|dot|progress|empty|seg|chip-btn|menu|menu-sep|side-row)(?=[\s"'`$])/.test(l)) hit('part-class', i)
+      if (/className=(?:["']|\{\s*`|\{\s*["'])(?:[^"'`]*\s)?(count|badge|smark|notice|field-error|dot|progress|empty|seg|chip-btn|menu|menu-sep|side-row)(?=[\s"'`$])/.test(l)) hit('part-class', i)
     } else if (kind === 'page') {
       // The desktop app's own pages and web/index.html (their CSS sits in a template string): only the loading rule.
       if (/rotate\(\s*(?:360deg|1turn)\s*\)/.test(l)) hit('spinner', i)
       if (/\.(?:skeleton-rows|skeleton-lines|skeleton-line|skeleton-drawer|skel-line|skel-bar)\b/.test(l)) hit('skeleton-legacy', i)
     } else if (kind === 'swift') {
+      if (/\bImage\(systemName:/.test(l)) {
+        if (/\.font\(\.system\(size:\s*(?:[89]|1\d|2[0-2])(?:\.\d+)?[,)]/.test(l)) hit('icon-size', i)
+        if (/\.(?:padding\(\.top,|offset\(y:)\s*-?[1-4](?:\.5)?\)/.test(l)) hit('icon-offset', i)
+      }
+      if (/\bCircle\(\)\.fill\(.*\.frame\(width:\s*([5-9]|10),\s*height:\s*\1\)/.test(l)) hit('part-raw', i)
       if (SWIFT_COLOR.test(l)) hit('color-raw', i)
       if (/\.borderedProminent\b/.test(l)) hit('prominent-raw', i)
       if (swiftToolbar.has(i) && /\.buttonStyle\s*\(/.test(l)) hit('toolbar-button', i)
       // Waiting is a shimmer on the phones too (Loading.swift): no indeterminate ProgressView, no plain "Loading…".
       if (/\bProgressView\b(?!\s*\(\s*value\s*:)/.test(l) && !/\bstruct\s+ProgressView\b/.test(l)) hit('spinner', i)
-      if (PHONE_WAIT_TEXT.test(l) && !/shimmer|ShimmerText|\.busy\(/.test(l)) hit('loading-static', i)
+      // A skeleton's VoiceOver name (`.accessibilityLabel(Text(tr("Loading…")))`) is read, not shown: not a static text.
+      if (PHONE_WAIT_TEXT.test(l.replace(SWIFT_A11Y_LABEL, '')) && !/shimmer|ShimmerText|\.busy\(/.test(l)) hit('loading-static', i)
     } else if (kind === 'kt') {
+      if (/\bIcon\(/.test(l)) {
+        if (/\bIcon\([^;]*?\.size\((?!16\.dp|20\.dp|24\.dp)(?:[89]|1\d|2[0-6])\.dp\)/.test(l)) hit('icon-size', i)
+        if (/\.padding\(top\s*=\s*[1-4]\.dp\)/.test(l)) hit('icon-offset', i)
+      }
+      if (/\bIconButton\(.*?Modifier\.size\([123]\d\.dp\)(?=[^{}]*(?:\)\s*\{|$))/.test(l)) hit('icon-size', i)
+      if (/\b(?:FilterChip|AssistChip|SuggestionChip)\(|\.size\((?:[5-9]|10)\.dp\)\.background\([^;]*,\s*CircleShape\)/.test(l)) hit('part-raw', i)
       if (KT_COLOR.test(l)) hit('color-raw', i)
       if (ktTopActions.has(i) && /\b(?:Button|FilledTonalButton|ElevatedButton|OutlinedButton)\s*\(/.test(l)) hit('toolbar-button', i)
       // Waiting is a shimmer on the phones too (Loading.kt): no indeterminate progress indicator, no plain "Loading…".
@@ -278,6 +300,26 @@ export function lintText(file, text, defined = null) {
       if (PHONE_WAIT_TEXT.test(l) && !/shimmer|ShimmerText|\.busy\(/.test(l)) hit('loading-static', i)
     }
   })
+  if (kind === 'css') {
+    // Match whole rule bodies, including wrapped declarations and rules inside media queries.
+    // Avoid counting the size of the container or an adjacent rule as an icon size.
+    const css = lines.join('\n')
+    let line = 0, pos = 0
+    for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!m[1].split(',').some(sel => /(?:^|[\s>+~])svg(?:[.:#\[][^\s>+~]*)?\s*$/.test(sel))) continue
+      const body = m[2], absolute = /position\s*:\s*absolute\b/.test(body)
+      for (const decl of body.matchAll(/(?:^|;)\s*([\w-]+)\s*:\s*([^;]+)/g)) {
+        const [, prop, value] = decl
+        const size = /^(width|height)$/.test(prop) && /^(?!12px|16px|20px)(?:[89]|1\d|2[0-6])(?:\.\d+)?px\b/.test(value)
+        const offset = !absolute && ((/^(margin-top|vertical-align|top)$/.test(prop) && /^-?[1-4](?:\.5)?px\b/.test(value)) ||
+          (prop === 'transform' && /translateY\(\s*-?[1-4](?:\.5)?px\)/.test(value)))
+        if (!size && !offset) continue
+        const start = m.index + m[1].length + 1 + decl.index + decl[0].indexOf(prop)
+        for (; pos < start; pos++) if (css[pos] === '\n') line++
+        hit(size ? 'icon-size' : 'icon-offset', line)
+      }
+    }
+  }
   if (file === 'web/styles.css') {
     const seen = new Set()
     for (const r of topRules(lines)) if (!seen.has(r.line)) { seen.add(r.line); hit('styles-rule', r.line) }

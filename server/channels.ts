@@ -28,7 +28,7 @@ import { isMultiplayer, getPerson } from './people.ts';
 import { DATA_DIR, getEvents, getTask, listTasks, onChange, type ChatEvent, type Task } from './store.ts';
 import { joinVoice, saveVoice, voiceResult } from './voice.ts';
 import { agentEntry, appendChat } from './chatlog.ts';
-import { uploadsDir, writeUnique } from './routes/media.ts';
+import { MEDIA_MAX, MEDIA_TYPES, mediaProblem, mediaReadableFor, uploadsDir, writeUnique } from './routes/media.ts';
 import { safeFileName } from './filenames.ts';
 import { DEFAULT_SERVICE, findSecret, oldStoresRead, pw, putSecret, removeSecret, serverSecret } from './secrets.ts';
 import { archivedSecretOf } from './pwstore.ts';
@@ -65,6 +65,9 @@ export interface Channel {
   format(md: string): string;
   /** The longest text of one message; longer text is cut at paragraphs. */
   maxLen: number;
+  /** The file types it sends (default: MEDIA_TYPES) and the largest file in bytes (default: MEDIA_MAX). */
+  mediaTypes?: string[];
+  mediaMax?: number;
   /** Whether choices show as buttons. */
   buttons?: boolean;
   send(person: string | null, msg: OutMsg): Promise<void>;
@@ -274,11 +277,19 @@ export function claimCode(id: ChannelId, owner: string | null, text: string, now
 
 // ---------- text ----------
 
-/** Markdown as plain chat text (WhatsApp style): **bold** → *bold*, headings bold, [label](url) → label (url). */
+/** A heading's own bold marks (`## **Summary**`): the heading is bold already, and a bold inside it would close it. */
+export const unbold = (h: string) => h.replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1');
+
+/** Markdown as plain chat text (WhatsApp style): **bold** → *bold*, headings bold, [label](url) → label (url).
+ *  Fenced and inline code stay as written: nothing inside it is a mark, a link or a tag (set aside as `toSlack` does). */
 export function toChatText(md: string): string {
+  const code: string[] = [];
+  const aside = (m: string) => `\u0000${code.push(m) - 1}\u0000`;
   return md
-    .replace(/\r/g, '')
-    .replace(/^#{1,6}\s+(.+)$/gm, '*$1*')
+    .replace(/[\r\u0000]/g, '')
+    .replace(/```[\s\S]*?```/g, aside)
+    .replace(/`([^`\n]+)`/g, aside)
+    .replace(/^#{1,6}\s+(.+)$/gm, (_m, h: string) => `*${unbold(h)}*`)
     .replace(/\*\*(.+?)\*\*/g, '*$1*')
     .replace(/__(.+?)__/g, '*$1*')
     .replace(/~~(.+?)~~/g, '~$1~')
@@ -286,7 +297,8 @@ export function toChatText(md: string): string {
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, label: string, url: string) => (label === url ? url : `${label} (${url})`))
     .replace(/<\/?[a-z][^>]*>/gi, '')
     .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .trim()
+    .replace(/\u0000(\d+)\u0000/g, (m, i: string) => code[Number(i)] ?? m);
 }
 
 /** Markdown without any marks, for messengers that show none (iMessage, an email's plain part). */
@@ -326,9 +338,12 @@ export function chunks(text: string, max = 3500): string[] {
     if (cut < max / 2) cut = pairSafe(rest, max);
     if (cut < 1) cut = rest.length;
     let part = rest.slice(0, cut).trim();
-    rest = rest.slice(cut).trim();
-    // A cut inside a code block: close it here and open it again in the next part, so both render as code.
     const fence = openFence(part);
+    const after = rest.slice(cut);
+    // In a code block, cut at a line end, the next line keeps its indent (Python and YAML need it): only the blank
+    // lines at the cut go. Anywhere else, and after a cut at a space, the spaces at the cut go too.
+    rest = fence !== null && after.startsWith('\n') ? after.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd() : after.trim();
+    // A cut inside a code block: close it here and open it again in the next part, so both render as code.
     if (fence !== null && rest) {
       const tag = fence.length <= 32 ? fence : '';
       const reopened = '```' + tag + '\n' + rest;
@@ -404,8 +419,8 @@ export function cardAsk(ev: AskEv, buttons = false, lang: Language = 'en', repea
 
 /**
  * A card's link as a messenger may send it (docs/mesh.md, "Pages and links"): a share link becomes the app's deep link
- * (`taskdesk://netshare/<id>`, it opens in the phone app); a page of the server itself, its tailnet or Taskdesk
- * network name, or localhost is left out (no phone opens it from a messenger); public links stay.
+ * (`taskdesk://netshare/<id>`, it opens in the phone app); a page of the server itself, its Taskdesk network
+ * name, or localhost is left out (no phone opens it from a messenger); public links stay.
  */
 export function messengerLink(url: string, hosts: string[] = [...publicHosts(), meshName() ?? '']): string | null {
   const r = routeLink(url, { mesh: true, hosts: hosts.filter(Boolean) });
@@ -706,8 +721,22 @@ export async function deliver(person: string | null, text: string, voice?: strin
 
 const queues = new Map<string, Promise<void>>();
 
+/** Fails when `c` would leave one of these files out: the same rule its `send` reads them by. */
+function checkMedia(person: string | null, c: Channel, media: string[]) {
+  const types = c.mediaTypes ?? MEDIA_TYPES;
+  const max = c.mediaMax ?? MEDIA_MAX;
+  const bad = media.filter((f) => !types.includes(path.extname(f).toLowerCase()) || !mediaReadableFor(person, f, max));
+  if (!bad.length) return;
+  const names = (files: string[]) => files.map((f) => `"${f}"`).join(', ');
+  const locked = bad.filter((f) => mediaProblem(f) === 'unreadable');
+  throw new Error(
+    `Nothing was sent: ${c.label} cannot send ${names(bad)}. media takes absolute paths of existing ${types.join('/')} files the person may see, at most ${max / 1_000_000} MB each, under ~/ui-walkthroughs or ~/.taskdesk/uploads. ${locked.length ? `Taskdesk may not read ${names(locked)}: run chmod g+r on it. ` : ''}Copy or convert the file, or send the text without it.`,
+  );
+}
+
 /** Sends markdown (and media, and a card's choices) to the person's chat, in order, on the messenger they use. */
-/** `strict`: the returned promise fails when this message did not go out (the queue goes on either way). */
+/** `strict`: the returned promise fails when this message did not go out (the queue goes on either way), and a file the
+ *  messenger cannot send stops the whole message. */
 export function say(person: string | null, md: string, media: string[] = [], o: { log?: boolean; choices?: { label: string }[]; card?: string; via?: Channel; strict?: boolean } = {}): Promise<void> {
   const key = keyOf(person);
   const job = (queues.get(key) ?? Promise.resolve()).then(async () => {
@@ -716,6 +745,7 @@ export function say(person: string | null, md: string, media: string[] = [], o: 
       if (o.strict) throw new Error('No messenger is connected');
       return;
     }
+    if (o.strict) checkMedia(person, c, media);
     if (o.log !== false) appendChat(person, { ...agentEntry(Date.now(), md), ...(media.length ? { text: [md, ...media.map((f) => `[sent ${path.basename(f)}]`)].join('\n') } : {}) });
     const re = replyRef(md);
     const q = re.ref ? refMsg(person, re.ref) : undefined;
@@ -747,9 +777,9 @@ export async function react(person: string | null, emoji: unknown, to?: unknown)
 }
 
 /** A message to the person's chat on purpose (a scheduled run's alert or summary). "[re #12]" quotes. */
-export async function sendText(person: string | null, text: unknown, media?: unknown): Promise<{ ok: true }> {
+export async function sendText(person: string | null, text: unknown, files: unknown = []): Promise<{ ok: true }> {
   if (typeof text !== 'string' || !text.trim() || text.length > 20_000) throw new Error('text: the message (1 to 20000 characters)');
-  const files = Array.isArray(media) ? media.filter((f): f is string => typeof f === 'string') : [];
+  if (!Array.isArray(files) || !files.every((f): f is string => typeof f === 'string')) throw new Error('media: a list of absolute paths');
   if (!chatLive(person)) throw new Error('No messenger is connected');
   // A message the messenger refused is an error for the caller (a scheduled run's alert), never "sent".
   await say(person, text, files, { strict: true });

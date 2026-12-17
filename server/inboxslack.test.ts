@@ -50,6 +50,14 @@ test('sendInput: a Slack reply goes to the channel too only when the person pick
   assert.equal(sendInput(t, s, 'ok').broadcast, undefined);
 });
 
+test('sendInput: a Slack DM reply goes into the thread of the message the person answered, also when a newer one came in', async () => {
+  const { sendInput } = await import('./inboxsync.ts');
+  const src = { id: 's', channel: 'slack', account: 'Team', connector: 'slack-demo' } as never;
+  const t = { ext: 'D1', messages: [{ id: '1.1', from: 'Ann', at: 1, text: 'Delete the test server?' }, { id: '2.2', from: 'Ann', at: 2, text: 'And production?' }] };
+  assert.equal(sendInput(t, src, 'Yes', { msg: '1.1' }).threadTs, '1.1');
+  assert.equal(sendInput(t, src, 'Yes').threadTs, '2.2', 'no message named: the newest');
+});
+
 test('doneMirrorActions: Slack threads are marked read while email threads are archived', async () => {
   const { doneMirrorActions } = await import('./inboxsync.ts');
   assert.deepEqual(doneMirrorActions('slack'), ['read']);

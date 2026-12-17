@@ -271,3 +271,29 @@ test('overviewOf: a keep vault sealed to the old phone key is not on the new pho
   pw.resealForPhone(Q);
   assert.equal(pw.overviewOf(Q).find((v) => v.slug === bank.slug)!.onPhone, false);
 });
+
+test('entries in one file sharing a source key all arrive and re-importing adds no copies', () => {
+  const v = pw.createVault(P, { name: 'Alike', level: 'free' });
+  const items = [
+    { kind: 'login' as const, title: 'App', urls: ['https://app.example.com'], username: 'alice', password: 'pass-1' },
+    { kind: 'login' as const, title: 'App', urls: ['https://app.example.com'], username: 'alice', password: 'pass-2' },
+  ];
+  assert.equal(pw.importItems(P, v.slug, items, 'chrome-csv').added, 2);
+  assert.deepEqual(pw.itemsOf(P, v.slug).map((it) => pw.revealItem(P, v.slug, it.id).password).sort(), ['pass-1', 'pass-2']);
+  assert.equal(pw.importItems(P, v.slug, items, 'chrome-csv').added, 0);
+  assert.equal(pw.itemsOf(P, v.slug).length, 2);
+});
+
+test('re-import and move keep fields the source lacks, while manual clear removes them', () => {
+  const added = { otp: 'JBSWY3DPEHPK3PXP', notes: 'recovery 1111' };
+  const items = [{ kind: 'login' as const, title: 'Shop', urls: [], username: 'alice', password: 'one' }];
+  const v = pw.createVault(P, { name: 'Import again', level: 'free' });
+  pw.importItems(P, v.slug, items, 'chrome-csv');
+  const id = pw.itemsOf(P, v.slug)[0].id;
+  pw.putItem(P, v.slug, { id, ...added, urls: ['https://shop.example.com'], folder: 'Work' });
+  pw.importItems(P, v.slug, [{ ...items[0], password: 'two' }], 'chrome-csv');
+  assert.deepEqual(pw.revealItem(P, v.slug, id), { username: 'alice', password: 'two', ...added });
+  assert.deepEqual([pw.itemsOf(P, v.slug)[0].urls, pw.itemsOf(P, v.slug)[0].folder], [['https://shop.example.com'], 'Work']);
+  pw.putItem(P, v.slug, { id, notes: '' });
+  assert.equal(pw.revealItem(P, v.slug, id).notes, undefined);
+});

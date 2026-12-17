@@ -24,7 +24,7 @@ test('imageLinks: every remote image of a mail, as the DOM reads it, signed for 
 test('fetchable / blocked: only public http(s) addresses on usual ports', () => {
   assert.ok(fetchable('https://example.com/a.png'));
   assert.ok(fetchable('http://example.com:8080/a.png'));
-  for (const bad of ['http://127.0.0.1/a', 'http://10.1.2.3/', 'http://100.64.0.1/', 'http://169.254.169.254/latest/meta-data', 'http://[::1]/', 'http://[::ffff:7f00:1]/', 'http://[fd00::1]/', 'http://localhost/', 'http://box.tailXXXX.ts.net/', 'http://printer.local/', 'file:///etc/passwd', 'ftp://example.com/', 'https://user:pw@example.com/', 'https://example.com:22/', 'javascript:alert(1)']) {
+  for (const bad of ['http://127.0.0.1/a', 'http://10.1.2.3/', 'http://100.64.0.1/', 'http://169.254.169.254/latest/meta-data', 'http://[::1]/', 'http://[::ffff:7f00:1]/', 'http://[fd00::1]/', 'http://localhost/', 'http://box.example.internal/', 'http://printer.local/', 'file:///etc/passwd', 'ftp://example.com/', 'https://user:pw@example.com/', 'https://example.com:22/', 'javascript:alert(1)']) {
     assert.equal(fetchable(bad), null, bad);
   }
   assert.ok(blocked('64:ff9b::7f00:1'));

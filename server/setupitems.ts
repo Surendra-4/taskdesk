@@ -4,6 +4,7 @@
 // are pure (tested in setupitems.test.ts); the web draws them (web/SetupChecklist.tsx), and the setup agent gets the
 // open ones in its prompt (setupPrompt.ts) and ticks them with `POST /api/setup-items/<id>`.
 import { CATALOG } from '../web/connectorCatalog.ts';
+import { APP_STORE, TESTFLIGHT_PUBLIC } from '../web/phoneapp.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './store.ts';
@@ -63,7 +64,7 @@ export const SETUP_ITEMS: SetupItem[] = [
     optional: true,
     recommended: true,
     only: 'server',
-    about: 'Lock the server down: a firewall that lets in only what Taskdesk needs, SSH only over your private network where that works, automatic security updates, and a check of every open port.',
+    about: 'Lock the server down: a firewall that lets in only what Taskdesk needs, SSH only over the Taskdesk network where that works, automatic security updates, and a check of every open port.',
     manual: {
       label: 'Show steps',
       steps: [
@@ -73,8 +74,8 @@ export const SETUP_ITEMS: SetupItem[] = [
     },
     agent: {
       how: [
-        'Offer it on one `ask_user` card, "Harden the server (Recommended)" first, then Later and No. In two short lines: a firewall that lets in only what Taskdesk needs (on the Taskdesk network: its relay 443/tcp, 3478/udp, 41642/udp; on Tailscale: nothing but Tailscale), every other way in only over the private network, automatic security updates, fail2ban while SSH stays public, and a check of the open ports afterwards. It never locks anyone out: it closes public SSH only when SSH over the private network works, and puts it back by itself if the check after that fails.',
-        '`GET /api/server-security` first: `network` says which network the server uses. On Tailscale or the Taskdesk network: closing public SSH (SSH only over the private network) is only for the person to click: `POST /api/server-security {action: "apply", closeSsh: true}` from you only puts the card of Taskdesk for it up (202), so do not make a card of your own for it; the run checks first that SSH over the private network works and else leaves public SSH open (keys only, fail2ban) and says why, and public SSH opens again by itself after 10 minutes unless the person logs in over it or confirms (`{action: "confirm"}`, again a card). On the Taskdesk network, suggest closing public SSH once a computer has joined and the person has tested the SSH command in Settings › Environments › Taskdesk network.',
+        'Offer it on one `ask_user` card, "Harden the server (Recommended)" first, then Later and No. In two short lines: a firewall that lets in only what Taskdesk needs (the Taskdesk network\'s relay 443/tcp, 3478/udp, 41642/udp), every other way in only over the Taskdesk network, automatic security updates, fail2ban while SSH stays public, and a check of the open ports afterwards. It never locks anyone out: it closes public SSH only when SSH over the Taskdesk network works, and puts it back by itself if the check after that fails.',
+        '`GET /api/server-security` first: `network` says whether the server has the Taskdesk network (`mesh`). On the Taskdesk network: closing public SSH (SSH only over the network) is only for the person to click: `POST /api/server-security {action: "apply", closeSsh: true}` from you only puts the card of Taskdesk for it up (202), so do not make a card of your own for it; the run checks first that SSH over the network works and else leaves public SSH open (keys only, fail2ban) and says why, and public SSH opens again by itself after 10 minutes unless the person logs in over it or confirms (`{action: "confirm"}`, again a card). On the Taskdesk network, suggest closing public SSH once a computer has joined and the person has tested the SSH command in Settings › Environments › Taskdesk network.',
         'Do it: `POST /api/server-security {action: "apply"}` (an admin\'s session; it runs as root through the server\'s own job, no sudo needed). Mark `security` running (`POST /api/setup-items/security` `{"action": "start", "note": "Hardening server in the background"}`). Tell the person in one plain line that hardening has started in the background (a few minutes) and move on to the simpler items instead of waiting. Check `GET /api/server-security` between items and before Step 3 until `state` is done or failed without writing internal notes or tool names to the chat. When done, report in a few short lines: what it set up, how SSH is reached now, and each port in `ports` with `exposure: open` (what listens there). Failed: say why from `message` in one line and offer to try again or Later. Undo on request: `{action: "undo"}`.',
       ].join('\n     '),
       you: 'Choose; nothing else',
@@ -339,19 +340,12 @@ export const SETUP_ITEMS: SetupItem[] = [
     title: 'Phone app',
     optional: true,
     about: 'Answer cards from your phone, approve sign-ins, payments and jobs on your computer, and get a push when a chat needs you.',
-    manual: {
-      open: 'phone',
-      label: 'Show QR code',
-      steps: [
-        'iPhone: the public beta on TestFlight (testflight.apple.com/join/5MjGPRa6), or build it on a Mac with Xcode (SETUP.md, "iPhone and iPad app"): iPhone on the cable, then pnpm mobile:install in ~/Source/taskdesk.',
-        'Android: Google Play is coming soon; until then the Taskdesk team adds testers to its internal test on Google Play (ask in an issue on github.com/taskdeskdev/taskdesk), or build it yourself (docs/android.md).',
-        'On a server with the Taskdesk network: Settings › Environments › Taskdesk network › P shows a phone invite link; one scan connects and pairs. Otherwise Tailscale on the phone, in the same tailnet.',
-        'Settings › Environments › Taskdesk network › Add a phone (⇧I) shows the pairing QR code: scan it on the app\'s pairing screen, then confirm in the app. On the iPhone the Camera app opens it too; on Android scan it in the app, not with the camera app.',
-      ],
-    },
+    // No steps: the button opens Settings › Environments › Add phone (web: `add-phone` in App.tsx), which walks through
+    // it there (1. get the app from the App Store, 2. scan the code in it).
+    manual: { open: 'add-phone', label: 'Set up the phone app', steps: [] },
     agent: {
-      how: 'Android: Google Play is not live yet; the Taskdesk team adds testers to its internal test on Google Play (the person asks in an issue on github.com/taskdeskdev/taskdesk), or it is built from android/ (docs/android.md). iPhone: the public TestFlight beta (testflight.apple.com/join/5MjGPRa6), else: Check that the Mac has Xcode with the iOS platform and xcodegen (`brew install xcodegen`); install what is missing (through `run_on_mac` on a server). The person plugs the phone in, unlocked, with Developer Mode on; then run `pnpm mobile:install` in their Taskdesk checkout on the Mac (`TASKDESK_TEAM=<their Apple team id>` and `TASKDESK_BUNDLE_ID=<a bundle id of theirs>` when the default one is taken; on a server add `TASKDESK_PAIR=skip`). Then the person opens the pairing QR code with ⇧I, or on a server with the Taskdesk network the phone invite link (Settings › Environments › Taskdesk network, P), which joins and pairs in one scan (both carry the phone key, so agents never fetch them). Push needs their own APNs key (`scripts/push-key.sh`, they type it).',
-      you: 'Android: join the internal test on Google Play (ask the Taskdesk team). iPhone: TestFlight, or sign in to Xcode with your Apple ID, plug in the iPhone and allow Developer Mode. Then scan the QR code on the app\'s pairing screen',
+      how: `Two cards (\`ask_user\`), in this order. Card 1 "Set up the Taskdesk phone app?": iPhone (Recommended) / Android / Later / No, I don't need it. On iPhone or Android: open Settings › Environments › Add phone beside the chat for the person (\`ui\` open_local_browser with url "#/settings/add-phone"; they can also use ⌘K → Environments: Add phone). That page walks through it: step 1 the app (an App Store QR code for the iPhone, ${APP_STORE}, "Taskdesk: AI Agents"; the beta is on TestFlight, ${TESTFLIGHT_PUBLIC}), step 2 the code to scan in the app, which joins and pairs in one scan (it carries the phone key, so agents never fetch it and only the person can open it). Card 2 says in one line that Add phone is open beside the chat, install the app and scan the code there; do not repeat the page's steps, links or codes on the card. Its options: Done, phone paired / Back (put card 1 up again, unanswered, and follow the new pick) / Later / No, I don't need it. Android: Google Play is not live yet; say so on card 2 in one sentence: the Taskdesk team adds testers to its internal test on Google Play (the person asks in an issue on github.com/taskdeskdev/taskdesk), or it is built from android/ (docs/android.md). Never send them to Xcode or \`pnpm mobile:install\`: that is only for developers who build the app themselves (SETUP.md, "iPhone and iPad app").`,
+      you: 'Install the app (App Store on the iPhone; Android: the Google Play test), then scan the code on Settings › Environments › Add phone',
       check: 'The phone shows up (`GET /api/setup-items`: iphone done) and a test push arrives',
     },
   },
@@ -373,12 +367,10 @@ export const SETUP_ITEMS: SetupItem[] = [
     title: 'Keep awake',
     about: 'This computer does not sleep while a chat works, also with the lid closed.',
     only: 'mac',
-    // pmset: the Linux desktop app's own service is 'mac' too, but has no such switch.
-    macosOnly: true,
     optional: true,
     manual: { open: 'mac', label: 'Open settings', steps: ['Settings › Your computer: turn on Keep the computer awake (⇧W).'] },
     agent: {
-      how: 'Turn on keep awake (`POST /api/settings` with keepAwake: true); if the sudoers rule is missing, put its one command on a card for the person (it needs their password).',
+      how: 'Turn on keep awake (`POST /api/settings` with keepAwake: true); if `GET /api/awake` returns a `command` (the sudoers rule on macOS or the polkit rule on Linux), put that one command on a card for the person (it needs their password). Windows needs no one-time command.',
       you: 'Type your computer password once',
       check: '`GET /api/settings`: keepAwake true; `GET /api/awake` ready',
     },
@@ -472,23 +464,13 @@ export function resolveOne(id: ItemId, det: Detected | undefined, stored: Stored
 
 export const resolve = (items: SetupItem[], detected: Partial<Record<ItemId, Detected>>, stored: Stored): ItemStatus[] => items.map((i) => resolveOne(i.id, detected[i.id], stored));
 
-/** The phone app item. A phone reaches this server through the phone listener (Tailscale address) or, on a server on
- *  the Taskdesk network (docs/mesh.md), through the server's own node, which forwards port 5272 to the listener: phones
- *  join and pair there too. Only with neither is the item not applicable. */
-export function phoneState(p: { listener: boolean; mesh: boolean; phones: string[]; seen: boolean }): Detected {
-  if (!p.listener && !p.mesh) return { ok: false, na: 'The phone listener is not set up here' };
+/** The phone app item. A phone reaches a server only through its Taskdesk network (docs/mesh.md): the server's own
+ *  node forwards port 5272 to the phone listener. Without the network (a computer without a server, or a server that
+ *  has not set it up) the item is not applicable. */
+export function phoneState(p: { mesh: boolean; phones: string[]; seen: boolean }): Detected {
+  if (!p.mesh) return { ok: false, na: 'The phone app needs a Taskdesk server' };
   if (p.phones.length) return { ok: true, detail: p.phones.filter(Boolean).join(', ') || `${p.phones.length} phone${p.phones.length === 1 ? '' : 's'}` };
   return p.seen ? { ok: true, detail: 'Phone paired' } : { ok: false };
-}
-
-/** The phone item on a server that phones reach only through the Taskdesk network (no Tailscale address, so no phone
- *  listener and no QR code, which needs one): its manual path opens Settings › Environments, where the Taskdesk network's
- *  phone invite link joins and pairs in one scan. Otherwise the items stay as they are. */
-export function phoneItemFor(items: SetupItem[], p: { listener: boolean; mesh: boolean }): SetupItem[] {
-  if (p.listener || !p.mesh) return items;
-  return items.map((i) =>
-    i.id !== 'iphone' ? i : { ...i, manual: { open: 'places', label: 'Show phone invite link', steps: i.manual.steps.filter((s) => !s.startsWith('Settings › Environments › Taskdesk network › Add a phone')) } },
-  );
 }
 
 /**
@@ -582,7 +564,10 @@ export function loadStored(person: string | null): Stored {
 export function saveStored(person: string | null, s: Stored) {
   const f = fileOf(person);
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, JSON.stringify(s, null, 2));
+  // A file of its own, then renamed over: a crash mid-write must not leave a cut-off file (loadStored reads it as empty).
+  const tmp = `${f}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(s, null, 2));
+  fs.renameSync(tmp, f);
 }
 
 /** A Google or Microsoft mail/calendar connector by its kit name (google, google-work, ms365, outlook-private, …). */

@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type CsvPreview, type IssueGroup, type IssueImportResult, type IssueList } from "./api.ts";
 import { I } from "./icons.tsx";
-import { Button, Empty, Highlight, SearchEmpty, SearchField, Segmented, Select } from "./ui.tsx";
+import { Badge, Button, Dot, Empty, Highlight, SearchEmpty, SearchField, Segmented, Select, Skeleton, SkeletonRows } from "./ui.tsx";
 import { filterBy } from "./search.ts";
 import { Input } from "./components/ui/input.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
@@ -73,12 +73,15 @@ export function TodosSettingsPage({ flash, onImport, inSidebar, onSidebar }: { f
   const tr = useT();
   const [style, setStyle] = useState<TodoStyle | null>(null);
   const [doneWindow, setDoneWindow] = useState<DoneWindow | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [agentTodos, setAgentTodos] = useState<AgentTodos | null>(null);
   const [data, setData] = useState<IssueList | null>(null);
+  const [dataError, setDataError] = useState<string | null>(null);
   const [status, setStatus] = useState<ImportStatus | null>(null);
-  const load = () => void api.issues().then(setData, (e: Error) => flash(e.message));
+  // A failed first load ends its shimmer with the error; a failed reload keeps what shows and says why.
+  const load = () => void api.issues().then((d) => (setData(d), setDataError(null)), (e: Error) => (setDataError(e.message), flash(e.message)));
   useEffect(() => {
-    api.settings().then((s) => (setStyle(todoStyleOf(s.todoStyle)), setDoneWindow(doneWindowOf(s.doneWindow)), setAgentTodos(agentTodosOf(s.agentTodos))), () => {});
+    api.settings().then((s) => (setStyle(todoStyleOf(s.todoStyle)), setDoneWindow(doneWindowOf(s.doneWindow)), setAgentTodos(agentTodosOf(s.agentTodos))), (e: Error) => setSettingsError(e.message));
     load();
     api.importStatus().then(setStatus, () => {});
     window.addEventListener(TODOS_EVENT, load);
@@ -106,15 +109,15 @@ export function TodosSettingsPage({ flash, onImport, inSidebar, onSidebar }: { f
       <SetGroup title={tr("View")}>
         <SetSwitch label={tr("Show in the sidebar")} tip={tr("The To-dos row in the sidebar, on this device. Hidden, G T still opens the page")} on={inSidebar} onChange={onSidebar} />
         <SetRow label={tr("To-do style")} tip={tr("Simple: a plain checklist by due date. Advanced: like Linear, with a board, status, priority and tags. Your own setting, on all your devices")}>
-          {style && <Segmented as="span" label={tr("To-do style")} value={style} options={[{ value: "simple", label: tr("Simple") }, { value: "advanced", label: tr("Advanced") }]} onChange={saveStyle} />}
+          {style ? <Segmented as="span" label={tr("To-do style")} value={style} options={[{ value: "simple", label: tr("Simple") }, { value: "advanced", label: tr("Advanced") }]} onChange={saveStyle} /> : settingsError ? <span className="hint">{settingsError}</span> : <Skeleton className="set-skel-val" />}
         </SetRow>
         <SetRow label={tr("Show done ones")} tip={tr("How long done to-dos stay on the board and in the list")}>
-          {doneWindow && <Select ariaLabel={tr("Show done ones")} value={doneWindow} onChange={(v) => saveDone(v as DoneWindow)} options={DONE_WINDOWS.map((w) => ({ value: w.id, label: tr(w.name) }))} />}
+          {doneWindow ? <Select ariaLabel={tr("Show done ones")} value={doneWindow} onChange={(v) => saveDone(v as DoneWindow)} options={DONE_WINDOWS.map((w) => ({ value: w.id, label: tr(w.name) }))} /> : settingsError ? <span className="hint">{settingsError}</span> : <Skeleton className="set-skel-val" />}
         </SetRow>
       </SetGroup>
       <SetGroup title={tr("AI agents")}>
         <SetRow label={tr("Add and edit to-dos")} tip={tr("Whether AI agents may add, edit or tick your own to-dos. Your own setting, on all your devices")}>
-          {agentTodos && (
+          {agentTodos ? (
             <Select
               ariaLabel={tr("Add and edit to-dos")}
               value={agentTodos}
@@ -130,10 +133,10 @@ export function TodosSettingsPage({ flash, onImport, inSidebar, onSidebar }: { f
                 ),
               }))}
             />
-          )}
+          ) : settingsError ? <span className="hint">{settingsError}</span> : <Skeleton className="set-skel-val" />}
         </SetRow>
       </SetGroup>
-      <GroupsBlock data={data} onReload={load} flash={flash} />
+      <GroupsBlock data={data} error={dataError} onReload={load} flash={flash} />
       <SetGroup title={tr("Bring in to-dos")}>
         <SetRow
           label={
@@ -159,7 +162,7 @@ export function TodosSettingsPage({ flash, onImport, inSidebar, onSidebar }: { f
 
 /** The groups: each with its colour, name, who sees it and its open to-dos; a new one at the end. Removing one keeps its
  *  to-dos (without a group); Undo makes it again and puts them back. */
-function GroupsBlock({ data, onReload, flash }: { data: IssueList | null; onReload: () => void; flash: Flash }) {
+function GroupsBlock({ data, error, onReload, flash }: { data: IssueList | null; error: string | null; onReload: () => void; flash: Flash }) {
   const tr = useT();
   const multi = isMultiplayer();
   const [open, setOpen] = useState<string | null>(null);
@@ -190,12 +193,12 @@ function GroupsBlock({ data, onReload, flash }: { data: IssueList | null; onRelo
   const openOf = (g: IssueGroup) => (data?.issues ?? []).filter((i) => i.group === g.id && i.status !== "done" && i.status !== "canceled").length;
   return (
     <SetGroup title={tr("Groups")} note={multi ? tr("The projects of the team (Bots' companies too). A shared group shows to everyone of this server.") : tr("Your projects (Bots' companies too).")}>
-      {!data && <Empty size="sm" center>{tr("Loading…")}</Empty>}
+      {!data && (error ? <Empty size="sm" center boxed>{error}</Empty> : <SkeletonRows rows={3} label={tr("Loading…")} className="set-skel" />)}
       {data?.groups.map((g) => (
         <div key={g.id} className="tds-group">
           {/* design-lint: allow a settings row that opens in place, like the section rows */}
           <button type="button" className="mrow set-row tds-group-head" aria-expanded={open === g.id} onClick={() => setOpen(open === g.id ? null : g.id)}>
-            <span className="tds-dot" style={{ background: g.color }} aria-hidden="true" />
+            <Dot color={g.color} />
             <span className="set-label">
               <span className="set-label-text">{g.name}</span>
               <span className="tds-meta">
@@ -203,7 +206,7 @@ function GroupsBlock({ data, onReload, flash }: { data: IssueList | null; onRelo
                 {multi && ` · ${g.shared ? tr("shared") : tr("only you")}`}
               </span>
             </span>
-            <span className="tds-count">{tr("{n} open", { n: openOf(g) })}</span>
+            <Badge size="sm">{tr("{n} open", { n: openOf(g) })}</Badge>
             <I.chevronDown />
           </button>
           {open === g.id && (
@@ -415,7 +418,7 @@ function LinearImport({ onDone, flash }: { onDone: () => void; flash: Flash }) {
       </SetGroup>
     );
   if (problem) return <Empty size="sm" center boxed>{problem.text}</Empty>;
-  if (!teams) return <Empty size="sm" center>{tr("Asking Linear for your teams…")}</Empty>;
+  if (!teams) return <SkeletonRows rows={3} meta={false} label={tr("Asking Linear for your teams…")} className="set-skel" />;
   if (!teams.length) return <Empty size="sm" center boxed>{tr("This Linear key sees no teams.")}</Empty>;
   return (
     <>
@@ -462,7 +465,7 @@ function GithubImport({ onDone, flash }: { onDone: () => void; flash: Flash }) {
     );
   };
   if (problem) return <Empty size="sm" center boxed>{problem}</Empty>;
-  if (!repos) return <Empty size="sm" center>{tr("Asking GitHub for your repositories…")}</Empty>;
+  if (!repos) return <SkeletonRows rows={3} meta={false} label={tr("Asking GitHub for your repositories…")} className="set-skel" />;
   if (!repos.length) return <Empty size="sm" center boxed>{tr("Your GitHub login sees no repositories with issues.")}</Empty>;
   const by = new Map(repos.map((r) => [r.name, r]));
   return (

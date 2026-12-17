@@ -763,6 +763,18 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
     }
     const me = spawn(helperPath, [], { stdio: ['pipe', 'pipe', 'ignore'] });
     helper = me;
+    let restarted = false;
+    const restart = () => {
+      if (restarted || helper !== me) return; // stopped on purpose (voice input off)
+      restarted = true;
+      helper = null;
+      setTimeout(syncHelper, 3000);
+    };
+    me.stdin.on('error', () => {});
+    me.on('error', (e) => {
+      log('fn helper error', e.message);
+      restart();
+    });
     sendKeys();
     let buf = '';
     me.stdout.on('data', (d) => {
@@ -773,11 +785,7 @@ function setup({ serviceUrl, serviceHeaders = () => ({}), getMainWindow, helperP
         buf = buf.slice(i + 1);
       }
     });
-    me.on('exit', () => {
-      if (helper !== me) return; // stopped on purpose (voice input off)
-      helper = null;
-      setTimeout(syncHelper, 3000);
-    });
+    me.on('exit', restart);
   }
 
   /** Which input dictation records from: 'auto', 'system' or an input's name. `builtIn: false` is the switch of

@@ -17,8 +17,7 @@ import { defaultProvider, modelsReady } from '../modelready.ts';
 import { claudeInstalled } from '../claudebin.ts';
 import { activeAccount, chromeProfiles, cliLogin, connections, hasKit } from '../accounts.ts';
 import { broadcast, createTask, getEvents, getTask, listTasks } from '../store.ts';
-import { PIC_HEADER, avatarState, avatarUrl, noteSsoPicture, setUpload, useSsoPicture, withAvatars } from '../avatars.ts';
-import { viaTailscale, viaUnixSocket } from '../identity.ts';
+import { avatarState, avatarUrl, setUpload, withAvatars } from '../avatars.ts';
 import { readRoutes, routeOutcomes } from '../routelog.ts';
 import { boxDraftOf, cleanup, dictationStatus, finishText, guessLanguage, transcribe } from '../dictate.ts';
 import { applySnippets, spokenMarks } from '../dictformat.ts';
@@ -27,11 +26,12 @@ import { saveVoice, voiceOf, voiceText } from '../voice.ts';
 import { openTerminal } from '../terminal.ts';
 import { botsShown, getSettings, userName } from '../settings.ts';
 import { systemFixPrompt } from '../prompts.ts';
-import { awakeStatus, sudoersReady } from '../awake.ts';
+import { awakeReady, awakeStatus } from '../awake.ts';
+import { lidHeld } from '../awakehold.ts';
 import { systemStatus, type SystemStatus } from '../system.ts';
 import { computerDir, loadHistory } from '../loadhistory.ts';
 import { macStatusOf } from '../macchannel.ts';
-import { MODE, caps, isServer } from '../mode.ts';
+import { MODE, caps, cloudAccountUrl, isServer } from '../mode.ts';
 import { serverLabel } from '../servername.ts';
 import { linkedServer } from '../linkedserver.ts';
 import { uiCaps } from '../caps.ts';
@@ -148,7 +148,8 @@ export function capsFor(ctx: Ctx) {
     voice: getSettings().voice,
     loginVaults: isServer() && hasVaults(mp ? (p?.id ?? '') : ''),
     vaultProviders: isServer() ? vaultProviders().length : 0,
-    sudoersReady,
+    sudoersReady: awakeReady,
+    awakeLid: lidHeld(process.platform),
     incognito: incognitoAvailable(),
     bots: botsShown(mp ? (p?.id ?? null) : null),
     mesh: meshConfig() !== null,
@@ -345,21 +346,17 @@ export function register(router: Router) {
       const p = ctxPerson(ctx);
       // addsAccounts: the app (also the phone) adds Claude accounts and provider keys through the API here (a single
       // computer, or a shared server); a single-user server takes them in its env file.
-      // `tailscale`: this device came over Tailscale, the apps show the banner of the release before it goes (TAS-298).
-      const tailscale = viaTailscale(req) ? { tailscale: true } : {};
-      if (!p) return json(res, 200, { ...tailscale, person: null, name: userName(), multiplayer: false, addsAccounts: !isServer() || isMultiplayer(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, namesInAppLanguage: getSettings().namesInAppLanguage, ...chatStepsMe(), caps: capsFor(ctx) });
-      // The picture of the person's sign-in account, as `tailscale serve` names it (trusted like the login header: only
-      // on serve's socket, only once): kept as a copy in the background; everyone's apps load the people again then.
-      const pic = viaUnixSocket(req) ? singleHeader(req, PIC_HEADER) : null;
-      if (pic) void noteSsoPicture(p.id, pic).then((changed) => changed && broadcast({ type: 'me' }));
-      return json(res, 200, { ...tailscale, person: p.id, name: p.name, admin: p.admin, avatar: avatarUrl(p.id), multiplayer: true, addsAccounts: true, people: withAvatars(publicPeople()), incognito: incognitoAvailable(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, namesInAppLanguage: getSettings().namesInAppLanguage, ...chatStepsMe(), caps: capsFor(ctx) });
+      const cloud = cloudAccountUrl();
+      const cloudField = cloud ? { cloudUrl: cloud } : {};
+      if (!p) return json(res, 200, { ...cloudField, person: null, name: userName(), multiplayer: false, addsAccounts: !isServer() || isMultiplayer(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, namesInAppLanguage: getSettings().namesInAppLanguage, ...chatStepsMe(), caps: capsFor(ctx) });
+      return json(res, 200, { ...cloudField, person: p.id, name: p.name, admin: p.admin, avatar: avatarUrl(p.id), multiplayer: true, addsAccounts: true, people: withAvatars(publicPeople()), incognito: incognitoAvailable(), workingChip: getSettings().workingChip, voice: getSettings().voice, language: getSettings().language, namesInAppLanguage: getSettings().namesInAppLanguage, ...chatStepsMe(), caps: capsFor(ctx) });
     }
     // Multiplayer: who is on this Taskdesk (names and colors for owners and authors); single-user: nobody.
     if (parts[1] === 'people' && parts.length === 2 && method === 'GET') {
       return json(res, 200, isMultiplayer() ? withAvatars(listPeople().map((p) => ({ id: p.id, name: p.name, ...(p.color ? { color: p.color } : {}) }))) : []);
     }
-    // The person's own profile picture: GET what is set, POST {data: base64 image} to upload, {mode: 'sso'} to
-    // go back to the sign-in account's picture. Without either picture the apps draw the initial. Like the name, never an agent's: it is how people see each other.
+    // The person's own profile picture: GET what is set, POST {data: base64 image} to upload. Without one the apps
+    // draw the initial. Like the name, never an agent's: it is how people see each other.
     if (parts[1] === 'profile-picture' && parts.length === 2) {
       if (!isMultiplayer()) return json(res, 404, { error: 'A shared server only.' });
       const me = ctxPerson(ctx);
@@ -370,8 +367,7 @@ export function register(router: Router) {
       const body = await readBody(req, 2 * 1024 * 1024);
       try {
         if (typeof body.data === 'string') setUpload(me.id, Buffer.from(body.data.replace(/^data:[^,]*,/, ''), 'base64'));
-        else if (body.mode === 'sso') await useSsoPicture(me.id);
-        else return json(res, 400, { error: 'data or mode sso is needed.' });
+        else return json(res, 400, { error: 'data is needed.' });
       } catch (e) {
         return json(res, 400, { error: (e as Error).message });
       }
@@ -411,8 +407,9 @@ export function register(router: Router) {
     // history instead of the server's (loadhistory.ts keeps it while the computer is online).
     if (parts[1] === 'system' && parts[2] === 'history' && method === 'GET') {
       const days = Math.min(30, Math.max(1, Math.round(Number(url.searchParams.get('days')) || 7)));
-      const paired = isServer() ? macStatusOf(ctx.person).paired : null;
-      const computer = paired ? { name: paired.name } : null;
+      const st = isServer() ? macStatusOf(ctx.person) : null;
+      const paired = st?.paired ?? null;
+      const computer = st && 'label' in st ? { name: st.label } : null;
       if (url.searchParams.get('machine') === 'computer') {
         if (!paired) return json(res, 404, { error: 'No computer is paired.' });
         return json(res, 200, { ...loadHistory(days, computerDir(ctx.person)), computer });
@@ -497,14 +494,3 @@ function uiBuild(): string {
   }
 }
 
-/** The value of exactly one header of this name, or null (missing, sent twice, or empty). */
-function singleHeader(req: http.IncomingMessage, name: string): string | null {
-  let value: string | null = null;
-  let count = 0;
-  for (let i = 0; i + 1 < req.rawHeaders.length; i += 2) {
-    if (req.rawHeaders[i].toLowerCase() !== name) continue;
-    count++;
-    value = req.rawHeaders[i + 1];
-  }
-  return count === 1 && value?.trim() ? value.trim() : null;
-}

@@ -14,15 +14,15 @@ test('the app opens the local service by default', () => {
 });
 
 test('a saved server address survives app updates', () => {
-  assert.equal(write(file, 'https://myserver.tailxxxx.ts.net/'), 'https://myserver.tailxxxx.ts.net');
-  assert.equal(read(file), 'https://myserver.tailxxxx.ts.net');
-  assert.equal(resolve({ env: {}, file }), 'https://myserver.tailxxxx.ts.net');
+  assert.equal(write(file, 'https://taskdesk.example.com/'), 'https://taskdesk.example.com');
+  assert.equal(read(file), 'https://taskdesk.example.com');
+  assert.equal(resolve({ env: {}, file }), 'https://taskdesk.example.com');
 });
 
 test('TASKDESK_URL overrides the saved address without replacing it', () => {
-  write(file, 'https://myserver.tailxxxx.ts.net');
+  write(file, 'https://taskdesk.example.com');
   assert.equal(resolve({ env: { TASKDESK_URL: 'http://127.0.0.1:5271' }, file }), 'http://127.0.0.1:5271');
-  assert.equal(read(file), 'https://myserver.tailxxxx.ts.net');
+  assert.equal(read(file), 'https://taskdesk.example.com');
 });
 
 test('a missing or invalid saved address falls back to the local service', () => {
@@ -39,7 +39,7 @@ test('only server root addresses without credentials are accepted', () => {
 });
 
 test('the local service runs beside a server, only while the app shows one', () => {
-  assert.equal(localBeside('https://myserver.tailxxxx.ts.net'), DEFAULT_URL);
+  assert.equal(localBeside('https://taskdesk.example.com'), DEFAULT_URL);
   assert.equal(localBeside(DEFAULT_URL), null);
   assert.equal(localBeside('http://localhost:5271'), null);
 });

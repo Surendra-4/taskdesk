@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { actionsFor, envDevices, fitView, layoutMap, removeTarget, zoomAt, type EnvDevice, type EnvInput } from "./envmap.ts";
+import { actionsFor, envDevices, fitView, layoutMap, placeSaveBody, removeTarget, zoomAt, type EnvDevice, type EnvInput } from "./envmap.ts";
 
 // The rules the phone apps share: web/envmap.cases.json (iOS EnvMapTests, Android EnvMapTest run the same cases;
 // scripts/envmap-cases.ts writes it from envmap.ts).
@@ -112,6 +112,12 @@ test("fit: never above 1:1 in the page, the whole map full size, centred", () =>
     const got = fitView(f.view, f.world, f.full);
     for (const k of ["s", "x", "y", "h"] as const) near(got[k], f.want[k]);
   }
+});
+
+test("saving an SSH place on rename or undo keeps its home folder and custom Claude path", () => {
+  const p = { id: "box", ssh: "me@box.example", home: "/srv/work", claude: "/opt/claude" };
+  assert.deepEqual(placeSaveBody(p, "Box renamed"), { id: "box", name: "Box renamed", ssh: "me@box.example", home: "/srv/work", claude: "/opt/claude" });
+  assert.equal(placeSaveBody({ id: "mac" }, "x"), null, "non-SSH places have no save body");
 });
 
 test("zoom keeps the point under the pointer in place, between 0.35 and 3", () => {

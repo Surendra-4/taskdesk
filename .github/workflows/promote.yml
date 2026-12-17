@@ -30,6 +30,10 @@ on:
         description: 'Allow a desktop build older than the commit (only when nothing after it changed the app)'
         type: boolean
         default: false
+      skip_canary:
+        description: 'Override the 24 h chat-canary gate (only with explicit maintainer approval)'
+        type: boolean
+        default: false
       reviewed_tag:
         description: 'Release tag from the dry run required to publish, along with its full commit SHA'
         required: false
@@ -63,6 +67,7 @@ jobs:
       checks: read
       pull-requests: read
       issues: read
+      statuses: read
     outputs:
       to: ${{ steps.plan.outputs.to }}
       sha: ${{ steps.plan.outputs.sha }}
@@ -103,7 +108,7 @@ jobs:
           REVIEWED_TAG: ${{ inputs.reviewed_tag }}
           REVIEWED_NOTES: ${{ inputs.reviewed_notes }}
           PLAY_PROMOTE: ${{ vars.PLAY_PROMOTE }}
-        run: node scripts/promote.mjs plan --to "$TO" ${BRANCH:+--branch "$BRANCH"} --commit "$COMMIT" --reviewed-tag "$REVIEWED_TAG" --platforms "$PLATFORMS" --out "$RUNNER_TEMP/plan.json" ${{ inputs.older_desktop && '--older-desktop' || '' }} ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: node scripts/promote.mjs plan --to "$TO" ${BRANCH:+--branch "$BRANCH"} --commit "$COMMIT" --reviewed-tag "$REVIEWED_TAG" --platforms "$PLATFORMS" --out "$RUNNER_TEMP/plan.json" ${{ inputs.older_desktop && '--older-desktop' || '' }} ${{ inputs.skip_canary && '--skip-canary' || '' }} ${{ inputs.dry_run && '--dry-run' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.plan.outcome == 'success'
         with:

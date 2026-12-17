@@ -118,7 +118,7 @@ enum ToolSteps {
         let (parts, more) = phrases(steps)
         let words = parts.enumerated().map { i, p -> String in
             let s = t(p.0, p.1)
-            return i > 0 && lang == .en ? s.prefix(1).lowercased() + s.dropFirst() : s
+            return i > 0 && lang != .de ? s.prefix(1).lowercased() + s.dropFirst() : s
         }
         let list = words.joined(separator: ", ")
         return more > 0 ? t("{list} and {n} more", ["list": list, "n": more]) : list
@@ -270,7 +270,7 @@ struct ToolStepRow: View {
             Button { if opens { withAnimation(.snappy) { open.toggle() } } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: event.kind == "command" ? "terminal" : event.kind == "orchestrator" ? "arrow.triangle.branch" : ToolSteps.symbol(event.icon))
-                        .font(.system(size: 11, weight: .medium)).frame(width: 15)
+                        .font(.caption.weight(.medium)).frame(width: 15)
                         .foregroundStyle(failed ? Palette.danger : Palette.inkFaint)
                     Text(ToolSteps.label(event)).font(.body).lineLimit(1)
                     if running { Dot(tone: .ok, size: .sm) }
@@ -409,7 +409,7 @@ struct ToolGroup: View {
             VStack(alignment: .leading, spacing: 4) {
                 Button { withAnimation(.snappy) { open.toggle() } } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(open ? 90 : 0))
+                        Image(systemName: "chevron.right").font(.caption2.weight(.bold)).rotationEffect(.degrees(open ? 90 : 0))
                         Text(title).font(.callout).lineLimit(1)
                         if working { Dot(tone: .ok, size: .sm) }
                         if developer { DiffStat(added: added, removed: removed) }

@@ -53,7 +53,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { aadFor, isMacKeyText, keyCode, seal } from '../server/sealed.ts';
 import { checkSigned } from '../server/macguardsig.ts';
-import { parseCard, parseCardList, parseList, slugOf, type CardMeta, type ItemMeta } from '../server/onepass.ts';
+import { parseCard, parseCardList, parseList, sameVaultName, slugOf, type CardMeta, type ItemMeta } from '../server/onepass.ts';
 import { type ManagerId, decodeToken, encodeToken, isManagerId, labelOf, managerFor } from '../server/pwmanagers.ts';
 
 type Want = { tier: 'free' | 'request' | 'item'; account: string; vault: string; manager: ManagerId };
@@ -265,6 +265,8 @@ for (const w of wants.filter((x) => x.tier === 'item')) {
   } else {
     // A vault of the same name in another tier goes first (its token on the server, or its sealed token).
     const had = (status.vaults as { slug: string; name: string; tier: string }[] | undefined)?.find((v) => v.slug === slugOf(w.vault) && v.tier !== 'item');
+    // Another vault whose name only gives the same id (every name in Cyrillic, Japanese, … gives "vault"): never removed.
+    if (had && !sameVaultName(had.name, w.vault)) fail(`  "${had.name}" is set up already with the same id as "${w.vault}" (${had.slug}). Rename one of them in 1Password, or remove "${had.name}" first, then run this again.`);
     if (had) (await api('POST', '/api/site-logins/remove', { slug: had.slug, keepOnComputer: true }), console.log(`  removed the ${had.tier} vault of the same name on the server`));
     const name = `${prefix} ${person || os.userInfo().username} ${w.vault}`.slice(0, 60);
     token = (await op(['service-account', 'create', name, '--vault', `${w.vault}:read_items,write_items`, '--raw', '--account', w.account, ...(expires ? ['--expires-in', expires] : [])])).trim();

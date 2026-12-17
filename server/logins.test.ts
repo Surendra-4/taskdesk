@@ -242,8 +242,8 @@ test('a newly broken login also goes to WhatsApp once, with where to fix it', as
   await L.refreshLogins(carol);
   await L.refreshLogins(carol);
   assert.deepEqual(lines, ['carol: 🔑 google-work: Sign-in ended (7 days). Sign in again in Settings › Connectors.']);
-  // A tailnet or Taskdesk network name is left out (a phone on the other network cannot open it); a public one stays.
-  assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'td.example.ts.net'), '🔑 x: Not signed in. Sign in again in Settings › Connectors.');
+  // A Taskdesk network name is left out (a phone on the other network cannot open it); a public one stays.
+  assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'taskdesk.mesh.internal'), '🔑 x: Not signed in. Sign in again in Settings › Connectors.');
   assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'taskdesk.mesh.internal'), '🔑 x: Not signed in. Sign in again in Settings › Connectors.');
   assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'td.example.com'), '🔑 x: Not signed in. Sign in again in Settings › Connectors: https://td.example.com/');
   L.resetLogins();

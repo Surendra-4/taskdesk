@@ -14,9 +14,9 @@ import WebKit
 // - `/preview/<token>/…`: a task's files Taskdesk serves itself (server/preview.ts). The web view asks for them at
 //   `taskdesk-preview://task/preview/…` and `PreviewScheme` fetches each one (the page, its pictures, scripts and
 //   relative links) through the app's own connection: the bearer token, and on the Taskdesk network the node's proxy
-//   with its per-start secret (MeshNet.swift), so they load over Tailscale and the Taskdesk network alike. The
-//   server's headers (the sandbox CSP) come along; the phone listener checks the person may read the task.
-// - an https page (a tailnet host, claude.ai): straight in the web view.
+//   with its per-start secret (MeshNet.swift). The server's headers (the sandbox CSP) come along; the phone listener
+//   checks the person may read the task.
+// - an https page (claude.ai, a public site): straight in the web view.
 // - localhost / 127.0.0.1: runs on the person's computer, out of the phone's reach: a note.
 // - a share link (`taskdesk://netshare/<id>`, `/s/<id>/…`; NetLinks.swift, the web's netlinks.ts): `ShareScheme` loads
 //   it at `taskdesk-share://<id>/…` (an origin of its own per share) from the server's `/s/<id>/…` through the app's
@@ -335,8 +335,7 @@ struct PreviewsList: View {
         let doing = busy[s.name]
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                Circle().fill(s.running ? Palette.live : Palette.inkFaint).frame(width: 8, height: 8).frame(width: 24)
-                    .accessibilityLabel(s.running ? tr("Running") : tr("Stopped"))
+                Dot(tone: s.running ? .ok : .muted, label: s.running ? tr("Running") : tr("Stopped")).frame(width: 24)
                 Button {
                     if s.running, let u = s.url { open(TaskPreview(url: u, label: s.name, at: Date().timeIntervalSince1970 * 1000)) }
                 } label: {
@@ -457,10 +456,8 @@ struct PreviewPending: View {
                     .foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 6)
-            Button(tr("Open local browser"), action: open)
-                .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.onInk)
-                .padding(.horizontal, 14).frame(height: 32)
-                .background(Palette.ink, in: Capsule())
+            Button(action: open) { CapsuleLabel(tr("Open local browser"), primary: true, small: true) }
+                .buttonStyle(PressableStyle())
         }
         .padding(.leading, 12).padding(.trailing, 10).padding(.vertical, 8)
         .background(Palette.infoSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -491,7 +488,7 @@ struct PreviewButton: View {
             .background(unseen ? Palette.infoSoft : Palette.surfaceHover, in: Capsule())
             .overlay(alignment: .topTrailing) {
                 if unseen {
-                    Circle().fill(Palette.info).frame(width: 8, height: 8)
+                    Dot(tone: .info)
                         .overlay(Circle().strokeBorder(Palette.bg, lineWidth: 1.5))
                         .offset(x: 2, y: -2)
                         .accessibilityHidden(true)
@@ -1299,9 +1296,7 @@ struct PickedList: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             if p.n > 0 {
-                                Text(tr("image #{n}", ["n": p.n])).font(.caption2.weight(.semibold)).foregroundStyle(Palette.inkMuted)
-                                    .padding(.horizontal, 5).padding(.vertical, 1)
-                                    .background(Palette.surfaceStrong, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                Badge(tr("image #{n}", ["n": p.n]), size: .sm)
                             }
                             Text(p.what).font(.caption).foregroundStyle(Palette.ink).lineLimit(2).truncationMode(.tail)
                         }

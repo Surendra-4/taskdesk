@@ -55,7 +55,7 @@ enum Demo {
         var bugOffers = true
         /// Settings › Profile › Profile picture (the team flavour only: a shared server): an upload, with a GitHub picture
         /// to go back to (ProfilePictureRow).
-        var profilePicture: Obj = ["mode": "upload", "sso": true, "from": "GitHub"]
+        var profilePicture: Obj = ["mode": "upload"]
         var reports: [Obj] = []
         // Approvals (Settings › Passwords and keys and the popup): the card payment of "Renew the domain" asks once its chat
         // is opened (askToPay), the same demo moment as Android's Demo.kt.
@@ -211,12 +211,25 @@ enum Demo {
         }
 
         /// The Bots with their stats, as GET /api/bots sends them (a demo has no spend).
+        // An idle assistant appears in Bots but is absent from the list returned by /api/tasks.
+        var assistant: Obj {
+            ["id": "demo-pa", "channel": "whatsapp", "title": "Personal Assistant chat", "cwd": Demo.dir,
+             "owner": "demo", "status": "input", "busy": false, "updatedAt": 1]
+        }
+
         var bots: [Obj] {
-            tasks.compactMap { t -> Obj? in
+            var rows = tasks.compactMap { t -> Obj? in
                 guard let bot = t["bot"] as? Obj else { return nil }
                 return ["id": t["id"] ?? "", "title": t["title"] ?? "", "bot": bot, "spent": 0, "budget": bot["budget"] ?? 0, "budgetState": "ok",
                         "shipped": 3, "needsYou": t["asking"] as? Bool == true, "working": t["busy"] as? Bool == true, "lastWake": t["updatedAt"] ?? 0] as Obj
             }
+            if UserDefaults.standard.bool(forKey: "demoAssistant") {
+                var row = assistant
+                row["bot"] = ["name": "Personal Assistant", "face": "🤖", "job": "Daily summary", "budget": 0, "level": 1] as Obj
+                row.merge(["spent": 0, "budget": 0, "budgetState": "ok", "shipped": 0, "needsYou": false, "working": false]) { _, new in new }
+                rows.insert(row, at: 0)
+            }
+            return rows
         }
 
         /// A Bot's offer ends: taken over (Alice owns it now) or declined; its card closes.
@@ -284,6 +297,7 @@ enum Demo {
         func q(_ name: String) -> String? { URLComponents(string: path)?.queryItems?.first { $0.name == name }?.value }
         if method == "GET" {
             switch url {
+            case "/api/tasks/demo-pa" where UserDefaults.standard.bool(forKey: "demoAssistant"): return encode(s.assistant)
             case "/api/tasks":
                 // A project's chats (the archived ones too): GET /api/tasks?project=<id>.
                 if let pid = q("project") {
@@ -318,9 +332,17 @@ enum Demo {
             case "/api/folders": return encode(["api", "web-app", "admin", "infra", "docs"].enumerated().map { ["path": dir + $1, "recent": $0 < 2] })
             case "/api/places": return encode([["id": "auto", "name": "Auto", "default": true], ["id": "mac", "name": "This server", "default": false, "tasks": 3, "status": ["ok": true, "memAvailableMb": 41_000, "memTotalMb": 64_000]], ["id": "laptop", "name": "Your computer", "mac": true, "default": false, "tasks": 1, "status": ["ok": true, "memAvailableMb": 9_000, "memTotalMb": 16_000]], ["id": "build", "name": "Build server", "ssh": "ci@build.example.com", "default": false, "tasks": 0, "status": ["ok": true, "memAvailableMb": 30_000, "memTotalMb": 32_000]], ["id": "old", "name": "Old box", "ssh": "me@old.example.com", "default": false, "tasks": 0, "status": ["ok": false, "error": "Not reachable"]]])
             case "/api/mesh": return encode(["on": true, "devices": [["id": "1", "name": "work-laptop", "ip": "100.64.0.2", "online": true], ["id": "2", "name": "phone", "kind": "phone", "ip": "100.64.0.3", "online": false, "lastSeen": "2026-12-01T09:00:00Z"]]])
-            case "/api/vault": return encode(["logins": ["person": "demo", "minutes": 120, "vaults": [Any](), "grants": s.grants] as [String: Any]])
+            case "/api/vault":
+                let work: Obj = ["slug": "op-work", "name": "Work", "tier": "free", "items": 48, "manager": "onepassword"]
+                let vaults: [Any] = Self.lists ? [work] : []
+                return encode(["providers": [Any](), "accounts": [Any](), "grants": [Any](),
+                               "logins": ["person": "demo", "minutes": 120, "vaults": vaults, "grants": s.grants] as [String: Any]])
             // Connectors with Connect a service (server/routes/logins.ts `catalogFor`), and the brief a Connect starts.
             case "/api/logins": return encode(Self.logins(now))
+            case "/api/secrets" where Self.lists: return encode(Self.secrets(now))
+            case "/api/mac" where Self.lists: return encode(Self.mac(now))
+            case "/api/passwords" where Self.lists: return encode(Self.passwords())
+            case "/api/vault/passwords" where Self.lists: return encode(["person": "demo", "vaults": Self.ownVaults()])
             case "/api/logins/summary": return encode(["broken": 0])
             case "/api/connectors/prompt":
                 let title = (Self.catalog.first { $0["id"] as? String == q("id") }?["title"] as? String) ?? "it"
@@ -334,7 +356,7 @@ enum Demo {
         switch url {
         case "/api/push", "/api/push/remove": return ok
         case "/api/profile-picture":
-            s.profilePicture["mode"] = b["mode"] as? String == "sso" ? "sso" : "upload"
+            s.profilePicture["mode"] = "upload"
             return encode(s.profilePicture)
         case "/api/settings/working-chip": s.me["workingChip"] = b["on"] as? Bool == true; return encode(["on": s.me["workingChip"]!])
         case "/api/settings/voice": return encode(["on": false])
@@ -593,14 +615,73 @@ enum Demo {
     }
 
     private static let ok = Data(#"{"ok":true}"#.utf8)
-    private static let catalog: [Obj] = [["id": "google", "title": "Google Workspace", "about": "Gmail, Calendar, Drive, Docs, Sheets", "connected": "google-work"], ["id": "ms365", "title": "Microsoft 365", "about": "Outlook mail and calendar, OneDrive, To Do", "connected": NSNull()], ["id": "slack", "title": "Slack", "about": "Read, search and post messages as you", "connected": NSNull()], ["id": "notion", "title": "Notion", "about": "Search, read and edit pages and databases", "connected": NSNull()], ["id": "github", "title": "GitHub", "about": "Repos, issues, pull requests and Actions", "connected": "github"], ["id": "linear", "title": "Linear", "about": "Issues, projects and cycles", "connected": "linear"], ["id": "hubspot", "title": "HubSpot", "about": "Contacts, deals and companies", "connected": NSNull()]]
+    private static let catalog: [Obj] = [["id": "google", "title": "Google Workspace", "about": "Gmail, Calendar, Drive, Docs, Sheets", "how": "account", "connected": "google-work"], ["id": "ms365", "title": "Microsoft 365", "about": "Outlook mail and calendar, OneDrive, To Do", "how": "account", "connected": NSNull()], ["id": "slack", "title": "Slack", "about": "Read, search and post messages as you", "how": "login", "connected": NSNull()], ["id": "notion", "title": "Notion", "about": "Search, read and edit pages and databases", "how": "login", "connected": NSNull()], ["id": "github", "title": "GitHub", "about": "Repos, issues, pull requests and Actions", "how": "app", "connected": "github"], ["id": "linear", "title": "Linear", "about": "Issues, projects and cycles", "how": "login", "connected": "linear"], ["id": "hubspot", "title": "HubSpot", "about": "Contacts, deals and companies", "how": "key", "connected": NSNull()]]
+    /// The settings lists' shots (`-demoPage`): the connectors, keys, computers and vaults of a person who set them up.
+    static var lists: Bool { UserDefaults.standard.string(forKey: "demoPage") != nil }
+
     private static func logins(_ now: Double) -> Obj {
         func iso(_ ago: Double) -> String { ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: (now - ago) / 1000)) }
-        return ["available": true,
-                "connectors": [["name": "github", "kind": "oauth", "state": "ok", "canLogin": true, "group": "login", "refreshedAt": iso(2 * 3_600_000)],
-                               ["name": "linear", "kind": "oauth", "state": "ok", "canLogin": true, "group": "login", "refreshedAt": iso(26 * 3_600_000)],
-                               ["name": "google-work", "kind": "google", "state": "ok", "canLogin": true, "group": "account", "email": "alice@example.com"]],
-                "secrets": [Any](), "broken": [Any](), "catalog": catalog]
+        var connectors: [Obj] = [["name": "github", "kind": "oauth", "state": "ok", "canLogin": true, "group": "login", "refreshedAt": iso(2 * 3_600_000)],
+                                 ["name": "linear", "kind": "oauth", "state": "ok", "canLogin": true, "group": "login", "refreshedAt": iso(26 * 3_600_000)],
+                                 ["name": "google-work", "kind": "google", "state": "ok", "canLogin": true, "group": "account", "email": "alice@example.com"]]
+        var secrets: [Obj] = []
+        var broken: [Obj] = []
+        if lists {
+            connectors[2]["expiresAt"] = iso(-20 * 86_400_000)
+            connectors[2]["level"] = "approval"
+            connectors[2]["levels"] = ["free", "approval", "never"]
+            connectors += [["name": "stripe", "kind": "mcp", "state": "ok", "canLogin": false, "group": "key", "keys": ["taskdesk/STRIPE_API_KEY"], "level": "free", "levels": ["free", "approval", "never"]],
+                           ["name": "sentry", "kind": "mcp", "state": "ok", "canLogin": false, "group": "key", "keys": ["taskdesk/SENTRY_TOKEN"], "level": "never", "levels": ["free", "approval", "never"]],
+                           ["name": "notion", "kind": "oauth", "state": "error", "error": "notion: the refresh token was revoked", "canLogin": true, "group": "login", "level": "free"]]
+            secrets = [["service": "taskdesk", "name": "STRIPE_API_KEY", "updatedAt": iso(9 * 86_400_000), "check": ["ok": true, "at": iso(3_600_000)]],
+                       ["service": "taskdesk", "name": "SENTRY_TOKEN", "level": "approval", "updatedAt": iso(30 * 86_400_000)]]
+            broken = [["kind": "connector", "id": "connector:notion", "name": "notion", "reason": "Sign-in broken: the refresh token was revoked"]]
+        }
+        return ["available": true, "connectors": connectors, "secrets": secrets, "broken": broken, "catalog": catalog]
+    }
+    private static func secrets(_ now: Double) -> Obj {
+        func row(_ name: String, _ title: String, _ part: String, level: String, used: [Obj], check: Obj?, checkable: Bool = true, missing: Bool = false) -> Obj {
+            var r: Obj = ["id": "taskdesk/\(name)", "name": name, "service": "taskdesk", "title": title, "part": part, "level": level, "usedBy": used, "checkable": checkable, "updatedAt": now - 86_400_000]
+            if let check { r["check"] = check }
+            if missing { r["missing"] = true }
+            return r
+        }
+        return ["secrets": [
+            row("OPENAI_API_KEY", "OpenAI", "needs", level: "free", used: [["kind": "provider", "label": "OpenAI model provider", "id": "openai"]], check: ["ok": false, "at": now - 7_200_000, "detail": "401: the key was revoked"]),
+            row("STRIPE_API_KEY", "Stripe", "used", level: "free", used: [["kind": "connector", "label": "stripe connector", "id": "stripe"]], check: ["ok": true, "at": now - 3_600_000]),
+            row("SENTRY_TOKEN", "Sentry", "used", level: "approval", used: [["kind": "connector", "label": "sentry connector", "id": "sentry"], ["kind": "agent", "label": "Release agent"]], check: nil),
+            row("DEPLOY_SSH_KEY", "DEPLOY_SSH_KEY", "agents", level: "never", used: [], check: nil, checkable: false),
+        ], "devices": true]
+    }
+    private static func mac(_ now: Double) -> Obj {
+        ["side": "server", "paired": ["name": "alice-mbp", "label": "Alice's MacBook Pro"], "online": true, "host": "alice-mbp", "label": "Alice's MacBook Pro",
+         "macs": [["id": "m1", "platform": "mac", "name": "alice-mbp", "label": "Alice's MacBook Pro", "online": true, "primary": true, "since": now - 3 * 3_600_000, "info": ["cpuPct": 23.0]],
+                  ["id": "m2", "platform": "windows", "name": "studio-pc", "label": "Studio PC", "online": true, "primary": false, "info": ["cpuPct": 61.0]],
+                  ["id": "m3", "platform": "linux", "name": "lab", "label": "Lab workstation", "online": false, "primary": false]]]
+    }
+    private static func passwords() -> Obj {
+        ["available": true, "phone": true,
+         "computers": [["publicKey": "k1", "host": "alice-mbp", "label": "Alice's MacBook Pro", "mac": "m1", "online": true, "linked": true, "toShare": 0, "platform": "mac"],
+                       ["publicKey": "k2", "host": "studio-pc", "label": "Studio PC", "mac": "m2", "online": true, "linked": true, "toShare": 2, "platform": "windows"],
+                       ["publicKey": "k3", "host": "lab", "label": "Lab workstation", "online": false, "linked": false, "toShare": 0, "platform": "linux"]],
+         "toSetUp": [Any](), "anyComputer": true,
+         "connected": [["slug": "op-work", "name": "Work", "manager": "onepassword", "tier": "free", "items": 48]]]
+    }
+    private static func ownVaults() -> [Obj] {
+        func item(_ i: Int, _ kind: String) -> Obj { ["id": "\(kind)\(i)", "kind": kind, "title": "\(kind) \(i)", "urls": [String](), "hosts": [String](), "updatedAt": 0, "archived": false, "fields": [String: Any]()] }
+        func items(_ l: Int, _ c: Int, _ p: Int, _ n: Int) -> [Obj] {
+            var out: [Obj] = []
+            for i in 0..<l { out.append(item(i, "login")) }
+            for i in 0..<c { out.append(item(i, "card")) }
+            for i in 0..<p { out.append(item(i, "passkey")) }
+            for i in 0..<n { out.append(item(i, "note")) }
+            return out
+        }
+        let keep: Obj = ["v": 1, "epk": "", "box": "", "kid": ""]
+        let personal: Obj = ["slug": "personal", "name": "Personal", "level": "approval", "publicKey": "", "keep": keep, "items": items(24, 2, 3, 5)]
+        let shared: Obj = ["slug": "shared", "name": "Shared with agents", "level": "free", "publicKey": "", "keep": keep, "items": items(12, 0, 0, 1), "from": ["vault": "op-work", "sync": true, "at": 0] as Obj]
+        let priv: Obj = ["slug": "private", "name": "Private notes", "level": "never", "publicKey": "", "keep": keep, "items": items(0, 0, 0, 9)]
+        return [personal, shared, priv]
     }
     private static func encode(_ v: Any) -> Data { (try? JSONSerialization.data(withJSONObject: v)) ?? Data("null".utf8) }
 }

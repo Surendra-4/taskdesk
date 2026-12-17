@@ -133,11 +133,13 @@ export function SetupRail({ onOpenSection, onTerminal, flash }: {
             {i.state !== "todo" && <p className={i.by === "agent" ? "agent" : ""}>{stateLine(i)}</p>}
             {i.state === "todo" && (
               <>
-                <ol className="sc-steps">
-                  {i.manual.steps.map((st) => (
-                    <li key={st}>{tr(st)}</li>
-                  ))}
-                </ol>
+                {i.manual.steps.length > 0 && (
+                  <ol className="sc-steps">
+                    {i.manual.steps.map((st) => (
+                      <li key={st}>{tr(st)}</li>
+                    ))}
+                  </ol>
+                )}
                 <div className="sc-actions">
                   {i.manual.terminal && (
                     <Button variant="primary" size="sm" onClick={() => onTerminal(i.manual.terminal as "github", star)}>
@@ -146,7 +148,16 @@ export function SetupRail({ onOpenSection, onTerminal, flash }: {
                   )}
                   {i.manual.terminal === "github" && <StarTick on={star} onChange={setStar} />}
                   {i.manual.open && !i.manual.terminal && (
-                    <Button size="sm" onClick={() => !onOpenSection(i.manual.open!) && flash(tr("{title}: follow the steps above.", { title: tr(i.title) }))}>
+                    // An item without steps (the phone app) is walked through on the page its button opens: the main action.
+                    <Button
+                      size="sm"
+                      variant={i.manual.steps.length ? undefined : "primary"}
+                      tip={i.manual.open === "add-phone" ? tr("Opens Settings › Environments › Add phone: get the app, then scan the code") : undefined}
+                      onClick={() =>
+                        !onOpenSection(i.manual.open!) &&
+                        flash(i.manual.steps.length ? tr("{title}: follow the steps above.", { title: tr(i.title) }) : tr("{title}: ask the agent in this chat.", { title: tr(i.title) }))
+                      }
+                    >
                       {tr(i.manual.label)}
                     </Button>
                   )}

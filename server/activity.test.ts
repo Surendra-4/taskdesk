@@ -152,12 +152,12 @@ test('undo (restore) leaves its own row: Archive then Undo shows Unarchived (und
 test('ui open_artifact / open_browser leave one page row with the address and where it opened', async () => {
   const a = task('Pages');
   const t = tools(a.id);
-  await t.ui({ action: 'open_artifact', url: 'https://box.tailXXXX.ts.net:5300/', label: 'Plan page' });
-  await t.ui({ action: 'open_artifact', url: 'https://box.tailXXXX.ts.net:5300/', label: 'Plan page' });
+  await t.ui({ action: 'open_artifact', url: 'https://box.example.com:5300/', label: 'Plan page' });
+  await t.ui({ action: 'open_artifact', url: 'https://box.example.com:5300/', label: 'Plan page' });
   await t.ui({ action: 'open_browser', url: 'https://example.com/' });
   const pages = store.getEvents(a.id).flatMap((e) => (e.kind === 'activity' && e.act === 'page' ? [[e.text, e.url, e.where, e.label]] : []));
   assert.deepEqual(pages, [
-    ['Opened box.tailxxxx.ts.net:5300 in the local browser', 'https://box.tailXXXX.ts.net:5300/', 'local-browser', 'Plan page'],
+    ['Opened box.example.com:5300 in the local browser', 'https://box.example.com:5300/', 'local-browser', 'Plan page'],
     ['Opened example.com in the browser', 'https://example.com/', 'browser', ''],
   ]);
 });

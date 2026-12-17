@@ -14,16 +14,15 @@ import {
   KEYMAP,
   KEY_GROUPS,
   changeable,
-  clashes,
   customKeys,
+  keysHere,
   keysOf,
-  normKeys,
   onKeysChange,
+  reassignKeys,
   recordingKeys,
   seqText,
   setCustomKeys,
   stepOf,
-  withKeys,
   type CustomKeys,
   type KeyAction,
   type Step,
@@ -41,6 +40,7 @@ function useCustomKeys(): CustomKeys {
 }
 
 const keysLabel = (keys: string[]) => keys.join("   or   ");
+const inElectron = navigator.userAgent.includes("Electron");
 
 /** Saves a whole new map: the changed ids one by one (the server keeps each person's map), the page follows at once. */
 async function saveMap(next: CustomKeys, was: CustomKeys) {
@@ -67,20 +67,16 @@ export function KeybindingsPage({ shown, flash, hints }: { shown: (a: KeyAction)
   const label = (a: KeyAction) =>
     tr(a.label, a.params ? Object.fromEntries(Object.entries(a.params).map(([k, v]) => [k, tr(v === "linkTarget" ? linkTarget() : here())])) : undefined);
   const hit = (a: KeyAction) => {
-    const keys = keysOf(a, map).join(" ");
+    const keys = keysHere(a, inElectron, map).join(" ");
     return matches([label(a), a.label, a.note, a.note && tr(a.note), tr(a.group), keys, keyText(keys), a.fixed], q);
   };
   const rows = useMemo(() => KEYMAP.filter((a) => shown(a) && hit(a)), [map, q, shown]); // eslint-disable-line react-hooks/exhaustive-deps
   const changed = Object.keys(map).length;
 
-  const apply = async (a: KeyAction, keys: string | null, taken: KeyAction[] = []) => {
+  const apply = async (a: KeyAction, keys: string | null, confirmed?: KeyAction[]) => {
     const was = customKeys();
-    let next = withKeys(a, keys, was);
-    // The actions that used the key give it up: another key of theirs stays, else they have none.
-    for (const b of taken) {
-      const rest = keysOf(b, next).filter((k) => normKeys(k) !== normKeys(keys ?? ""));
-      next = withKeys(b, rest[0] ?? "", next);
-    }
+    const { ask, next } = reassignKeys(a, keys, was, confirmed);
+    if (ask) return setAsk(ask);
     try {
       await saveMap(next, was);
       const now = keysOf(a, next);
@@ -100,9 +96,7 @@ export function KeybindingsPage({ shown, flash, hints }: { shown: (a: KeyAction)
   };
   const done = (a: KeyAction, keys: string) => {
     stop();
-    const taken = clashes(a, keys, customKeys());
-    if (taken.length) setAsk({ action: a, keys, taken });
-    else void apply(a, keys);
+    void apply(a, keys);
   };
 
   // While one row records, every key goes here (keymap.ts lets no shortcut run meanwhile).
@@ -157,7 +151,7 @@ export function KeybindingsPage({ shown, flash, hints }: { shown: (a: KeyAction)
         </span>
       );
     }
-    const keys = keysOf(a, map);
+    const keys = keysHere(a, inElectron, map);
     const mine = Object.prototype.hasOwnProperty.call(map, a.id);
     const recording = rec === a.id;
     return (

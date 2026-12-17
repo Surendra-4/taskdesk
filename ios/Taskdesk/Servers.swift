@@ -2,8 +2,9 @@ import Foundation
 import Security
 
 /// One saved server of this phone (Settings › Environments › Connection › Your servers, the quick switch in the task list). `id` is the phone's
-/// own key of it: `serverKey("phone://host:port")` for a Tailscale pairing, "net:<control host>" for one on the Taskdesk
-/// network. `host` is the Tailscale address or the network's control host: what the switcher shows when there is no name. The token and the Taskdesk network's join key live
+/// own key of it: "net:<control host>" for one on the Taskdesk network, `serverKey("phone://host:port")` for the demo
+/// (and an older build's pairing straight to a host, which no longer loads: `Pairing.isOld`). `host` is the network's
+/// control host: what the switcher shows when there is no name. The token and the Taskdesk network's join key live
 /// in the Keychain under the same id (`Pairing.writeToken`, `MeshNet.saveKey`).
 struct SavedServer: Codable, Equatable, Identifiable {
     var id: String
@@ -142,8 +143,7 @@ extension Pairing {
         return Servers.key("phone://\(host):\(port)")
     }
 
-    /// Its entry for the list. `host`: the Tailscale address, or the network's control host for one on the Taskdesk
-    /// network (its address there is in `mesh`).
+    /// Its entry for the list. `host`: the network's control host (its address there is in `mesh`), or the demo's.
     func entry(name: String) -> SavedServer {
         SavedServer(id: id, name: isDemo ? "Demo" : name, host: mesh?.controlHost ?? host, port: port, mesh: mesh)
     }

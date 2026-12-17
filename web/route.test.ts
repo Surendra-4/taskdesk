@@ -65,3 +65,9 @@ test("an agent's #/settings/<section> link names its section (it opens Settings 
   for (const u of [undefined, "", "/preview/abc/", "https://example.com/#/settings/whatsapp", "#/settingsx", "#/todos", "#/settings/<b>"])
     assert.equal(settingsSection(u), null, String(u));
 });
+
+test("the old Home IP and Network exit per site addresses open Residential IP (until 2027-06-30)", () => {
+  for (const h of ["#/settings/home-ip", "#/settings/browser-sites"]) assert.deepEqual(parseRoute(h), { page: "settings", section: "residential-ip" }, h);
+  // The old addresses are kept for a few releases only: remove them (and this test) after 2027-06-30.
+  assert.ok(Date.now() < Date.parse("2027-07-01"), "remove the home-ip/browser-sites → residential-ip aliases in web/route.ts now");
+});

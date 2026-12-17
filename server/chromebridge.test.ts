@@ -47,7 +47,7 @@ test('allowedBridgeOrigin: allows empty and chrome-extension://<32-char>, refuse
 });
 
 test('extensionZip: produces a valid zip archive with preconfigured config.js', () => {
-  const zip = cb.extensionZip('wss://example.ts.net/chromebridge', 'deadbeef'.repeat(6));
+  const zip = cb.extensionZip('ws://127.0.0.1:41000/chromebridge/v2', 'deadbeef'.repeat(6));
   const out = path.join(TMP, 'ext.zip');
   fs.writeFileSync(out, zip);
   const listing = execFileSync('python3', [
@@ -62,7 +62,7 @@ with zipfile.ZipFile(${JSON.stringify(out)}) as z:
   const parsed = JSON.parse(listing) as { names: string[]; cfg: string };
   for (const f of ['background.js', 'config.js', 'manifest.json', 'popup.html', 'connect.html', 'icons/icon128.png']) assert.ok(parsed.names.includes(`taskdesk-chrome-extension/${f}`), f);
   assert.ok(!parsed.names.includes('taskdesk-chrome-extension/config.example.js'));
-  assert.match(parsed.cfg, /wss:\/\/example\.ts\.net\/chromebridge/);
+  assert.match(parsed.cfg, /ws:\/\/127\.0\.0\.1:41000\/chromebridge\/v2/);
   assert.match(parsed.cfg, /deadbeef/);
 });
 
@@ -226,12 +226,12 @@ test('task signature: binds a connection to one task of one person', () => {
 
 test('installChromeExtension: writes 0700 dir and 0600 config.js, rejects extra files or bad URLs', () => {
   const dir = path.join(TMP, 'ext-install');
-  const files = cb.extensionFiles('wss://example.ts.net/chromebridge', 'abcdef01'.repeat(6));
+  const files = cb.extensionFiles('ws://127.0.0.1:41000/chromebridge/v2', 'abcdef01'.repeat(6));
   const res = installChromeExtension(files, false, dir);
   assert.equal(res.dir, dir);
   assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
   assert.equal(fs.statSync(path.join(dir, 'config.js')).mode & 0o777, 0o600);
-  assert.match(fs.readFileSync(path.join(dir, 'config.js'), 'utf8'), /wss:\/\/example\.ts\.net\/chromebridge/);
+  assert.match(fs.readFileSync(path.join(dir, 'config.js'), 'utf8'), /ws:\/\/127\.0\.0\.1:41000\/chromebridge\/v2/);
   // The popup, confirm page and icons come from this computer's copy too.
   assert.ok(fs.existsSync(path.join(dir, 'popup.html')) && fs.existsSync(path.join(dir, 'icons', 'icon128.png')));
 
@@ -242,11 +242,12 @@ test('installChromeExtension: writes 0700 dir and 0600 config.js, rejects extra 
   assert.doesNotMatch(fs.readFileSync(path.join(dir, 'config.js'), 'utf8'), /evil\.example/);
   assert.equal(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'), fs.readFileSync(path.join(import.meta.dirname, '..', 'chrome-extension', 'extension', 'manifest.json'), 'utf8'));
   // Rejects a missing or short token
-  assert.throws(() => installChromeExtension({ ...files, 'config.js': 'export const CONFIG = { server: "wss://example.ts.net/chromebridge", token: "abc" };' }, false, dir), /token/);
+  assert.throws(() => installChromeExtension({ ...files, 'config.js': 'export const CONFIG = { server: "ws://127.0.0.1:41000/chromebridge/v2", token: "abc" };' }, false, dir), /token/);
 
   // Plain ws:// only for a local dev server
   installChromeExtension(cb.extensionFiles('ws://127.0.0.1:5173/chromebridge', 'abcdef01'.repeat(6)), false, dir);
   assert.throws(() => installChromeExtension(cb.extensionFiles('ws://evil.example/chromebridge', 'abcdef01'.repeat(6)), false, dir), /chromebridge/);
+  assert.throws(() => installChromeExtension(cb.extensionFiles('wss://td.example.com/chromebridge', 'abcdef01'.repeat(6)), false, dir), /chromebridge/, 'never a remote address');
 
   // Rejects extra filenames
   assert.throws(() => installChromeExtension({ ...files, 'evil.js': 'alert(1)' }, false, dir), /manifest\.json/);
@@ -279,14 +280,14 @@ test('pairOffer: paste code holds server and code; connect link only with a stor
   cb._resetPairCodes();
   const before = process.env.TASKDESK_CHROME_EXTENSION_ID;
   process.env.TASKDESK_CHROME_EXTENSION_ID = '';
-  const o = cb.pairOffer('erin', 'wss://td.example.com/chromebridge');
+  const o = cb.pairOffer('erin', 'ws://127.0.0.1:41000/chromebridge/v2');
   assert.equal(o.connectUrl, '');
   assert.equal(o.storeUrl, '');
   const j = JSON.parse(Buffer.from(o.pasteCode.slice(5), 'base64url').toString('utf8'));
-  assert.deepEqual(j, { s: 'wss://td.example.com/chromebridge', c: o.code });
+  assert.deepEqual(j, { s: 'ws://127.0.0.1:41000/chromebridge/v2', c: o.code });
   process.env.TASKDESK_CHROME_EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
-  const o2 = cb.pairOffer('erin', 'wss://td.example.com/chromebridge');
-  assert.equal(o2.connectUrl, `chrome-extension://abcdefghijklmnopabcdefghijklmnop/connect.html#s=${encodeURIComponent('wss://td.example.com/chromebridge')}&c=${o2.code}`);
+  const o2 = cb.pairOffer('erin', 'ws://127.0.0.1:41000/chromebridge/v2');
+  assert.equal(o2.connectUrl, `chrome-extension://abcdefghijklmnopabcdefghijklmnop/connect.html#s=${encodeURIComponent('ws://127.0.0.1:41000/chromebridge/v2')}&c=${o2.code}`);
   assert.equal(o2.storeUrl, 'https://chromewebstore.google.com/detail/abcdefghijklmnopabcdefghijklmnop');
   process.env.TASKDESK_CHROME_EXTENSION_ID = 'not-an-id';
   assert.equal(cb.chromeStoreId(), '');
@@ -345,7 +346,7 @@ test('extension bundle: every file for a developer install, store zip excludes p
 
 test('the confirm page refuses inside a frame or without a tab, and asks twice before it replaces a connection', async () => {
   const ext = await import(new URL('../chrome-extension/extension/shared.js', import.meta.url).href);
-  const s = 'wss://td.example.com/chromebridge';
+  const s = 'ws://127.0.0.1:41000/chromebridge/v2';
   const c = '0123456789abcdef0123456789abcdef';
   assert.equal(ext.confirmState({ framed: true, inTab: true, server: s, code: c, current: '' }).state, 'framed');
   assert.equal(ext.confirmState({ framed: true, inTab: false, server: 'x', code: 'y', current: '' }).state, 'framed', 'framed wins over everything');
@@ -354,20 +355,53 @@ test('the confirm page refuses inside a frame or without a tab, and asks twice b
   assert.equal(ext.confirmState({ framed: false, inTab: true, server: s, code: 'short', current: '' }).state, 'bad');
   assert.deepEqual(ext.confirmState({ framed: false, inTab: true, server: s, code: c, current: '' }), { state: 'ask', replaces: '' });
   assert.deepEqual(ext.confirmState({ framed: false, inTab: true, server: s, code: c, current: s }), { state: 'ask', replaces: '' }, 'same server: no warning');
-  assert.deepEqual(ext.confirmState({ framed: false, inTab: true, server: s, code: c, current: 'wss://old.example.org/chromebridge' }), { state: 'replace', replaces: 'old.example.org:443' });
-  assert.equal(ext.confirmState({ framed: false, inTab: true, server: 'wss://td.example.com:8443/chromebridge', code: c, current: s }).state, 'replace', 'another port is another server');
-  assert.equal(ext.originOf(s), 'td.example.com:443');
+  assert.deepEqual(ext.confirmState({ framed: false, inTab: true, server: s, code: c, current: 'ws://127.0.0.1:41001/chromebridge/v2' }), { state: 'replace', replaces: '127.0.0.1:41001' });
+  assert.equal(ext.confirmState({ framed: false, inTab: true, server: 'ws://127.0.0.1:5270/chromebridge', code: c, current: s }).state, 'replace', 'another port is another server');
+  assert.equal(ext.confirmState({ framed: false, inTab: true, server: 'wss://td.example.com/chromebridge', code: c, current: '' }).state, 'bad', 'never a remote address');
+  assert.equal(ext.originOf(s), '127.0.0.1:41000');
   assert.equal(ext.originOf('ws://127.0.0.1:5710/chromebridge'), '127.0.0.1:5710');
   assert.ok(ext.ARM_MS >= 1000);
   const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../chrome-extension/extension/manifest.json'), 'utf8'));
   assert.match(manifest.content_security_policy.extension_pages, /frame-ancestors 'none'/);
 });
 
+test('the extension says why it is not connected, and what to do about Local network access (#4672)', async () => {
+  const ext = await import(new URL('../chrome-extension/extension/shared.js', import.meta.url).href);
+  const relay = 'ws://127.0.0.1:41000/chromebridge/v2';
+  const local = 'ws://127.0.0.1:5270/chromebridge';
+  // The server's close codes (handleChromeBridgeUpgrade: 4001 refused proof; attachBridgeExtension: 4000 replaced).
+  assert.equal(ext.closeReason(4001), 'unauthorized');
+  assert.equal(ext.closeReason(4000), 'replaced');
+  assert.equal(ext.closeReason(1006), 'unreachable', 'the relay refused the upgrade, nothing listens, or Chrome blocked it');
+  assert.equal(ext.closeReason(4003), '', 'this Chrome closed it itself (config changed)');
+  assert.equal(ext.closeReason(4002), '', 'stale: it reconnects at once');
+  assert.match(ext.bridgeErrorText('unauthorized', relay), /127\.0\.0\.1:41000 did not accept/);
+  assert.match(ext.bridgeErrorText('unreachable', relay), /desktop app at 127\.0\.0\.1:41000.*Local network access/);
+  assert.match(ext.bridgeErrorText('unreachable', local), /Taskdesk on this computer/);
+  assert.equal(ext.bridgeErrorText('', relay), '');
+  assert.match(ext.fetchFailText(relay, 'denied'), /blocks Local network access.*set Local network access to Allow/);
+  assert.match(ext.fetchFailText(relay, 'prompt'), /click Allow/);
+  assert.match(ext.fetchFailText(relay, ''), /Local network access/);
+  assert.doesNotMatch(ext.fetchFailText(relay, 'granted'), /Allow/, 'allowed already: only the desktop app is left');
+  assert.equal(ext.permissionsPage('chrome-extension://abcdefghijklmnopabcdefghijklmnop'), 'chrome://settings/content/siteDetails?site=chrome-extension%3A%2F%2Fabcdefghijklmnopabcdefghijklmnop');
+  assert.ok(ext.CONNECT_WAIT_MS >= 10_000);
+  // The confirm page shows Connected only after the service worker confirms the bridge (not after the pair call).
+  const page = fs.readFileSync(path.join(import.meta.dirname, '../chrome-extension/extension/connect.js'), 'utf8');
+  const afterSave = page.slice(page.indexOf('chrome.storage.local.set'));
+  assert.ok(afterSave.indexOf('await verify()') > 0 && !/only\('done'\)/.test(afterSave.slice(0, afterSave.indexOf('await verify()'))));
+  const bg = fs.readFileSync(path.join(import.meta.dirname, '../chrome-extension/extension/background.js'), 'utf8');
+  assert.match(bg, /connected: !!\(ws && ws\.readyState === 1 && wsReady\)/, 'an open socket the server has not accepted is not "connected"');
+});
+
+test('both official store items can pair and connect; the server is not tied to one of them (#4672)', () => {
+  for (const id of [CHROME_STORE_ID, CHROME_BETA_ID]) assert.equal(cb.allowedBridgeOrigin(`chrome-extension://${id}`), true, id);
+});
+
 test('over the Taskdesk network the extension connects through the desktop app\'s relay, never to the network name', () => {
   const mesh = 'taskdesk.mesh.internal';
   const relay = 'ws://127.0.0.1:41000/chromebridge/v2';
-  assert.equal(cb.bridgeUrlFor('td.example.com', undefined, mesh), 'wss://td.example.com/chromebridge');
-  assert.equal(cb.bridgeUrlFor('myserver.tailxxxx.ts.net', relay, mesh), 'wss://myserver.tailxxxx.ts.net/chromebridge', 'Tailscale: as before');
+  assert.equal(cb.bridgeUrlFor('td.example.com', undefined, mesh), '', 'any other name: no address');
+  assert.equal(cb.bridgeUrlFor('myserver.example.com', relay, mesh), '', 'another name of the server: no address');
   assert.equal(cb.bridgeUrlFor(mesh, relay, mesh), relay);
   assert.equal(cb.bridgeUrlFor(`${mesh}:80`, [relay], mesh), relay);
   assert.equal(cb.bridgeUrlFor(mesh, undefined, mesh), '', 'a browser or an older app: no address');
@@ -380,14 +414,11 @@ test('over the Taskdesk network the extension connects through the desktop app\'
 
 test('from the phone app the extension gets the address the computer reaches, never the phone listener\'s', () => {
   const mesh = 'taskdesk.mesh.internal';
-  assert.equal(cb.phoneBridgeUrl(['myserver.tailxxxx.ts.net', mesh], mesh, 41000), 'wss://myserver.tailxxxx.ts.net/chromebridge', 'Tailscale name first');
-  assert.equal(cb.phoneBridgeUrl([mesh, 'td.example.com'], mesh, null), 'wss://td.example.com/chromebridge', 'any name but the network one');
-  assert.equal(cb.phoneBridgeUrl(['td.example.com'], null, null), 'wss://td.example.com/chromebridge');
-  assert.equal(cb.phoneBridgeUrl([mesh], mesh, 41000), 'ws://127.0.0.1:41000/chromebridge/v2', 'network only: the computer\'s relay');
-  assert.ok(cb.isRelayUrl(cb.phoneBridgeUrl([mesh], mesh, 41000)));
-  assert.equal(cb.phoneBridgeUrl([mesh], mesh, null), '', 'the computer said no relay (offline, an older app)');
-  assert.equal(cb.phoneBridgeUrl([mesh], mesh, 80), '', 'a low port is no relay');
-  assert.equal(cb.phoneBridgeUrl([], null, 41000), '', 'no name and no network: nothing');
+  assert.equal(cb.phoneBridgeUrl(mesh, 41000), 'ws://127.0.0.1:41000/chromebridge/v2', 'the computer\'s relay');
+  assert.ok(cb.isRelayUrl(cb.phoneBridgeUrl(mesh, 41000)));
+  assert.equal(cb.phoneBridgeUrl(mesh, null), '', 'the computer said no relay (offline, an older app)');
+  assert.equal(cb.phoneBridgeUrl(mesh, 80), '', 'a low port is no relay');
+  assert.equal(cb.phoneBridgeUrl(null, 41000), '', 'no Taskdesk network: nothing');
 });
 
 test('v2 proof: the extension and the server compute the same, bound to token, nonce and relay port', async () => {
@@ -441,7 +472,7 @@ test('v2 over the relay: the token never goes on the wire; only a proof for the 
   assert.equal(await talk(open('?v=2', '41000'), (n) => cb.bridgeProof('wrong', n, '127.0.0.1:41000')), '4001');
   assert.equal(await talk(open('?v=2', '41000'), () => 'not json at all'), '4001');
 
-  // v1 (Tailscale) is unchanged: token in the address.
+  // v1 (the token in the address) only on this machine's own TCP port, as here, never through serve's socket.
   const v1 = open(`?token=${token}`, null);
   await new Promise<void>((r) => v1.once('open', () => r()));
   v1.close();
@@ -489,7 +520,27 @@ test('a pair code made for the relay counts only through that relay\'s port', ()
   assert.equal(cb.redeemPairCode('wim', offer.code, Date.now(), 41001), null, 'not through another port');
   assert.equal(cb.redeemPairCode('wim', offer.code, Date.now(), 41000), cb.getBridgeToken('wim'));
   const plain = cb.issuePairCode('wim');
-  assert.equal(cb.redeemPairCode('wim', plain.code, Date.now(), 41000), null, 'a Tailscale code never through a relay');
+  assert.equal(cb.redeemPairCode('wim', plain.code, Date.now(), 41000), null, 'a code for this machine never through a relay');
+});
+
+test('v1 (the token in the address) is refused through serve\'s unix socket: over a network only v2', async () => {
+  cb._resetChromeBridges();
+  const token = cb.getOrCreateBridgeToken('vera');
+  const srv = http.createServer((_req, res) => res.writeHead(404).end());
+  srv.on('upgrade', (req, sock, head) => cb.handleChromeBridgeUpgrade(req, sock, head, { person: 'vera', actor: { kind: 'person', person: 'vera' } } as never));
+  const dir = fs.mkdtempSync(path.join('/tmp', 'td-cb-'));
+  const sock = path.join(dir, 's.sock');
+  await new Promise<void>((r) => srv.listen(sock, r));
+  const status = await new Promise<number>((resolve) => {
+    const ws = new WebSocket(`ws+unix://${sock}:/chromebridge?token=${token}`, { headers: { origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' } });
+    ws.once('unexpected-response', (_q, res) => resolve(res.statusCode ?? 0));
+    ws.once('open', () => resolve(101));
+    ws.once('error', () => resolve(-1));
+  });
+  assert.equal(status, 401);
+  await new Promise<void>((r) => srv.close(() => r()));
+  fs.rmSync(dir, { recursive: true, force: true });
+  cb._resetChromeBridges();
 });
 
 test('the first store item, gone from the store, is reported so the app can ask for the new one', () => {

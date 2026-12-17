@@ -157,5 +157,17 @@
  "App slug": "App-Slug",
  "Client ID": "Client-ID",
  "Back to Taskdesk Agents": "Zurück zu Taskdesk Agents",
- "{host} needs a one-time security switch; open Taskdesk on it": "{host} braucht eine einmalige Sicherheitsumstellung; öffne Taskdesk dort"
+ "{host} needs a one-time security switch; open Taskdesk on it": "{host} braucht eine einmalige Sicherheitsumstellung; öffne Taskdesk dort",
+  "Back to “Fills at once” once you approve on your phone or computer": "Zurück auf „Füllt sofort aus“, sobald du es am Handy oder Computer freigibst",
+  "Its sign-in is sealed to your devices: the server cannot read it alone": "Seine Anmeldung ist an deine Geräte versiegelt: Der Server kann sie allein nicht lesen",
+  "Key missing": "Schlüssel fehlt",
+  "Works": "Funktioniert",
+  "FAILED": "FEHLGESCHLAGEN",
+  "checked {when}": "geprüft {when}",
+  "signed in until {date}": "angemeldet bis {date}",
+  "Works without a sign-in · Sign in is optional (menu)": "Funktioniert ohne Anmeldung · Anmelden ist optional (Menü)",
+  "Key: {level}": "Schlüssel: {level}",
+  "Level: {level}": "Stufe: {level}",
+  "Used by {list}": "Genutzt von {list}",
+  "The GitHub App and the repositories agents may use": "Die GitHub-App und die Repositories, die Agenten nutzen dürfen"
 }

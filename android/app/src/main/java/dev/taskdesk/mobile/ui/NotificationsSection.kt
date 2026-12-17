@@ -3,30 +3,25 @@ package dev.taskdesk.mobile.ui
 import dev.taskdesk.mobile.tr
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,17 +36,22 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.taskdesk.mobile.SettingsTree
 import dev.taskdesk.mobile.TaskdeskApp
+import dev.taskdesk.mobile.api.Api
+import dev.taskdesk.mobile.api.SharedSound
 import dev.taskdesk.mobile.push.NeedsYouSound
 import dev.taskdesk.mobile.push.NeedsYouSoundRules
 import dev.taskdesk.mobile.push.NotifyKinds
 import dev.taskdesk.mobile.push.Push
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /** Settings › Notifications, like the iPhone's NotificationsView: this phone's main switch, its status, a test, then What
  *  reaches this device, one switch per kind (server/push.ts NOTIFY_KINDS, sent as `off`). A Column of rows for one item
  *  of the page's list. */
 @Composable
-fun NotificationsSection(demo: Boolean) {
+fun NotificationsSection(demo: Boolean, offline: Boolean = false, api: (() -> Api)? = null) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -65,6 +65,50 @@ fun NotificationsSection(demo: Boolean) {
     var osAllowed by remember { mutableStateOf(Push.osAllowed(ctx)) }
     var testResult by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
+    var sharedSounds by remember { mutableStateOf<List<SharedSound>>(emptyList()) }
+    var soundBusy by remember { mutableStateOf(false) }
+    var soundNote by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(demo, api) {
+        if (demo || api == null) return@LaunchedEffect
+        val list = runCatching { api().sounds() }.getOrNull() ?: return@LaunchedEffect
+        sharedSounds = list
+        if (NeedsYouSoundRules.isShared(soundPick) && list.none { it.id == soundPick }) {
+            NeedsYouSound.removeSharedFile(ctx, soundPick)
+            NeedsYouSound.set(ctx, soundOn, NeedsYouSoundRules.FALLBACK)
+        }
+    }
+
+    val pickAudioFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        val getApi = api ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        soundNote = null
+        soundBusy = true
+        scope.launch {
+            try {
+                val (fileName, bytes) = withContext(Dispatchers.IO) { readAudioUri(ctx, uri) }
+                if (bytes.size > NeedsYouSound.MAX_BYTES) {
+                    soundNote = tr(
+                        "That file is {size} KB; a sound can be at most {max} KB.",
+                        "size" to (bytes.size / 1000.0).roundToInt().toString(),
+                        "max" to (NeedsYouSound.MAX_BYTES / 1000).toString(),
+                    )
+                } else {
+                    val added = getApi().addSound(bytes, fileName)
+                    withContext(Dispatchers.IO) { NeedsYouSound.saveSharedBytes(ctx, added.id, bytes) }
+                    sharedSounds = sharedSounds + added
+                    NeedsYouSound.set(ctx, true, added.id, added.name)
+                    NeedsYouSound.preview(ctx, added.id)
+                    soundNote = tr("“{name}” plays when a chat needs you, and everyone on this Taskdesk can pick it now.", "name" to added.name)
+                }
+            } catch (e: Exception) {
+                soundNote = e.message ?: tr("Could not add this sound.")
+            } finally {
+                soundBusy = false
+            }
+        }
+    }
+
     // Back from Android's settings: read the permission again, and tell Taskdesk when it changed.
     LifecycleResumeEffect(Unit) {
         val now = Push.osAllowed(ctx)
@@ -73,6 +117,9 @@ fun NotificationsSection(demo: Boolean) {
     }
     val built = TaskdeskApp.pushBuilt
     val on = enabled && osAllowed
+    val sharedNames = remember(sharedSounds) { sharedSounds.associate { it.id to it.name } }
+    val pickedShared = remember(sharedSounds, soundPick) { sharedSounds.firstOrNull { it.id == soundPick } }
+
     Column {
         Spacer8()
         Toggle(tr(SettingsTree.Notifications.NOTIFICATIONS), null, on, built) { v ->
@@ -106,9 +153,73 @@ fun NotificationsSection(demo: Boolean) {
         )
         if (built && on) {
             // Sound when a task needs you, like the web's switch and Sound picker (NeedsYouSound): picking plays it.
-            Toggle(tr(SettingsTree.Notifications.SOUND), null, soundOn, true) { v -> NeedsYouSound.set(ctx, v, soundPick) }
-            if (soundOn) SoundRow(soundPick) { id -> NeedsYouSound.set(ctx, true, id); NeedsYouSound.preview(ctx, id) }
-            HelpText(tr("Plays on a chat's notification, also while the app is open. System sound: this device's own. This device only."), Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            Toggle(tr(SettingsTree.Notifications.SOUND), null, soundOn, true) { v -> NeedsYouSound.set(ctx, v, soundPick, pickedShared?.name) }
+            if (soundOn) {
+                SoundRow(
+                    current = soundPick,
+                    shared = sharedSounds,
+                    sharedNames = sharedNames,
+                    canAdd = !demo && !offline && api != null && !soundBusy,
+                    onPick = { id ->
+                        soundNote = null
+                        if (!NeedsYouSoundRules.isShared(id)) {
+                            NeedsYouSound.set(ctx, true, id)
+                            NeedsYouSound.preview(ctx, id)
+                        } else {
+                            val getApi = api ?: return@SoundRow
+                            val sName = sharedNames[id]
+                            if (NeedsYouSound.findSharedFile(ctx, id) != null) {
+                                NeedsYouSound.set(ctx, true, id, sName)
+                                NeedsYouSound.preview(ctx, id)
+                            } else {
+                                soundBusy = true
+                                scope.launch {
+                                    try {
+                                        val bytes = getApi().soundBytes(id)
+                                        withContext(Dispatchers.IO) { NeedsYouSound.saveSharedBytes(ctx, id, bytes) }
+                                        NeedsYouSound.set(ctx, true, id, sName)
+                                        NeedsYouSound.preview(ctx, id)
+                                    } catch (e: Exception) {
+                                        soundNote = e.message ?: tr("Could not load this sound.")
+                                    } finally {
+                                        soundBusy = false
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onAdd = { pickAudioFile.launch(arrayOf("audio/*")) },
+                )
+                if (!demo && !offline && api != null && pickedShared?.removable == true) {
+                    TextButton(
+                        onClick = {
+                            val target = pickedShared
+                            soundNote = null
+                            soundBusy = true
+                            scope.launch {
+                                try {
+                                    api().removeSound(target.id)
+                                    NeedsYouSound.removeSharedFile(ctx, target.id)
+                                    sharedSounds = sharedSounds.filterNot { it.id == target.id }
+                                    if (soundPick == target.id) NeedsYouSound.set(ctx, soundOn, NeedsYouSoundRules.FALLBACK)
+                                } catch (e: Exception) {
+                                    soundNote = e.message ?: tr("Could not remove this sound.")
+                                } finally {
+                                    soundBusy = false
+                                }
+                            }
+                        },
+                        enabled = !soundBusy,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    ) {
+                        Text(tr("Remove this sound for everyone"), color = p.danger)
+                    }
+                }
+            }
+            HelpText(
+                soundNote ?: tr("Plays on a chat's notification, also while the app is open. System sound: this device's own. This device only."),
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
             Head(tr(SettingsTree.Notifications.REACHES))
             NotifyKinds.all.forEach { k ->
                 Toggle(tr(k.title), tr(k.detail), k.id !in off, true) { v -> Push.setKind(ctx, k.id, v) }
@@ -118,21 +229,56 @@ fun NotificationsSection(demo: Boolean) {
     }
 }
 
-/** The Sound picker: the web's built-ins, then the system's sound. */
+/** The Sound picker: the web's built-ins, shared sounds, the system's sound, and Add a sound…. */
 @Composable
-private fun SoundRow(current: String, onPick: (String) -> Unit) {
+private fun SoundRow(
+    current: String,
+    shared: List<SharedSound>,
+    sharedNames: Map<String, String>,
+    canAdd: Boolean,
+    onPick: (String) -> Unit,
+    onAdd: () -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Box {
-        SettingsRow(tr("Sound"), value = NeedsYouSound.name(current), onClick = { open = true }, chevron = false)
+        SettingsRow(tr("Sound"), value = NeedsYouSound.name(current, sharedNames), onClick = { open = true }, chevron = false)
         DropdownMenu(open, onDismissRequest = { open = false }, modifier = Modifier.align(Alignment.TopEnd)) {
-            (NeedsYouSoundRules.builtins + NeedsYouSoundRules.SYSTEM).forEach { id ->
+            NeedsYouSoundRules.builtins.forEach { id ->
                 DropdownMenuItem(
                     text = { Text(NeedsYouSound.name(id), fontWeight = if (id == current) FontWeight.SemiBold else null) },
                     onClick = { open = false; onPick(id) },
                 )
             }
+            shared.forEach { s ->
+                DropdownMenuItem(
+                    text = { Text(s.name, fontWeight = if (s.id == current) FontWeight.SemiBold else null) },
+                    onClick = { open = false; onPick(s.id) },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(NeedsYouSound.name(NeedsYouSoundRules.SYSTEM), fontWeight = if (NeedsYouSoundRules.SYSTEM == current) FontWeight.SemiBold else null) },
+                onClick = { open = false; onPick(NeedsYouSoundRules.SYSTEM) },
+            )
+            if (canAdd) {
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text(tr("Add a sound…")) },
+                    onClick = { open = false; onAdd() },
+                )
+            }
         }
     }
+}
+
+private fun readAudioUri(ctx: Context, uri: Uri): Pair<String, ByteArray> {
+    var name = "sound"
+    runCatching {
+        ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() }?.let { name = it }
+        }
+    }
+    val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+    return name to bytes
 }
 
 @Composable

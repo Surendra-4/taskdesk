@@ -18,14 +18,18 @@
 import type { Router } from './router.ts';
 import { isAdmin } from '../authz.ts';
 import { json, jsonCached, readBody, route } from './router.ts';
-import { addGroup, addIssue, agentTodoRefusal, findIssue, meOf, listIssues, removeGroup, removeIssue, removeLabel, restoreIssue, setLabel, updateGroup, updateIssue, type Issue } from '../issues.ts';
+import { addGroup, addIssue, agentTodoRefusal, findIssue, meOf, listIssues, removeGroup, removeIssue, removeLabel, removedIssue, restoreIssue, setLabel, updateGroup, updateIssue, type Issue } from '../issues.ts';
 import { NO_LINEAR_KEY, githubRepos, importCsv, importGithub, importLinear, importStatus, linearKeyFor, linearTeams, previewCsv, recordRun } from '../issueimport.ts';
 import { getPerson, isMultiplayer } from '../people.ts';
 import { tidyLater } from '../issuetidy.ts';
 import { getSettings } from '../settings.ts';
 
 /** A person's agentTodos setting is off ('me': the single person of this install). */
-const agentTodosOff = (id: string) => getSettings(id === 'me' ? null : id).agentTodos === 'off';
+const agentTodosOff = (id: string) => {
+  if (id === 'me') return getSettings(null).agentTodos === 'off';
+  if (!getPerson(id)) return false;
+  return getSettings(id).agentTodos === 'off';
+};
 
 export function register(router: Router) {
   router.add(async (ctx, req, res, url) => {
@@ -58,7 +62,9 @@ export function register(router: Router) {
       if (parts[2] === 'restore' && parts.length === 3 && method === 'POST') {
         const body = await readBody(req);
         if (!body.issue || typeof body.issue !== 'object') return json(res, 400, { error: 'Send the issue to put back.' });
-        const refused = agent ? agentTodoRefusal(meOf(person), undefined, body.issue as Record<string, unknown>, agentTodosOff) : null;
+        // The restored issue is the server's kept copy: check its real assignee, never the fields the client sends.
+        const before = agent ? removedIssue(person, body.issue as { id?: unknown }) : undefined;
+        const refused = agent && before ? agentTodoRefusal(meOf(person), before, undefined, agentTodosOff) : null;
         if (refused) return json(res, 403, { error: refused });
         return json(res, 200, restoreIssue(person, (body.issue ?? body.id) as { id?: unknown }));
       }

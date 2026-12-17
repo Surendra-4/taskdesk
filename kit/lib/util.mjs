@@ -7,18 +7,32 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spellLetters } from './letters.mjs'
 
-export const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const HOME = os.homedir()
+/**
+ * The service inside the running Linux AppImage, at a path that stays: an AppImage is mounted at a new random folder on
+ * every start, so the app points this link at its mount each time (electron/localservice.cjs `linkService`). What the
+ * kit writes into other programs' settings goes through it. No other install has the link.
+ */
+const SERVICE_LINK = path.join(HOME, '.local', 'share', 'taskdesk', 'service')
+export const KIT = (() => {
+  const real = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  const linked = path.join(SERVICE_LINK, 'kit')
+  try {
+    // Only when the link leads to this very kit: a checkout next to the app keeps its own path.
+    if (fs.realpathSync(linked) === fs.realpathSync(real)) return linked
+  } catch {}
+  return real
+})()
 export const CONFIG_DIR = process.env.TASKDESK_KIT_HOME ?? path.join(HOME, '.config', 'taskdesk')
 export const CACHE_DIR = path.join(HOME, '.cache', 'taskdesk')
 export const BIN = path.join(KIT, 'bin', 'taskdesk')
 /** Set while Taskdesk's update runs setup (scripts/install.sh): setup then leaves running agents alone. */
 export const UPDATING = process.env.TASKDESK_KIT_UPDATE === '1'
 
-/** A node path that survives upgrades: Homebrew's stable link if it points to this node, else this node. */
+/** A node path that survives upgrades and restarts: a stable link (the AppImage's, Homebrew's, …) if it points to this node, else this node. */
 export const NODE = (() => {
   const real = fs.realpathSync(process.execPath)
-  for (const p of ['/opt/homebrew/bin/node', '/usr/local/bin/node', path.join(HOME, '.local', 'bin', 'node')]) {
+  for (const p of [path.join(SERVICE_LINK, 'runtime', 'bin', 'node'), '/opt/homebrew/bin/node', '/usr/local/bin/node', path.join(HOME, '.local', 'bin', 'node')]) {
     try {
       if (fs.realpathSync(p) === real) return p
     } catch {}
@@ -74,6 +88,7 @@ export const slug = s =>
     .toLowerCase()
     .normalize('NFKD')
     .replace(/\p{M}/gu, '')
+    .replace(/ß/g, 'ss')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
 

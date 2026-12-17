@@ -93,4 +93,24 @@ wait_for_map
 tap_card "Old box"
 show_details
 shot 3-environments-map-offline
+
+open_list() {
+  local page="$1" name="$2" marker="$3"
+  adb shell am force-stop "$pkg"
+  adb shell am start -n "$pkg/.MainActivity" --ez demo true --ez demoLists true --es open "$page"
+  for attempt in $(seq 1 15); do
+    if dump_ui && grep -Fq "$marker" "$out/ui.xml"; then break; fi
+    if [ "$attempt" -eq 5 ]; then
+      adb shell am start -n "$pkg/.MainActivity" --ez demo true --ez demoLists true --es open "$page"
+    fi
+    sleep 2
+  done
+  sleep 1
+  shot "$name"
+}
+
+open_list connectors 4-connectors "google-work"
+open_list keys 5-keys "OPENAI_API_KEY"
+open_list computer 6-computer "Alice"
+open_list passwords 7-passwords "Alice"
 rm -f "$out/ui.xml"

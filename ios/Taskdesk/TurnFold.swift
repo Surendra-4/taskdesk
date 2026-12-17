@@ -121,6 +121,10 @@ enum TurnFold {
     private static func quietOut(_ r: Row) -> Bool { isStep(r) || r.kind == "compact" || r.kind == "fold" }
     private static func startsTurn(_ r: Row) -> Bool { r.kind == "user" && r.by != "orchestrator" && r.queued != true && r.cardQ != true }
     /// "Sent now: the current step was stopped": a queued message went in at once; the turn goes on.
+    private static func isFileOverlap(_ r: Row) -> Bool {
+        r.kind == "activity" && r.act == "overlap" && (r.text ?? "").hasPrefix("Changes the same files (")
+    }
+
     private static func isSentNow(_ r: Row) -> Bool { r.kind == "activity" && r.act == "stop" && (r.text ?? "").hasPrefix("Sent now") }
     /// The person (or another task's agent) stopped the turn.
     private static func isStop(_ r: Row) -> Bool { r.kind == "activity" && r.act == "stop" && !isSentNow(r) }
@@ -195,6 +199,7 @@ enum TurnFold {
             let held = idx.filter { i in
                 let r = rows[i]
                 if r.running == true { return false }
+                if isFileOverlap(r) { return mode == .fold }
                 if mode == .fold, let k = r.keep { return !k }
                 if mode == .hide, let k = r.keep, r.kind != "assistant" && !isStop(r) { return !k }
                 if mode == .hide, r.kind == "assistant", r.keep == true { return false }
@@ -261,7 +266,7 @@ enum TurnFold {
                 at: e.at,
                 by: e.by,
                 act: activity ? e.act : nil,
-                text: (activity && e.act == "stop") || e.kind == "assistant" || e.kind == "status" ? e.text : nil,
+                text: (activity && (e.act == "stop" || e.act == "overlap")) || e.kind == "assistant" || e.kind == "status" ? e.text : nil,
                 queued: e.queued == true,
                 cardQ: e.cardQ != nil,
                 tone: tone,
@@ -282,7 +287,7 @@ enum TurnFold {
                 return Row(id: r.id, kind: "tools", at: list.first?.at, end: list.last?.at, by: "you", keep: keep, running: running ? true : nil, files: files.isEmpty ? nil : files)
             }
             return Row(id: r.id, kind: "tools", at: calls.first?.at, end: calls.last?.at, keep: keep, running: running ? true : nil, files: files.isEmpty ? nil : files)
-        case .turn:
+        case .turn, .fileOverlaps:
             return Row(id: r.id, kind: "turn")
         }
     }
@@ -295,13 +300,33 @@ enum TurnFold {
             }
             return r
         }
-        if mode == .all { return rows.map(toRow) }
-        return fold(rows.map(row), mode: mode, live: live, liveSince: liveSince).map {
+        let shown: [ChatRow] = fold(rows.map(row), mode: mode, live: live, liveSince: liveSince).map {
             switch $0 {
             case let .row(i): return toRow(rows[i])
             case let .fold(id, held, ms, stopped): return .turn(id: id, rows: held.map { rows[$0] }, ms: ms, stopped: stopped, foldId: nil)
             }
         }
+        return groupFileOverlaps(shown)
+    }
+
+    static func groupFileOverlaps(_ rows: [ChatRow]) -> [ChatRow] {
+        var shown: [ChatRow] = []
+        var groupIndex: Int?
+        for item in rows {
+            let foldRow = row(item)
+            if startsTurn(foldRow) { groupIndex = nil }
+            guard isFileOverlap(foldRow), case let .event(event) = item else {
+                shown.append(item)
+                continue
+            }
+            if let i = groupIndex, case let .fileOverlaps(alerts) = shown[i] {
+                shown[i] = .fileOverlaps(alerts + [event])
+            } else {
+                groupIndex = shown.count
+                shown.append(.fileOverlaps([event]))
+            }
+        }
+        return shown
     }
 
     /// Deduplicated edited file paths for each finished turn that edited files, keyed by the id of that turn's last
@@ -317,10 +342,13 @@ enum TurnFold {
         if from < rows.count { turns.append(from..<rows.count) }
         var shownKeyOf: [String: String] = [:]
         for r in shown {
-            if case let .turn(id, inner, _, _, _) = r {
+            switch r {
+            case let .turn(id, inner, _, _, _):
                 shownKeyOf[id] = id
                 for c in inner { shownKeyOf[c.id] = id }
-            } else {
+            case let .fileOverlaps(alerts):
+                for e in alerts { shownKeyOf[e.id] = r.id }
+            default:
                 shownKeyOf[r.id] = r.id
             }
         }

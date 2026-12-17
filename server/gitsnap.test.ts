@@ -76,6 +76,22 @@ test('restore: changed and deleted files come back, new files go, ignored files 
   assert.deepEqual(parseRestore(sh(restoreScript(snap.top, snap.commit, true))).filesChanged, []);
 });
 
+test('restore keeps ignored files after the agent removes the ignore rules', () => {
+  const dir = repo();
+  fs.writeFileSync(path.join(dir, 'secret.env'), 'only copy');
+  fs.writeFileSync(path.join(dir, 'src', '.gitignore'), '*.local\n');
+  fs.writeFileSync(path.join(dir, 'src', 'dev.local'), 'mine');
+  const snap = parseSnapshot(sh(snapshotScript(dir, 't-ign', 1)))!;
+  for (const file of ['.gitignore', 'src/.gitignore']) fs.rmSync(path.join(dir, file));
+  fs.writeFileSync(path.join(dir, 'made.ts'), 'x');
+  const preview = parseRestore(sh(restoreScript(snap.top, snap.commit, true)));
+  assert.deepEqual(preview.filesChanged!.sort(), ['.gitignore', 'made.ts', 'src/.gitignore']);
+  assert.equal(parseRestore(sh(restoreScript(snap.top, snap.commit, false))).canRewind, true);
+  assert.equal(fs.readFileSync(path.join(dir, 'secret.env'), 'utf8'), 'only copy');
+  assert.equal(fs.readFileSync(path.join(dir, 'src', 'dev.local'), 'utf8'), 'mine');
+  assert.equal(fs.existsSync(path.join(dir, 'made.ts')), false);
+});
+
 test('no git checkout, a gone snapshot, and pruning', () => {
   const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'td-nogit-'));
   assert.equal(parseSnapshot(sh(snapshotScript(plain, 't3'))), null);
@@ -171,4 +187,18 @@ test('restore detects a same-size edit made within the index timestamp', () => {
   assert.equal(restore.canRewind, true);
   assert.deepEqual(restore.filesChanged, ['a.txt']);
   assert.equal(fs.readFileSync(file, 'utf8'), 'one\ntwo\n');
+});
+
+test('restore: a gone task folder stays scoped and never widens to the whole checkout', () => {
+  const dir = repo();
+  const src = path.join(dir, 'src');
+  const snap = parseSnapshot(sh(snapshotScript(src, 'gone', 1)))!;
+  fs.rmSync(src, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'my edit\n');
+  const preview = parseRestore(sh(restoreScript(snap.top, snap.commit, true, src)));
+  assert.equal(preview.canRewind, true);
+  assert.deepEqual((preview.filesChanged ?? []).filter((f) => !f.startsWith('src')), []);
+  sh(restoreScript(snap.top, snap.commit, false, src));
+  assert.equal(fs.readFileSync(path.join(src, 'b.ts'), 'utf8'), 'export const b = 1;\n');
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'my edit\n');
 });

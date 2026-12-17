@@ -38,8 +38,8 @@
     },
     {
       "name": "phone host and port",
-      "in": "phone://tailXXXX.ts.net:5271",
-      "out": "phone://tailxxxx.ts.net:5271"
+      "in": "phone://Box.Example.com:5271",
+      "out": "phone://box.example.com:5271"
     }
   ],
   "upsert": [

@@ -7,7 +7,7 @@
 // Only addresses found in a mail the person opened are fetched: the mail route signs each one for that person
 // (`imageLinks`), and `/mailimg/<sig>/<address>` serves only a valid signature (an open proxy on the person's
 // Taskdesk address would let any website make this server fetch for it). The fetch reaches only public internet
-// addresses (never this server, its network or the tailnet, also not through a redirect or a DNS answer), takes
+// addresses (never this server, its network or the Taskdesk network, also not through a redirect or a DNS answer), takes
 // only raster images (no SVG: it could run script when opened on its own) up to MAX_BYTES, and sends no cookie and
 // no referrer. At most MAX_ACTIVE fetches run at once (PER_PERSON per person), each ends after DEADLINE in all and
 // when the browser goes away, so a mail full of slow images cannot hold the server's sockets or memory.
@@ -114,7 +114,7 @@ export function fetchable(address: string): URL | null {
   if (!/^https?:$/.test(u.protocol) || u.username || u.password || !PORTS.has(u.port)) return null;
   const host = u.hostname.replace(/^\[|\]$/g, '');
   if (net.isIP(host) && blocked(host)) return null;
-  if (/^(localhost|.*\.localhost|.*\.local|.*\.internal|.*\.ts\.net)$/i.test(host)) return null;
+  if (/^(localhost|.*\.localhost|.*\.local|.*\.internal)$/i.test(host)) return null;
   return u;
 }
 

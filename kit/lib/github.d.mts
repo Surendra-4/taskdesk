@@ -8,6 +8,7 @@ export const APP: Readonly<App>;
 export const INSTALL_URL: string;
 export const TOKEN_FILE: string;
 export const APP_CONFIG: string;
+export const APP_TOKEN_KEY: string;
 export function appFor(file?: string): AppInUse;
 export function tokenClientId(t: { client_id?: unknown } | null | undefined): string;
 export function loadToken(file?: string): TokenRecord | null;

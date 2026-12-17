@@ -8,10 +8,11 @@
 // computer's invite code (Network.tsx), the browser's or desktop app's Add server (ServerSwitch.tsx), the SSH form.
 // Advanced (closed): Shared links and SSH over the Taskdesk network.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { api, type MeshDevice, type Place } from "./api.ts";
+import { api, type MeshDevice, type PairedMacRow, type Place } from "./api.ts";
+import { computerLabel } from "./device.ts";
 import { ENV_EVENT, takeEnvironmentsAction } from "./envaction.ts";
 import { usePlaces } from "./Places.tsx";
-import { actionsFor, envDevices, fitView, GROUPS, layoutMap, removeTarget, zoomAt, type EnvAction, type EnvDevice, type EnvKind, type MapLayout, type View } from "./envmap.ts";
+import { actionsFor, envDevices, fitView, GROUPS, layoutMap, placeSaveBody, removeTarget, zoomAt, type EnvAction, type EnvDevice, type EnvKind, type MapLayout, type View } from "./envmap.ts";
 import { JoinBox, useMeshJoin, useMeshShares, useMeshSsh } from "./Network.tsx";
 import { SetAdvanced } from "./Settings.tsx";
 import type { Servers } from "./ServerSwitch.tsx";
@@ -25,12 +26,14 @@ import { useConfirm } from "./ConfirmDialog.tsx";
 import { isTyping, inOverlay } from "./typing.ts";
 import { serverText, useT } from "./i18n.ts";
 import { Badge, Button, Card, CloseX, Dot, IconButton, Kbd, Notice, Skeleton, SkeletonRows } from "./ui.tsx";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogOverlay, DialogPortal, DialogTitle } from "./components/ui/dialog.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Label } from "./components/ui/label.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "./components/ui/dropdown-menu.tsx";
 
 type Flash = (text: string, opts?: { undo?: boolean }) => void;
 type AddKind = "phone" | "computer" | "server" | "ssh";
+type EnvUiAction = EnvAction | "rename";
 
 const inElectron = navigator.userAgent.includes("Electron");
 const onPhone = /iPhone|Android/.test(navigator.userAgent);
@@ -55,13 +58,33 @@ export function EnvironmentsPage({ flash, servers, mesh, places: placesOn, serve
   const admin = amAdmin();
   const { places, reload, setPlaces } = usePlaces();
   const [meshDevices, setMeshDevices] = useState<MeshDevice[]>([]);
+  const [macs, setMacs] = useState<PairedMacRow[]>([]);
   const loadMesh = useCallback(() => api.mesh().then((r) => setMeshDevices(r.devices), () => {}), []);
+  const loadMacs = useCallback(
+    () =>
+      api.mac().then(
+        (r) =>
+          setMacs(
+            r.side === "server"
+              ? (r.macs ?? (r.paired ? [{ ...r.paired, primary: true, online: r.online, host: r.host, since: r.since }] : []))
+              : [],
+          ),
+        () => {},
+      ),
+    [],
+  );
   useEffect(() => {
     if (!mesh) return;
     void loadMesh();
     const t = setInterval(loadMesh, 10_000);
     return () => clearInterval(t);
   }, [mesh, loadMesh]);
+  useEffect(() => {
+    if (!serverMode) return;
+    void loadMacs();
+    const t = setInterval(loadMacs, 10_000);
+    return () => clearInterval(t);
+  }, [serverMode, loadMacs]);
   // Fresh states every 30 s: a machine that goes away turns its card dashed.
   useEffect(() => {
     const t = setInterval(() => void reload(true), 30_000);
@@ -69,20 +92,53 @@ export function EnvironmentsPage({ flash, servers, mesh, places: placesOn, serve
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const devices = useMemo(
-    () =>
-      envDevices({
-        places: (places ?? []).map((p) => ({ ...p, name: serverText(p.name) })),
-        devices: meshDevices,
-        servers: servers.available ? servers.list.map((s) => ({ id: s.id, name: s.name, host: s.host, current: s.current })) : [],
-        hub: serverMode ? "server" : "me",
-        hubName: tr(hubName),
-        client: { kind: onPhone ? "phone" : "computer", name: tr(inElectron ? "This computer" : onPhone ? "This phone" : "This browser") },
-      }),
-    [places, meshDevices, servers, serverMode, hubName, tr],
-  );
+  const devices = useMemo(() => {
+    const basePlaces = (places ?? []).map((p) => ({ ...p, name: serverText(p.name) }));
+    const hasMyMac = basePlaces.some((p) => p.id === "my-mac");
+    // Paired computers that are not on the Taskdesk network and not already shown as my-mac (e.g. an offline computer
+    // or a second paired Mac) still appear under Computers and on the map.
+    const extraMacPlaces = macs
+      .filter((m) => !meshDevices.some((d) => d.id === m.id) && !(m.primary && hasMyMac))
+      .map((m) => ({
+        id: `mac:${m.id}`,
+        name: computerLabel(m),
+        mac: true,
+        default: false,
+        tasks: 0,
+        status: { ok: m.online },
+      }));
+    return envDevices({
+      places: [...basePlaces, ...extraMacPlaces],
+      devices: meshDevices,
+      servers: servers.available ? servers.list.map((s) => ({ id: s.id, name: s.name, host: s.host, current: s.current })) : [],
+      hub: serverMode ? "server" : "me",
+      hubName: tr(hubName),
+      client: { kind: onPhone ? "phone" : "computer", name: tr(inElectron ? "This computer" : onPhone ? "This phone" : "This browser") },
+    });
+  }, [places, macs, meshDevices, servers, serverMode, hubName, tr]);
   const ctx = useMemo(() => ({ admin: admin && placesOn, canForget: (id: string) => servers.available && servers.canRemove(id) }), [admin, placesOn, servers]);
+  const pairedMacId = useCallback(
+    (d: EnvDevice): string | null =>
+      d.place?.startsWith("mac:") ? d.place.slice(4) : d.place === "my-mac" ? (macs.find((m) => m.primary)?.id ?? macs[0]?.id ?? null) : null,
+    [macs],
+  );
+  const actionsForUi = useCallback(
+    (d: EnvDevice): EnvUiAction[] => {
+      const list: EnvUiAction[] = [...actionsFor(d, ctx)];
+      const macId = !d.device ? pairedMacId(d) : null;
+      if (!d.me && macId && !list.includes("remove")) list.push("remove");
+      const canRename = !!d.device || !!pairedMacId(d) || (d.kind === "ssh" && !!d.place && ctx.admin);
+      if (canRename) {
+        const rmIdx = list.indexOf("remove");
+        if (rmIdx >= 0) list.splice(rmIdx, 0, "rename");
+        else list.push("rename");
+      }
+      return list;
+    },
+    [ctx, pairedMacId],
+  );
   const [sel, setSel] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<EnvDevice | null>(null);
   const [confirmUi, ask] = useConfirm();
   const [full, setFull] = useState(false);
   const [error, setError] = useState("");
@@ -145,25 +201,66 @@ export function EnvironmentsPage({ flash, servers, mesh, places: placesOn, serve
   };
   const remove = (d: EnvDevice) => {
     const what = removeTarget(d, ctx);
+    const macId = !d.device ? pairedMacId(d) : null;
     if (sel === d.id) setSel(null);
     if (what === "device" && d.device) {
       setMeshDevices((l) => l.filter((x) => x.id !== d.device));
       flash(tr("Removed {name}.", { name: d.name }));
       api.meshRemove(d.device).catch((e) => (setError((e as Error).message), void loadMesh()));
+    } else if (macId) {
+      setMacs((l) => l.filter((x) => x.id !== macId));
+      flash(tr("Removed {name}.", { name: d.name }));
+      api.macUnpair(macId).then(() => (void loadMacs(), void reload()), (e) => (setError((e as Error).message), void loadMacs(), void reload()));
     } else if (what === "place" && d.place) {
       const p = places?.find((x) => x.id === d.place) as Place | undefined;
       setPlaces((l) => l?.filter((x) => x.id !== d.place) ?? l);
-      if (p?.ssh) record(tr("Removed {name}", { name: d.name }), () => api.addPlace({ name: p.name, ssh: p.ssh! }).then(() => reload()));
-      flash(tr("Removed {name}.", { name: d.name }), { undo: !!p?.ssh });
+      const undoPlace = p ? placeSaveBody(p, p.name) : null;
+      if (undoPlace) record(tr("Removed {name}", { name: d.name }), () => api.addPlace(undoPlace).then(() => reload()));
+      flash(tr("Removed {name}.", { name: d.name }), { undo: !!undoPlace });
       api.removePlace(d.place).catch((e) => (setError((e as Error).message), reload()));
     } else if (what === "server" && d.server) {
       servers.remove(d.server);
       flash(tr("Removed {name}.", { name: d.name }));
     }
   };
-  const act = (d: EnvDevice, a: EnvAction) => {
+  const rename = async (d: EnvDevice, nextName: string) => {
+    const clean = nextName.trim();
+    if (!clean || clean === d.name) return;
+    setError("");
+    const prevName = d.name;
+    const macId = pairedMacId(d);
+    if (d.device) {
+      const id = d.device;
+      const r = await api.meshRename(id, clean);
+      setMeshDevices((l) => l.map((x) => (x.id === id ? { ...x, name: r.name } : x)));
+      if (d.place === "my-mac") {
+        void loadMacs();
+        void reload();
+      }
+      record(tr("Renamed to {name}.", { name: r.name }), () => api.meshRename(id, prevName).then(() => (void loadMesh(), d.place === "my-mac" ? (void loadMacs(), void reload()) : undefined)));
+      flash(tr("Renamed to {name}.", { name: r.name }), { undo: true });
+    } else if (macId) {
+      const r = await api.macRename(macId, clean);
+      if (r.side === "server" && r.macs) setMacs(r.macs);
+      else void loadMacs();
+      void reload();
+      record(tr("Renamed to {name}.", { name: clean }), () => api.macRename(macId, prevName).then(() => (void loadMacs(), void reload())));
+      flash(tr("Renamed to {name}.", { name: clean }), { undo: true });
+    } else if (d.kind === "ssh" && d.place) {
+      const p = places?.find((x) => x.id === d.place);
+      const body = p ? placeSaveBody(p, clean) : null;
+      if (!p || !body) return;
+      await api.addPlace(body);
+      void reload();
+      const undoBody = placeSaveBody(p, prevName);
+      record(tr("Renamed to {name}.", { name: clean }), () => (undoBody ? api.addPlace(undoBody).then(() => reload()) : Promise.resolve()));
+      flash(tr("Renamed to {name}.", { name: clean }), { undo: true });
+    }
+  };
+  const act = (d: EnvDevice, a: EnvUiAction) => {
     if (a === "use") makeDefault(d);
     else if (a === "switch" && d.server) servers.switchTo(d.server);
+    else if (a === "rename") setRenaming(d);
     else if (a === "remove") void ask({ title: tr("Remove {name}?", { name: d.name }), action: tr("Remove") }).then((yes) => yes && remove(d));
   };
   const subOf = (d: EnvDevice, strip = false): ReactNode => {
@@ -199,16 +296,17 @@ export function EnvironmentsPage({ flash, servers, mesh, places: placesOn, serve
         ) : (
           <SkeletonRows variant="settings" rows={3} label={tr("Checking the environments…")} leading="icon" trailing="value" />
         )}
-        <Detail d={selected} actions={selected ? actionsFor(selected, ctx) : []} sub={selected ? subOf(selected, true) : null} onAct={act} />
+        <Detail d={selected} actions={selected ? actionsForUi(selected) : []} sub={selected ? subOf(selected, true) : null} onAct={act} />
       </div>
       {confirmUi}
-      {shown && <DeviceList devices={devices} sel={sel} onSel={(id) => setSel((s) => (s === id ? null : id))} ctx={ctx} onAct={act} subOf={subOf} />}
+      {renaming && <RenameDeviceDialog device={renaming} onClose={() => setRenaming(null)} onSave={(name) => rename(renaming, name)} />}
+      {shown && <DeviceList devices={devices} sel={sel} onSel={(id) => setSel((s) => (s === id ? null : id))} actionsForUi={actionsForUi} onAct={act} subOf={subOf} />}
       {placement}
       <EnvAdvanced flash={flash} mesh={mesh} hubName={devices.find((d) => d.place === "mac")?.name ?? tr(hubName)} />
       {full && (
         <FullMap onClose={() => setFull(false)}>
           <EnvMap devices={devices} sel={sel} onSel={setSel} full />
-          <Detail d={selected} actions={selected ? actionsFor(selected, ctx) : []} sub={selected ? subOf(selected, true) : null} onAct={act} />
+          <Detail d={selected} actions={selected ? actionsForUi(selected) : []} sub={selected ? subOf(selected, true) : null} onAct={act} />
         </FullMap>
       )}
     </div>
@@ -326,8 +424,70 @@ function StateBadge({ d }: { d: EnvDevice }) {
 
 const Tile = ({ d }: { d: EnvDevice }) => <span className={`env-tile ${d.me ? "me" : ""} ${d.state === "offline" ? "off" : ""}`}>{KIND_ICON[d.kind]()}</span>;
 
+/** Rename a device (mesh device, paired computer or SSH environment). */
+function RenameDeviceDialog({ device, onClose, onSave }: { device: EnvDevice; onClose: () => void; onSave: (name: string) => Promise<void> }) {
+  const tr = useT();
+  const uid = useId();
+  const [name, setName] = useState(device.name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async () => {
+    const clean = name.trim();
+    if (!clean || clean === device.name || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onSave(clean);
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
+      <DialogPortal>
+        <DialogOverlay onClick={(e) => (e.target === e.currentTarget && !busy ? onClose() : undefined)}>
+          <DialogContent
+            className="max-w-[420px]"
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") (e.preventDefault(), void submit());
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <DialogTitle>{tr("Rename {name}", { name: device.name })}</DialogTitle>
+            <DialogDescription className="sr-only">{tr("Choose a new name for this device.")}</DialogDescription>
+            <Label htmlFor={`${uid}-rename`}>
+              {tr("Name")}
+              <Input
+                id={`${uid}-rename`}
+                autoFocus
+                value={name}
+                maxLength={80}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => setName(e.target.value)}
+                spellCheck={false}
+              />
+            </Label>
+            {error && <Notice tone="danger" inline>{error}</Notice>}
+            <DialogFooter>
+              <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>
+                {tr("Cancel")}
+              </Button>
+              <Button variant="primary" size="sm" busy={busy} disabled={!busy && (!name.trim() || name.trim() === device.name)} onClick={() => void submit()}>
+                {tr("Rename")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </DialogOverlay>
+      </DialogPortal>
+    </Dialog>
+  );
+}
+
 /** The buttons of the strip under the map. */
-function ActionButtons({ d, actions, onAct }: { d: EnvDevice; actions: EnvAction[]; onAct: (d: EnvDevice, a: EnvAction) => void }) {
+function ActionButtons({ d, actions, onAct }: { d: EnvDevice; actions: EnvUiAction[]; onAct: (d: EnvDevice, a: EnvUiAction) => void }) {
   const tr = useT();
   return (
     <>
@@ -340,6 +500,10 @@ function ActionButtons({ d, actions, onAct }: { d: EnvDevice; actions: EnvAction
           <Button key={a} size="sm" onClick={() => onAct(d, a)}>
             <I.swap /> {tr("Switch to {name}", { name: d.name })}
           </Button>
+        ) : a === "rename" ? (
+          <Button key={a} size="sm" onClick={() => onAct(d, a)}>
+            <I.pencil /> {tr("Rename")}
+          </Button>
         ) : (
           <Button key={a} size="sm" variant="danger" className="env-remove" onClick={() => onAct(d, a)}>
             <I.trash /> {tr("Remove")}
@@ -350,7 +514,7 @@ function ActionButtons({ d, actions, onAct }: { d: EnvDevice; actions: EnvAction
   );
 }
 
-function Detail({ d, actions, sub, onAct }: { d: EnvDevice | null; actions: EnvAction[]; sub: ReactNode; onAct: (d: EnvDevice, a: EnvAction) => void }) {
+function Detail({ d, actions, sub, onAct }: { d: EnvDevice | null; actions: EnvUiAction[]; sub: ReactNode; onAct: (d: EnvDevice, a: EnvUiAction) => void }) {
   const tr = useT();
   return (
     <div aria-live="polite">
@@ -377,12 +541,12 @@ function Detail({ d, actions, sub, onAct }: { d: EnvDevice | null; actions: EnvA
 }
 
 /** The list under the map: one box, a group per kind; a row selects its device on the map and has the same actions. */
-function DeviceList({ devices, sel, onSel, ctx, onAct, subOf }: {
+function DeviceList({ devices, sel, onSel, actionsForUi, onAct, subOf }: {
   devices: EnvDevice[];
   sel: string | null;
   onSel: (id: string) => void;
-  ctx: { admin: boolean; canForget: (id: string) => boolean };
-  onAct: (d: EnvDevice, a: EnvAction) => void;
+  actionsForUi: (d: EnvDevice) => EnvUiAction[];
+  onAct: (d: EnvDevice, a: EnvUiAction) => void;
   subOf: (d: EnvDevice) => ReactNode;
 }) {
   const tr = useT();
@@ -397,7 +561,7 @@ function DeviceList({ devices, sel, onSel, ctx, onAct, subOf }: {
             <div className="mgroup-head env-ghead">{groupLabels[k]}</div>
             {rows.map((d) => {
               const sub = subOf(d);
-              const actions = actionsFor(d, ctx);
+              const actions = actionsForUi(d);
               return (
                 <div
                   key={d.id}
@@ -441,7 +605,7 @@ function DeviceList({ devices, sel, onSel, ctx, onAct, subOf }: {
 }
 
 /** A row's ⋯ menu: the strip's actions; Remove asks first in a dialog. */
-function RowActions({ d, actions, onAct }: { d: EnvDevice; actions: EnvAction[]; onAct: (d: EnvDevice, a: EnvAction) => void }) {
+function RowActions({ d, actions, onAct }: { d: EnvDevice; actions: EnvUiAction[]; onAct: (d: EnvDevice, a: EnvUiAction) => void }) {
   const tr = useT();
   return (
     <DropdownMenu>
@@ -462,6 +626,11 @@ function RowActions({ d, actions, onAct }: { d: EnvDevice; actions: EnvAction[];
             <DropdownMenuItem key={a} onSelect={() => onAct(d, a)}>
               <I.swap />
               {tr("Switch to {name}", { name: d.name })}
+            </DropdownMenuItem>
+          ) : a === "rename" ? (
+            <DropdownMenuItem key={a} onSelect={() => onAct(d, a)}>
+              <I.pencil />
+              {tr("Rename")}
             </DropdownMenuItem>
           ) : (
             <span key={a} className="contents">

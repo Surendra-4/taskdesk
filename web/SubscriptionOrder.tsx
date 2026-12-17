@@ -127,9 +127,13 @@ export function useSubscriptionOrder({ providers, claudeReady, rev, claudeRoom, 
   const reorder = (ids: string[]) =>
     ids.join() !== ready.join() &&
     save({ ...fb, order: [...ids, ...subs.filter((x) => !ids.includes(x))] }, tr("Changed the order of your providers"));
+  /** Save a flat global order of individual accounts and providers (`claude:<id>`, `codex-2`, `openrouter`, …). */
+  const reorderFlat = (ids: string[]) =>
+    ids.join() !== fb.order.join() &&
+    save({ ...fb, order: ids }, tr("Changed the order of your providers"));
   const move = (id: string, delta: number) => reorder(moveInOrder(ready, id, delta));
-  const modeOf = (id: string): SwitchMode => modes[id] ?? "auto";
-  /** Switch one provider between "switch automatically" and "ask first" (the person's own setting; the order stays). */
+  const modeOf = (id: string, fallbackId?: string): SwitchMode => modes[id] ?? (fallbackId ? modes[fallbackId] : undefined) ?? "auto";
+  /** Switch one provider or account between "switch automatically" and "ask first" (the person's own setting; the order stays). */
   const setMode = (id: string, mode: SwitchMode) => {
     if (modeOf(id) === mode) return;
     const was = modes;
@@ -147,7 +151,7 @@ export function useSubscriptionOrder({ providers, claudeReady, rev, claudeRoom, 
   const toggle = () => ready.length > 1 && pick(fb.by === "order" ? "room" : "order");
   const auto = fb.by === "room";
   const shown = auto ? byRoom(ready, roomFor) : ready;
-  return { fb, auto, ready, shown, pick, reorder, move, toggle, roomFor, modeOf, setMode };
+  return { fb, auto, ready, shown, pick, reorder, reorderFlat, move, toggle, roomFor, modeOf, setMode };
 }
 
 /** "Your order" / "Most room left": which subscription Automatic takes next. */

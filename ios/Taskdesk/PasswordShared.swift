@@ -184,6 +184,7 @@ enum PwShared {
     static func keyBlob() -> Data? { get("key") }
 
     static func clear() {
+        // "server": an older build's record of where the extension sent saves itself.
         for a in ["page", "key", "pending", "server", "users", "pagesid"] { if let q = query(a) { SecItemDelete(q as CFDictionary) } }
         ASCredentialIdentityStore.shared.removeAllCredentialIdentities { _, _ in }
     }
@@ -234,8 +235,8 @@ enum PwShared {
     // Saving logins from other apps (the extension's save, docs/passwords.md "Saving from other apps").
 
     /// Saves waiting for the server: bodies of POST /api/vault/passwords/item, every secret field already sealed to
-    /// its vault's key (PwSave.body), so nothing here is in the clear. The app sends them when it opens; the extension
-    /// sends at once when it can reach the server itself.
+    /// its vault's key (PwSave.body), so nothing here is in the clear. The app sends them when it opens (the server is
+    /// reached only through the app's node on the Taskdesk network, so the extension never sends one itself).
     static func pending() -> [[String: Any]] {
         get("pending").flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] } ?? []
     }
@@ -244,16 +245,6 @@ enum PwShared {
         if all.isEmpty { if let q = query("pending") { SecItemDelete(q as CFDictionary) }; return }
         if let d = try? JSONSerialization.data(withJSONObject: all) { put("pending", d) }
     }
-
-    /// Where the extension sends a save itself: a server reached straight over Tailscale (the app's own pairing). A
-    /// server on the Taskdesk network goes only through the app's node, so its saves wait for the app.
-    /// `sid`: its saved-server id, so the extension sends it only the saves made for it (nil: an older build's record).
-    struct Server: Codable { var base: String; var token: String; var sid: String? = nil }
-    static func setServer(_ s: Server?) {
-        guard let s, let d = try? JSONEncoder().encode(s) else { if let q = query("server") { SecItemDelete(q as CFDictionary) }; return }
-        put("server", d)
-    }
-    static func server() -> Server? { get("server").flatMap { try? JSONDecoder().decode(Server.self, from: $0) } }
 
     /// Sends the waiting saves in order. `send` throws `PwSave.Offline` when the server cannot be reached: the rest
     /// waits. Any other refusal drops that save (it would be refused again). Returns how many went.
@@ -383,20 +374,6 @@ enum PwSave {
         if !u.isEmpty { fields["username"] = try seal("username", u) }
         let t = title.trimmingCharacters(in: .whitespaces)
         return ["vault": v.slug, "id": id, "kind": "login", "title": t.isEmpty ? (url.map(PwShared.hostOf) ?? u) : t, "urls": url.map { [$0] } ?? [], "fields": fields]
-    }
-
-    /// Sends one save straight to the server (the extension, a Tailscale pairing). Throws Offline when unreachable.
-    static func sendDirect(_ body: [String: Any], to server: PwShared.Server) async throws {
-        guard let url = URL(string: "/api/vault/passwords/item", relativeTo: URL(string: server.base)) else { throw Offline() }
-        var r = URLRequest(url: url, timeoutInterval: 8)
-        r.httpMethod = "POST"
-        r.setValue("Bearer \(server.token)", forHTTPHeaderField: "Authorization")
-        r.setValue("application/json", forHTTPHeaderField: "content-type")
-        r.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let resp: URLResponse
-        do { (_, resp) = try await URLSession.shared.data(for: r) } catch { throw Offline() }
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200 ..< 300).contains(code) else { throw NSError(domain: "Taskdesk", code: code) }
     }
 }
 

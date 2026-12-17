@@ -12,13 +12,14 @@ const SCRIPTS = String.raw`(?:pnpm|npm|yarn|bun)(?:\s+-[-\w=]+)*\s+(?:run\s+|-w\
 const HEAVY = new RegExp(String.raw`(?:^|[\s;&|(\`/]|\bnpx\s+|\bexec\s+)(?:${TOOLS}|${SCRIPTS})(?=\s|$|[;&|)\`])`, 'm');
 const LIGHT = /(?:^|\s)(?:--version|-v|--help|-h|--init|--showConfig|--watch|watch|\S+:watch)(?=\s|$)/;
 
-/** Is this Bash command one of the heavy ones? */
+/** Is this Bash command one of the heavy ones? Each command of a line counts on its own: a `-v` of the grep after a
+ *  pipe or a `cat` before `;` does not make `pnpm typecheck 2>&1 | grep -v x` or `cat a; pnpm build` light. */
 export function isHeavy(command) {
-  const cmd = command.replace(/(['"]).*?\1/gs, ' ');
-  if (!HEAVY.test(cmd)) return false;
-  if (/^\s*(?:echo|printf|cat|grep|rg|git\s+(?:log|show|diff|grep|commit))\b/.test(cmd)) return false;
   if (/(?:^|[\s/])heavy-slot\b/.test(command)) return false;
-  return !LIGHT.test(cmd);
+  const cmd = command.replace(/(['"]).*?\1/gs, ' ');
+  return cmd
+    .split(/[;&|\n]+/)
+    .some((part) => HEAVY.test(part) && !/^\s*(?:echo|printf|cat|grep|rg|git\s+(?:log|show|diff|grep|commit))\b/.test(part) && !LIGHT.test(part));
 }
 
 // `git commit` and `git push` run the repo's pre-commit / pre-push hook, and those often run the type check and the

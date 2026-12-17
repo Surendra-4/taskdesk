@@ -70,6 +70,10 @@ function midnight(y: number, m: number, d: number, tz: string): number {
   const guess = Date.UTC(y, m - 1, d);
   let t = guess - zoneOffset(guess, tz);
   t = guess - zoneOffset(t, tz);
+  // Where the clocks jump at midnight (Chile, Cuba, the Azores) that day has no 00:00: it starts at the jump, so step
+  // forward from the hour before to the first instant that shows the day.
+  const day = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  for (let i = 0; i < 16 && dayOf(t, tz) < day; i++) t += 15 * 60_000;
   return t;
 }
 
@@ -133,12 +137,13 @@ export function urlsIn(text: string | undefined): string[] {
 }
 
 /** The meeting link of an event: Google Meet's own, a conference add-on's video link, then a Meet, Zoom, Teams or
- *  Webex link in the location or the description. Only https; none: undefined. */
+ *  Webex link in the location or the description (trailing punctuation cut, `urlsIn`). Only https; none: undefined. */
 export function joinLink(e: Pick<RawEvent, "hangoutLink" | "video" | "location" | "urls">): Join | undefined {
   const ok = (u: unknown): u is string => typeof u === "string" && /^https:\/\//i.test(u) && u.length < 2000;
   if (ok(e.hangoutLink)) return { url: e.hangoutLink, kind: joinKind(e.hangoutLink) ?? "meet" };
   for (const v of e.video ?? []) if (ok(v)) return { url: v, kind: joinKind(v) ?? "other" };
-  for (const u of [...urlsIn(e.location), ...(e.urls ?? [])]) if (ok(u) && joinKind(u)) return { url: u, kind: joinKind(u)! };
+  // The description's links come as they stand in its text, so the full stop or comma of a sentence is cut here too.
+  for (const u of [...urlsIn(e.location), ...(e.urls ?? []).flatMap((x) => urlsIn(x))]) if (ok(u) && joinKind(u)) return { url: u, kind: joinKind(u)! };
   return undefined;
 }
 
@@ -184,14 +189,20 @@ export const onDay = (e: Pick<CalEvent, "start" | "end">, [from, to]: [number, n
 /** Every account's events of one day, merged: all-day first, then by start, then by end, then by title. The same
  *  meeting in two of the person's calendars (an invite to both accounts) shows once, under the first account. */
 export function mergeAgenda(lists: CalEvent[][], range: [number, number]): CalEvent[] {
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
   const out: CalEvent[] = [];
-  for (const e of lists.flat()) {
-    if (!onDay(e, range)) continue;
-    const key = `${e.allDay ? "d" : "t"}|${e.start}|${e.end}|${e.title.toLowerCase()}|${e.join?.url ?? ""}`;
-    if (e.title && seen.has(key)) continue;
-    seen.add(key);
-    out.push(e);
+  for (const list of lists) {
+    // Keep each account's distinct events; a copy in another account can only hide one occurrence.
+    const counts = new Map<string, number>();
+    for (const e of list) {
+      if (!onDay(e, range)) continue;
+      const key = `${e.allDay ? "d" : "t"}|${e.start}|${e.end}|${e.title.toLowerCase()}|${e.join?.url ?? ""}`;
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      if (e.title && count <= (seen.get(key) ?? 0)) continue;
+      seen.set(key, count);
+      out.push(e);
+    }
   }
   return out.sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.start - b.start || a.end - b.end || a.title.localeCompare(b.title));
 }

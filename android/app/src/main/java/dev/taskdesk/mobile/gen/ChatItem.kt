@@ -270,6 +270,10 @@ data class UserMessageItem(
     val endedAt: Double? = null,
     /** Stays visible when its finished turn folds (set by the server). */
     val keep: Boolean? = null,
+    /** First line of the prompt when the displayed system note uses a shorter label. */
+    val detail: String? = null,
+    /** Optional short translation key for the collapsed row. */
+    val summaryKey: String? = null,
     val text: String = "",
     val origin: Origin? = null,
     /** Sent while the agent works and not read yet. */
@@ -694,6 +698,8 @@ data class NoticeItem(
     val endedAt: Double? = null,
     /** Stays visible when its finished turn folds (set by the server). */
     val keep: Boolean? = null,
+    /** Optional short translation key for the collapsed row. */
+    val summaryKey: String? = null,
     val tone: Tone = Tone.UNKNOWN,
     /** The text as Taskdesk wrote it (English); the line to show is labelKey. */
     val text: String = "",
@@ -728,6 +734,8 @@ data class ErrorItem(
     val endedAt: Double? = null,
     /** Stays visible when its finished turn folds (set by the server). */
     val keep: Boolean? = null,
+    /** Optional short translation key for the collapsed row. */
+    val summaryKey: String? = null,
     val text: String = "",
     /** What failed, as a short code (limit, auth, network, …), when known. */
     val failure: String? = null,
@@ -796,6 +804,8 @@ data class ActivityItem(
     val endedAt: Double? = null,
     /** Stays visible when its finished turn folds (set by the server). */
     val keep: Boolean? = null,
+    /** Optional short translation key for the collapsed row. */
+    val summaryKey: String? = null,
     val text: String = "",
     val ref: TaskRef? = null,
     val who: String? = null,

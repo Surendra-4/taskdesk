@@ -63,15 +63,14 @@ readline.createInterface({ input: process.stdin }).on('line', l => {
 `,
 )
 
-test('only loopback and Tailscale (100.64/10) addresses are listened on', () => {
-  const ifaces = {
-    lo: [{ family: 'IPv4', address: '127.0.0.1' }],
-    eno1: [{ family: 'IPv4', address: '203.0.113.10' }, { family: 'IPv6', address: '2001:db8::1' }],
-    tailscale0: [{ family: 'IPv4', address: '100.64.0.34' }],
-    docker0: [{ family: 'IPv4', address: '172.20.0.1' }],
-    odd: [{ family: 'IPv4', address: '100.128.0.1' }, { family: 'IPv4', address: '100.63.0.1' }], // private-scan: allow range boundaries
+test('without hosts the gateway listens on loopback only (a computer comes in over the Taskdesk network)', async () => {
+  const g = gw.serve({ port: 0, single: { name: 'alice', dir: own({}) }, log: () => {} })
+  try {
+    await listening(g.servers[0])
+    assert.deepEqual(g.servers.map(x => x.address().address), ['127.0.0.1'])
+  } finally {
+    await g.close()
   }
-  assert.deepEqual(gw.tailnetAddresses(ifaces), ['100.64.0.34'])
 })
 
 test('validPerson: a lowercase name of up to 40 characters', () => {
@@ -894,7 +893,7 @@ test('a connector at "Asks you": not listed; without an approval only its tool l
   }
 })
 
-test('forged approval headers from a non-loopback address (e.g. Tailscale) are ignored for "Asks you" and protected connectors', async () => {
+test('forged approval headers from a non-loopback address (e.g. another machine) are ignored for "Asks you" and protected connectors', async () => {
   const { Readable } = await import('node:stream')
   const { g } = await start(
     {
@@ -941,13 +940,13 @@ test('forged approval headers from a non-loopback address (e.g. Tailscale) are i
       'x-taskdesk-grant-expires': String(Date.now() + 60_000),
     }
     const call = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'echo', arguments: { text: 'hi' } } }
-    // From a Tailscale peer: forged approval headers must be ignored for "Asks you" connectors.
+    // From another machine: forged approval headers must be ignored for "Asks you" connectors.
     const asksRemote = await invoke('100.64.0.5', '/u/alice/mcp/asks', call, forged)
     assert.match(asksRemote.json.error?.message ?? '', /asks you first/)
-    // From a Tailscale peer: forged approval headers must also be ignored for protected connectors.
+    // From another machine: forged approval headers must also be ignored for protected connectors.
     const privRemote = await invoke('100.64.0.5', '/u/alice/mcp/priv', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'peek', arguments: {} } }, forged)
     assert.match(privRemote.json.error?.message ?? '', /asks you first/)
-    // From a Tailscale peer: /grant endpoint still returns 403.
+    // From another machine: /grant endpoint still returns 403.
     const grantRemote = await invoke('100.64.0.5', '/u/alice/grant', { id: 'grant_forged01' })
     assert.equal(grantRemote.status, 403)
     // From loopback: the same approval headers work on "Asks you".

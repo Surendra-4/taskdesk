@@ -93,6 +93,17 @@ test('slackView read: a channel thread with names, avatars, files, reactions, cu
   assert.ok(!again.asked.some(a => a.endsWith('users.info') || a.endsWith('emoji.list')))
 })
 
+test('viewMessage: an attachment color named good, warning or danger shows like in Slack; a hex color stays', () => {
+  const color = c => v.viewMessage({ ts: '1700000000.000100', text: '', attachments: [{ color: c, text: 'x' }] }, 'U1').attachments[0].color
+  assert.equal(color('good'), '#2eb886')
+  assert.equal(color('warning'), '#daa038')
+  assert.equal(color('danger'), '#a30200')
+  assert.equal(color('36a64f'), '#36a64f')
+  assert.equal(color('#36a64f'), '#36a64f')
+  assert.equal(color('purple'), undefined)
+  assert.equal(color('constructor'), undefined)
+})
+
 test('slackView: not a Slack connector, a bad conversation id, a Slack error', async () => {
   const { fetcher } = fakeSlack()
   assert.deepEqual(await runSync({ slack: { op: 'read', connector: 'google-x', ext: 'C1' } }, { fetcher, dir }), { ok: false, unsupported: true })

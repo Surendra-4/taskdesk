@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { until } from './testuntil.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-bothandover-'));
 const data = path.join(dir, 'data');
@@ -305,6 +306,47 @@ test('a regular task can be handed to any person with a recipient-only offer car
   assert.ok(moved.workflow!.jobs[0].paused, 'scheduled jobs pause for the new owner to review');
 });
 
+test('the side chats of a task go along with it', async () => {
+  const cwd = path.join(dir, 'home', 'td-ann', 'Source');
+  const main = store.createTask({ prompt: 'plan the release', cwd, model: 'opus', owner: 'ann' });
+  const side = (owner: string, extra: Partial<Parameters<typeof store.updateTask>[1]> = {}) => {
+    const s = store.createTask({ prompt: 'side', cwd, model: 'opus', owner, sideOf: main.id });
+    store.updateTask(s.id, { sessionId: 's', accountPin: 'acc1', status: 'input', ...extra });
+    return s.id;
+  };
+  const open = side('ann');
+  const busy = side('ann', { busy: true });
+  const archived = side('ann', { status: 'archived' });
+  const cids = side('cid');
+  assert.equal((await offerTask(ctx('ann'), main.id, 'bob')).status, 200);
+  assert.equal((await pick(ctx('bob'), main.id, openCards(main.id)[0].id, 'takeover-yes')).status, 200);
+  const now = store.getTask(open)!;
+  assert.equal(now.owner, 'bob', 'it would go on with the old owner’s accounts in their folder');
+  assert.equal(now.cwd, path.join(dir, 'home', 'td-bob', 'Source'));
+  assert.equal(now.sessionId, null);
+  assert.equal(now.accountPin, null);
+  assert.equal(now.sideOf, main.id);
+  assert.equal(store.getTask(archived)!.owner, 'bob');
+  assert.equal(store.getTask(archived)!.status, 'archived', 'a closed side chat stays closed');
+  assert.equal(store.getTask(cids)!.owner, 'cid', 'another person’s stays theirs');
+  assert.equal(store.getTask(busy)!.owner, 'ann', 'it works: it moves when its turn ends');
+  store.updateTask(busy, { busy: false });
+  const { afterTurnHandover } = await import('./handover.ts');
+  afterTurnHandover(busy);
+  assert.equal(store.getTask(busy)!.owner, 'bob');
+});
+
+test('a Bot’s side chats, and those of the tasks it started, go along', async () => {
+  const t = bot();
+  const cwd = path.join(dir, 'home', 'td-ann', 'Source');
+  const child = store.createTask({ prompt: 'child', cwd, model: 'opus', owner: 'ann', createdBy: { kind: 'agent', taskId: t.id } });
+  const sides = [t, child].map((m) => store.createTask({ prompt: 'side', cwd, model: 'opus', owner: 'ann', sideOf: m.id, createdBy: { kind: 'person', person: 'ann' } }));
+  assert.equal((await offer(ctx('ann'), t.id, 'bob')).status, 200);
+  const r = await take(ctx('bob'), t.id);
+  assert.equal((r.body as { tasks: number }).tasks, 1, 'a side chat is no task of its own');
+  for (const s of sides) assert.equal(store.getTask(s.id)!.owner, 'bob');
+});
+
 test('the owner can revoke a regular-task handover offer', async () => {
   const t = store.createTask({ prompt: 'shared work', cwd: dir, model: 'opus', owner: 'ann' });
   assert.equal((await offerTask(ctx('ann'), t.id, 'bob')).status, 200);
@@ -414,6 +456,25 @@ test('the recipient’s own agent may take an offer for them; the moved task run
   assert.equal(now.remindAt, null);
 });
 
+test('a resume note emitted by an archive undo keeps the recipient’s turn for the takeover', async () => {
+  const t = store.createTask({ prompt: 'check the release', cwd: path.join(dir, 'home', 'td-ann', 'Source'), model: 'opus', owner: 'ann' });
+  assert.equal((await offerTask(ctx('ann'), t.id, 'bob')).status, 200);
+  const bobs = store.createTask({ prompt: 'take it', cwd: dir, model: 'opus', owner: 'bob' });
+  store.addEvent(bobs.id, { kind: 'user', text: 'take Ann’s task', by: 'person', person: 'bob', mode: 'continue' });
+  store.updateTask(bobs.id, { status: 'archived' });
+  const restored = await callApi(ctx('bob'), 'POST', `/api/tasks/${bobs.id}/restore`, { status: 'input', pending: 'reply', resume: true });
+  assert.equal(restored.status, 200);
+  const note = await until('archive-undo resume note', () =>
+    store.getEvents(bobs.id).find((e) => e.kind === 'user' && e.by === 'system' && /archived this chat by mistake/.test(e.text)),
+  );
+  assert.ok(note.kind === 'user' && note.resume === true);
+  // An automatic place-move continuation by the orchestrator also leaves the person's message as the turn's start.
+  store.addEvent(bobs.id, { kind: 'user', text: 'You are now on another computer. Continue the task where you stopped.', by: 'orchestrator', mode: 'continue', resume: true });
+  const r = await take(agentOf('bob', bobs.id), t.id);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(store.getTask(t.id)!.owner, 'bob');
+});
+
 test('the recipient may bring an offered task back from Archive and Reminders; others may not', async () => {
   const t = store.createTask({ prompt: 'later', cwd: dir, model: 'opus', owner: 'ann' });
   store.updateTask(t.id, { status: 'archived' });
@@ -480,4 +541,78 @@ test('a reminder’s follow-up ends with a handover; a follow-up names who set i
   fireReminders(until, (async (...a: unknown[]) => void sent.push(a)) as never);
   assert.equal(sent.length, 1);
   assert.match(String(sent[0][1]), /^\[The reminder Bob set on this chat is due\.\]\nCheck again/);
+});
+
+test('a task waiting for the old owner’s computer stops for the new owner (#3722)', async () => {
+  const t = store.createTask({ prompt: 'Draft a release', cwd: dir, model: 'opus', owner: 'ann' });
+  store.updateTask(t.id, { status: 'working', macWait: Date.now(), busy: false });
+  assert.equal((await offerTask(ctx('ann'), t.id, 'bob')).status, 200);
+  assert.equal((await take(ctx('bob'), t.id)).status, 200);
+  const moved = store.getTask(t.id)!;
+  assert.deepEqual([moved.owner, moved.macWait, moved.status, moved.pending], ['bob', null, 'input', 'stopped']);
+});
+
+test('handover routeQuestions: owner moves questions to new owner; keep preserves prior routing', async () => {
+  // 1) notify: 'team' + routeQuestions: 'owner' -> moves questions exclusively to the new owner (bob).
+  const t1 = bot();
+  assert.equal((await callApi(ctx('ann'), 'POST', `/api/tasks/${t1.id}/bot`, { team: ['bob', 'cid'], notify: 'team' })).status, 200);
+  assert.equal((await callApi(ctx('ann'), 'POST', `/api/tasks/${t1.id}/bot`, { owner: 'bob', routeQuestions: 'owner' })).status, 200);
+  assert.equal((await take(ctx('bob'), t1.id)).status, 200);
+  const moved1 = store.getTask(t1.id)!;
+  assert.equal(moved1.owner, 'bob');
+  assert.equal(moved1.bot!.notify, undefined);
+  assert.equal(moved1.bot!.manager, undefined);
+  assert.equal(needsPerson(moved1, 'bob'), true);
+  assert.equal(needsPerson(moved1, 'cid'), false);
+
+  // 2) default owner routing (ann) + routeQuestions: 'keep' -> keeps ann on team as manager so ann still gets questions.
+  const t2 = bot();
+  assert.equal((await callApi(ctx('ann'), 'POST', `/api/tasks/${t2.id}/bot`, { team: ['bob'], manager: null, notify: 'manager' })).status, 200);
+  assert.equal((await callApi(ctx('ann'), 'POST', `/api/tasks/${t2.id}/bot`, { owner: 'bob', routeQuestions: 'keep' })).status, 200);
+  assert.equal((await take(ctx('bob'), t2.id)).status, 200);
+  const moved2 = store.getTask(t2.id)!;
+  assert.equal(moved2.owner, 'bob');
+  assert.equal(moved2.bot!.manager, 'ann');
+  assert.deepEqual(moved2.bot!.team, ['ann']);
+  assert.equal(needsPerson(moved2, 'ann'), true);
+  assert.equal(needsPerson(moved2, 'bob'), false);
+});
+
+test('changing a Bot’s team or manager updates the followers of the tasks it already started (#3211)', async () => {
+  const t = bot();
+  const child = store.createTask({ prompt: 'c', cwd: t.cwd, model: 'opus', owner: 'ann', createdBy: { kind: 'agent', taskId: t.id } });
+  const grandchild = store.createTask({ prompt: 'g', cwd: t.cwd, model: 'opus', owner: 'ann', createdBy: { kind: 'agent', taskId: child.id } });
+  try {
+    assert.deepEqual(child.followers, ['bob']);
+    assert.deepEqual(grandchild.followers, ['bob']);
+    assert.equal(needsPerson(child, 'bob'), true);
+
+    // Bob leaves, cid joins as manager and on the team.
+    let r = await callApi(ctx('ann'), 'POST', `/api/tasks/${t.id}/bot`, { team: ['cid'], manager: 'cid' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(store.getTask(child.id)!.followers, ['cid']);
+    assert.deepEqual(store.getTask(grandchild.id)!.followers, ['cid']);
+    assert.equal(needsPerson(store.getTask(child.id)!, 'bob'), false);
+    assert.equal(needsPerson(store.getTask(child.id)!, 'cid'), true);
+
+    // The manager changes back to bob while cid stays on the team.
+    r = await callApi(ctx('ann'), 'POST', `/api/tasks/${t.id}/bot`, { team: ['cid', 'bob'], manager: 'bob' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(store.getTask(child.id)!.followers, ['bob', 'cid']);
+    assert.deepEqual(store.getTask(grandchild.id)!.followers, ['bob', 'cid']);
+
+    // The manager is removed (back to the owner managing): only the team stays.
+    r = await callApi(ctx('ann'), 'POST', `/api/tasks/${t.id}/bot`, { team: ['cid'], manager: 'ann' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(store.getTask(child.id)!.followers, ['cid']);
+    assert.deepEqual(store.getTask(grandchild.id)!.followers, ['cid']);
+
+    // The Bot ends: the tasks it started follow no one from it any more.
+    r = await callApi(ctx('ann'), 'POST', `/api/tasks/${t.id}/bot`, { off: true });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(store.getTask(child.id)!.followers, undefined);
+    assert.equal(store.getTask(grandchild.id)!.followers, undefined);
+  } finally {
+    for (const id of [grandchild.id, child.id, t.id]) store.deleteTask(id);
+  }
 });

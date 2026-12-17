@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The weekly review of site reports (docs/hard-sites.md): reads the counts of the site-reports Worker and Taskdesk's
-// list (server/hardsites.json) and says which sites to propose, which to watch and which the home IP does not help.
+// list (server/hardsites.json) and says which sites to propose, which to watch and which the residential IP does not help.
 // A maintainer (or the maintainer Bot) turns the proposals into one PR that edits hardsites.json; a person approves
 // each site by merging it. Nothing here changes the list.
 //
@@ -13,7 +13,7 @@ export const DEFAULT_TALLY_URL = 'https://site-reports.taskdesk.dev/v1/tally';
 
 /**
  * Sorts the tally against the list (pure). `min`: different servers that must have reported a site before it is
- * proposed. A site counts only through reports from outside the home IP (a block through it says the home IP does not
+ * proposed. A site counts only through reports from outside the residential IP (a block through it says the residential IP does not
  * help, not that the site blocks servers).
  */
 export function review(sites, list, min = 3) {
@@ -38,15 +38,15 @@ const hows = (h) => Object.entries(h).sort((a, b) => b[1] - a[1]).map(([k, n]) =
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 export function markdown(r, min) {
-  const line = (s) => `- **${s.site}**: ${s.servers} servers (${s.homeServers} through a home IP), ${hows(s.hows)}, ${day(s.first)} to ${day(s.last)}`;
+  const line = (s) => `- **${s.site}**: ${s.servers} servers (${s.homeServers} through a residential IP), ${hows(s.hows)}, ${day(s.first)} to ${day(s.last)}`;
   return [
-    `## Propose (${min}+ servers outside a home IP)`,
+    `## Propose (${min}+ servers outside a residential IP)`,
     ...(r.propose.length ? r.propose.map(line) : ['- none']),
     '',
     '## Watch (fewer servers)',
     ...(r.watch.length ? r.watch.map(line) : ['- none']),
     '',
-    '## Listed, but the home IP does not help',
+    '## Listed, but the residential IP does not help',
     ...(r.homeFails.length ? r.homeFails.map(line) : ['- none']),
   ].join('\n');
 }

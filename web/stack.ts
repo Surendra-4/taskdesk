@@ -7,6 +7,9 @@ export type StackEv = Extract<ChatEvent, { kind: 'stack' }>;
 
 /** The option of a pick without an option (server/stack.ts SKIP): Skip, or the person's instructions alone. */
 export const SKIP = -1;
+/** Grace window before queued picks go to the agent (matches server/stack.ts GRACE_MS / BUNDLE_MAX_MS). */
+export const GRACE_MS = 5_000;
+export const BUNDLE_MAX_MS = 15_000;
 
 /** A card that waits for the person: open, or brought back by the agent. */
 export const waitingCard = (c: Pick<StackCard, 'state'>) => c.state === 'open' || c.state === 'back';
@@ -20,6 +23,63 @@ export function openStackOf(events: ChatEvent[]): StackEv | null {
     if (e.kind === 'stack' && !e.hidden && !e.closed && e.cards.some(waitingCard)) return e;
   }
   return null;
+}
+
+/** A stack whose cards are all decided yet still in flight (queued in grace, sent, or running) and not superseded by a
+ *  newer done card: stays in the dock as a live progress monitor until every card finishes or the person closes it. */
+export function monitorStackOf(events: ChatEvent[]): StackEv | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.hidden) continue;
+    if (e.kind === 'done') return null;
+    if (e.kind === 'stack' && !e.closed) {
+      if (e.cards.some(waitingCard)) return null;
+      if (e.cards.some((c) => c.state === 'decided' || c.state === 'running')) return e;
+    }
+  }
+  return null;
+}
+
+/** Decided cards still inside the 5 s grace window (not yet handed to the agent). */
+export const unsentCards = (cards: StackCard[]): StackCard[] =>
+  cards.filter((c) => c.state === 'decided' && !!c.decision && !c.decision.sent);
+
+/** When queued picks flush to the agent (matches server/stack.ts `flushAt`), or null when none wait in grace. */
+export function graceDueAt(cards: StackCard[]): number | null {
+  const times = unsentCards(cards)
+    .map((c) => c.decision?.at)
+    .filter((t): t is number => typeof t === 'number' && Number.isFinite(t));
+  if (!times.length) return null;
+  return Math.min(Math.max(...times) + GRACE_MS, Math.min(...times) + BUNDLE_MAX_MS);
+}
+
+/** Remaining whole seconds for the grace countdown bar (clamped to 0..BUNDLE_MAX_MS/1000). */
+export function graceCountdownSec(dueAt: number | null, now: number): number {
+  if (dueAt === null) return 0;
+  const rem = Math.min(BUNDLE_MAX_MS, Math.max(0, dueAt - now));
+  return Math.ceil(rem / 1000);
+}
+
+/** Overview & live-monitor filter buckets. */
+export type StackFilter = 'all' | 'open' | 'active' | 'done';
+
+export function filterStackCards(cards: StackCard[], filter: StackFilter, allowWithdrawn = false): StackCard[] {
+  const base = allowWithdrawn ? cards : cards.filter((c) => c.state !== 'withdrawn');
+  if (filter === 'all') return base;
+  if (filter === 'open') return base.filter(waitingCard);
+  if (filter === 'active') return base.filter((c) => c.state === 'decided' || c.state === 'running');
+  return base.filter((c) => c.state === 'done' || c.state === 'failed');
+}
+
+export type FilterCounts = { all: number; open: number; active: number; done: number };
+export function filterCountsOf(cards: StackCard[], allowWithdrawn = false): FilterCounts {
+  const base = allowWithdrawn ? cards : cards.filter((c) => c.state !== 'withdrawn');
+  return {
+    all: base.length,
+    open: base.filter(waitingCard).length,
+    active: base.filter((c) => c.state === 'decided' || c.state === 'running').length,
+    done: base.filter((c) => c.state === 'done' || c.state === 'failed').length,
+  };
 }
 
 /** A card with a question of the person the agent has not answered yet (server/cardqa.ts): it waits at the end of the
@@ -122,3 +182,80 @@ export function stackLine(s: StackData): string {
 /** Whether Undo (or "Change") is offered on a decided card: while the agent has not started it. Running or done ones
  *  ask the agent instead (the server decides; the button says "Ask to undo"). */
 export const undoKind = (c: StackCard): 'undo' | 'ask' | null => (!c.decision ? null : c.state === 'decided' ? 'undo' : c.state === 'withdrawn' ? null : 'ask');
+
+/** An optimistic local pick held while `stack-pick` is in flight or before the server's update arrives. */
+export type PendingPick = {
+  option: number;
+  label: string;
+  note?: string;
+  skip?: number[];
+  rev: number;
+  at: number;
+};
+
+/** Applies pending local picks onto a stack's cards so a quick next pick or stale poll never bounces back to a card
+ *  whose pick is already in flight. A card the server already decided or whose `rev` moved keeps the server's state. */
+export function applyPendingPicks(cards: StackCard[], pending: Record<string, PendingPick>): StackCard[] {
+  if (!Object.keys(pending).length) return cards;
+  let changed = false;
+  const out = cards.map((c) => {
+    const p = pending[c.id];
+    if (!p || !waitingCard(c) || c.rev !== p.rev) return c;
+    changed = true;
+    return {
+      ...c,
+      state: 'decided' as const,
+      decision: {
+        option: p.option,
+        label: p.label,
+        reply: p.label,
+        ...(p.note ? { note: p.note } : {}),
+        ...(p.skip?.length ? { skip: p.skip } : {}),
+        at: p.at,
+        sent: false,
+      },
+    };
+  });
+  return changed ? out : cards;
+}
+
+/** Drops pending local picks that the server has caught up with (card left waiting, disappeared, or rev changed). */
+export function prunePendingPicks(cards: StackCard[], pending: Record<string, PendingPick>): Record<string, PendingPick> {
+  const keys = Object.keys(pending);
+  if (!keys.length) return pending;
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  let changed = false;
+  const out: Record<string, PendingPick> = {};
+  for (const id of keys) {
+    const p = pending[id];
+    const c = byId.get(id);
+    if (c && waitingCard(c) && c.rev === p.rev) out[id] = p;
+    else changed = true;
+  }
+  return changed ? out : pending;
+}
+
+/** Processing phase of a card for user-facing status: saving (HTTP in flight), queued (grace window, silent undo),
+ *  sent (handed to the agent / processing), running, done, failed, or null (waiting / withdrawn). */
+export type DecisionPhase = 'saving' | 'queued' | 'sent' | 'running' | 'done' | 'failed';
+export function decisionPhase(c: Pick<StackCard, 'id' | 'state' | 'decision'>, inFlight: ReadonlySet<string> = new Set()): DecisionPhase | null {
+  if (inFlight.has(c.id)) return 'saving';
+  if (c.state === 'running' || c.state === 'done' || c.state === 'failed') return c.state;
+  if (c.state === 'decided') return c.decision?.sent ? 'sent' : 'queued';
+  return null;
+}
+
+/** How a client reconciles an HTTP 409 conflict on `stack-pick` given the authoritative server card:
+ *  - 'changed': still waiting (rev bumped by the agent) -> stay on updated card so the person re-reads it
+ *  - 'withdrawn': withdrawn by the agent -> advance calmly
+ *  - 'same': already decided by the same person with the same option -> reconcile silently and advance
+ *  - 'other': decided by someone else or with a different option -> show the decided card calmly */
+export type ConflictKind = 'changed' | 'withdrawn' | 'same' | 'other';
+export function resolvePickConflict(serverCard: Pick<StackCard, 'state' | 'decision'>, attemptedOption: number, actorId?: string | null): ConflictKind {
+  if (serverCard.state === 'withdrawn') return 'withdrawn';
+  if (waitingCard(serverCard)) return 'changed';
+  const d = serverCard.decision;
+  const sameActor = !d?.by || !actorId || d.by === actorId;
+  if (d && sameActor && d.option === attemptedOption) return 'same';
+  return 'other';
+}

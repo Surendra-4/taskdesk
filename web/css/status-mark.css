@@ -1,5 +1,5 @@
 /* StatusMark (web/ui/parts.tsx): the state of a chat, a task, an issue, a Bot, a step or a check in a list. One outline
-   set (web/icons.tsx StatusGlyph), one line weight; 16 px in dense rows, lg 20 px in big rows and the phone layout.
+   set (web/icons.tsx StatusGlyph), one line weight; 16 px in dense rows, lg 20 px in big rows. Phone chat icons use the shared size below.
    Colours: asks you info, failed danger, an approval ink, working and connected live; everything else muted ink.
    It replaced .rmark's own colours, Issues' StatusIcon, .step-mark's filled check, .work-dot, .sc-mark and
    .tour-check-mark's letters. */
@@ -24,6 +24,7 @@
 .srow > .row-mark,
 .srow > .side-bot-group-icon { width: 28px; height: 20px; }
 .side-bot-group-icon { flex: none; display: grid; place-items: center; color: var(--ink-faint); }
-.phone .row-mark > svg, .phone .side-bot-group-icon svg { width: 20px; height: 20px; }
-.phone .srow > .row-mark,
-.phone .srow > .side-bot-group-icon { width: 28px; height: 20px; }
+.phone .row-mark, .phone .row-mark > svg,
+.phone .srow > .side-bot-group-icon, .phone .side-bot-group-icon svg {
+  width: var(--phone-chat-icon); height: var(--phone-chat-icon);
+}

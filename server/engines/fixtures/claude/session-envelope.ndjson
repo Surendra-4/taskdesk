@@ -1,0 +1,15 @@
+{"type":"system","subtype":"init","session_id":"sess-claude-envelope","mcp_servers":[]}
+{"type":"system","subtype":"session_title_changed","title":"Canary check","session_id":"sess-claude-envelope"}
+{"type":"command_lifecycle","command_uuid":"cmd-1","state":"started","session_id":"sess-claude-envelope"}
+{"type":"system","subtype":"status","status":null,"session_id":"sess-claude-envelope"}
+{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_1","role":"assistant"}}}
+{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Envelope "}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok."}}}
+{"type":"stream_event","event":{"type":"content_block_stop","index":0}}
+{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"}}}
+{"type":"stream_event","event":{"type":"message_stop"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Envelope ok."}]}}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"},"session_id":"sess-claude-envelope"}
+{"type":"command_lifecycle","command_uuid":"cmd-1","state":"completed","session_id":"sess-claude-envelope"}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.001}

@@ -159,6 +159,13 @@ export function addFieldsFor(target: AddTarget, me: string): { status: IssueStat
   return { status: 'todo', assignee: target.who };
 }
 
+/** The new to-do a column's or section's + sends: all its target sets. A group section's own group goes before the group
+ *  filter (`filter`: a group's id, "all" or "none"), like on the phone apps. */
+export function addBodyFor(title: string, target: AddTarget, me: string, filter: string) {
+  const { startAgent: _, ...fields } = addFieldsFor(target, me);
+  return { title, tidy: true, ...(filter !== 'all' && filter !== 'none' ? { group: filter } : {}), ...fields };
+}
+
 /** The order inside a lane: urgent first by priority (none last), then the manual order (smaller first), newest first. */
 export function byPriority<T extends { priority: number; order?: number; at: number }>(a: T, b: T): number {
   const p = (x: T) => (x.priority === 0 ? 5 : x.priority);
@@ -379,9 +386,9 @@ export function visibleGroupIds(items: (Parameters<typeof recentEnough>[0] & { g
 }
 /** The group chips under the filter (web/issues.cases.json "mineGroups", also run by the phone apps): with several
  *  people Mine offers only the groups with a visible row of mine, so a group only someone else's to-dos use never
- *  shows; Everyone, or alone, every group (null). */
-export function mineGroupIds(items: (Parameters<typeof recentEnough>[0] & { group?: string; assignee: string | null })[], who: Who, me: string, team: boolean, simple: boolean, now: number, windowMs: number): Set<string> | null {
-  return team && who === 'mine' ? visibleGroupIds(items.filter((i) => shownFor(i, who, me, team, simple)), now, windowMs) : null;
+ *  shows; Everyone, or alone, every group (null). `made`: the groups just made with +, still empty. */
+export function mineGroupIds(items: (Parameters<typeof recentEnough>[0] & { group?: string; assignee: string | null })[], who: Who, me: string, team: boolean, simple: boolean, now: number, windowMs: number, made: string[] = []): Set<string> | null {
+  return team && who === 'mine' ? new Set([...made, ...visibleGroupIds(items.filter((i) => shownFor(i, who, me, team, simple)), now, windowMs)]) : null;
 }
 
 /** Display properties: what a row or card shows besides its title (Linear's chips). All on by default. */

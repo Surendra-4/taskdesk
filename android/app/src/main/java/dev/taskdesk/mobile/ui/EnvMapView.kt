@@ -119,7 +119,7 @@ internal fun EnvMapView(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Glyphs.Shield, contentDescription = null, modifier = Modifier.size(14.dp), tint = p.info)
+                        Icon(Glyphs.Shield, contentDescription = null, modifier = Modifier.size(IconSize.inline), tint = p.info)
                         Text(tr("Taskdesk network"), color = p.info, style = MaterialTheme.typography.labelMedium)
                     }
                     for (pill in layout.pills) {
@@ -169,7 +169,7 @@ internal fun EnvMapView(
                                     Modifier.size(32.dp).background(if (device.me) p.ink else p.surfaceStrong, card),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(icon, null, Modifier.size(17.dp), tint = if (device.me) p.onInk else p.inkMuted)
+                                    Icon(icon, null, Modifier.size(IconSize.row), tint = if (device.me) p.onInk else p.inkMuted)
                                 }
                                 EnvDeviceLabel(device, inMap = true, compact = !wide)
                             }
@@ -179,7 +179,7 @@ internal fun EnvMapView(
                                         .size(18.dp).background(p.ink, CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Filled.Check, tr("New chats run here"), Modifier.size(12.dp), tint = p.onInk)
+                                    Icon(Icons.Filled.Check, tr("New chats run here"), Modifier.size(IconSize.inline), tint = p.onInk)
                                 }
                             }
                         }
@@ -210,7 +210,7 @@ internal fun EnvDeviceLabel(device: EnvMap.EnvDevice, inMap: Boolean = false, co
         val sub = if (device.me) device.netName ?: device.name else state
         if (sub != null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             val working = !device.me && device.state == "working"
-            if (inMap && working) Box(Modifier.size(5.dp).background(p.live, CircleShape))
+            if (inMap && working) Dot(DotTone.ok, PartSize.sm)
             Text(sub, color = if (working) p.live else p.inkFaint,
                 style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

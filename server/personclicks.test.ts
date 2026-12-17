@@ -78,6 +78,8 @@ test('a Move card: the agent cannot move the chat to the computer; the person ca
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(store.getTask(t.id)?.place, 'my-mac');
   await settle();
+  const moved = store.getEvents(t.id).find((e) => e.kind === 'user' && e.by === 'system' && /Continue the task where you stopped/.test(e.text));
+  assert.ok(moved && moved.kind === 'user' && moved.resume === true, 'the move continuation is marked as a resume');
 });
 
 test('Use my computer for tasks: the person only', async () => {

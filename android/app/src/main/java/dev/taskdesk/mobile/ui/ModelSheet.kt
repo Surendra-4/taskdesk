@@ -51,7 +51,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.taskdesk.mobile.ModelOptions
 import dev.taskdesk.mobile.ModelRows
 import dev.taskdesk.mobile.SearchMatch
@@ -131,7 +130,7 @@ fun ModelSheet(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RailButton(on = tab == ModelRows.FAV && !searching, label = tr("Favorites"), dim = false, onClick = { q = ""; chosen = ModelRows.FAV }) { on ->
-                Icon(Icons.Filled.Favorite, null, tint = if (on) p.onInk else p.ink, modifier = Modifier.size(20.dp))
+                Icon(Icons.Filled.Favorite, null, tint = if (on) p.onInk else p.ink, modifier = Modifier.size(IconSize.row))
             }
             Box(Modifier.width(1.dp).height(28.dp).background(p.line))
             for (pr in shown) {
@@ -139,9 +138,9 @@ fun ModelSheet(
                 RailButton(on = tab == pr.id && !searching, label = label, dim = pr.ready == false, onClick = { q = ""; chosen = pr.id }) { on ->
                     Box {
                         ProviderLogo(ModelRows.logoKey(pr), 22, if (on) p.onInk else null)
-                        tags[pr.id]?.let { t ->
-                            Text(t, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (on) p.ink else p.onInk, // i18n-ignore: a number
-                                modifier = Modifier.align(Alignment.BottomEnd).offset(6.dp, 5.dp).background(if (on) p.onInk else p.ink, RoundedCornerShape(50)).padding(horizontal = 3.dp))
+                        tags[pr.id]?.toIntOrNull()?.let { n ->
+                            Count(n, if (on) CountTone.neutral else CountTone.strong,
+                                modifier = Modifier.align(Alignment.BottomEnd).offset(6.dp, 5.dp), size = CountSize.compact)
                         }
                     }
                 }
@@ -220,7 +219,7 @@ private const val ROUTE_MODE_ID = "routeMode"
 
 private fun routeModeDescriptor(personMode: String): ModelOptions.Descriptor = ModelOptions.Descriptor(
     id = ROUTE_MODE_ID,
-    label = "Mode", // i18n-ignore: translated where shown
+    label = "Automatic", // i18n-ignore: translated where shown
     type = "select",
     role = "reasoning",
     options = listOf(
@@ -246,20 +245,16 @@ private fun OptionsBar(options: List<ModelOptions.Descriptor>, picks: Map<String
                 val label = tr(d.options.firstOrNull { it.id == v }?.label ?: v)
                 var open by remember { mutableStateOf(false) }
                 Box {
-                    OptionChip(on = false, desc = "${tr(d.label)}: $label", onClick = { open = true }) {
-                        Text(tr(d.label), color = p.inkFaint, style = MaterialTheme.typography.labelLarge)
-                        Text(label, color = p.ink, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
-                        Icon(Icons.Filled.ArrowDropDown, null, tint = p.inkFaint, modifier = Modifier.size(18.dp))
-                    }
+                    ActionChip("${tr(d.label)}: $label", onClick = { open = true }, icon = Icons.Filled.ArrowDropDown)
                     DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = p.surface) {
                         for (o in d.options.filter { it.id !in d.promptInjectedValues.orEmpty() }) DropdownMenuItem(
                             text = {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(tr(o.label), color = p.ink)
-                                    if (o.isDefault == true) Text(if (d.id == ROUTE_MODE_ID) tr("Default") else tr("Recommended"), style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
+                                    if (o.isDefault == true) Badge(if (d.id == ROUTE_MODE_ID) tr("Default") else tr("Recommended"), size = BadgeSize.sm)
                                 }
                             },
-                            trailingIcon = { if (o.id == v) Icon(Icons.Filled.Check, null, tint = p.info, modifier = Modifier.size(18.dp)) },
+                            trailingIcon = { if (o.id == v) Icon(Icons.Filled.Check, null, tint = p.info, modifier = Modifier.size(IconSize.row)) },
                             onClick = { open = false; onSet(d.id, JsonPrimitive(o.id)) },
                         )
                     }
@@ -267,23 +262,10 @@ private fun OptionsBar(options: List<ModelOptions.Descriptor>, picks: Map<String
             } else {
                 val on = ModelOptions.current(d, picks).content == "true"
                 val name = if (d.id == "fastMode") tr("Fast") else tr(d.label)
-                OptionChip(on = on, desc = d.description?.let { "$name, ${tr(it)}" } ?: name, onClick = { onSet(d.id, JsonPrimitive(!on)) }) {
-                    Text(name, color = if (on) p.onInk else p.ink, style = MaterialTheme.typography.labelLarge)
-                }
+                Chip(name, on, onClick = { onSet(d.id, JsonPrimitive(!on)) }, modifier = Modifier.semantics { contentDescription = d.description?.let { "$name, ${tr(it)}" } ?: name })
             }
         }
     }
-}
-
-@Composable
-private fun OptionChip(on: Boolean, desc: String, onClick: () -> Unit, content: @Composable () -> Unit) {
-    val p = LocalPalette.current
-    Row(
-        Modifier.height(36.dp).background(if (on) p.ink else p.surfaceStrong.copy(alpha = 0.5f), RoundedCornerShape(50)).clickable(onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = desc; selected = on }.padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) { content() }
 }
 
 @Composable
@@ -336,7 +318,7 @@ private fun ModelLine(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (isAuto) Icon(Icons.Filled.Refresh, null, tint = p.ink, modifier = Modifier.size(20.dp))
+        if (isAuto) Icon(Icons.Filled.Refresh, null, tint = p.ink, modifier = Modifier.size(IconSize.row))
         else ProviderLogo(logoOf(r.provider), 20)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -346,10 +328,10 @@ private fun ModelLine(
             }
             if (sub != null) Text(highlighted(sub, query, hitColor), style = MaterialTheme.typography.labelSmall, color = p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (sel) Icon(Icons.Filled.Check, null, tint = p.info, modifier = Modifier.size(20.dp))
+        if (sel) Icon(Icons.Filled.Check, null, tint = p.info, modifier = Modifier.size(IconSize.row))
         if (!isAuto && r.typed != true) IconButton(onClick = { onToggleFavorite(ModelRows.Pick(r.provider, r.id)) }) {
             Icon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (fav) tr("Remove from favorites") else tr("Add to favorites"),
-                tint = if (fav) p.danger else p.inkFaint, modifier = Modifier.size(20.dp))
+                tint = if (fav) p.danger else p.inkFaint, modifier = Modifier.size(IconSize.row))
         } else Spacer(Modifier.width(8.dp))
     }
 }

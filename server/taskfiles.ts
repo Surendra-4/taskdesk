@@ -339,13 +339,18 @@ const SAFE_GIT = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'
 /** The folder's uncommitted changes: the changed files and the diff against HEAD (cut at MAX_DIFF). */
 export async function changesOf(person: RunAsPerson | undefined, cwd: string): Promise<Changes> {
   const git = (args: string[]) => (person ? runPerson(person, 'git', [...SAFE_GIT, ...args], cwd) : gitHere(cwd, [...SAFE_GIT, ...args]));
-  const st = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+  // A task folder below the repository's top: only its changes, with paths from the folder (as Files opens them);
+  // `git status --porcelain` always names paths from the top, so its prefix is cut off.
+  const pre = await git(['rev-parse', '--show-prefix']);
+  if (pre.code !== 0) return { repo: false, files: [], diff: '', cut: false };
+  const prefix = pre.out.toString('utf8').replace(/\r?\n$/, '');
+  const st = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.']);
   if (st.code !== 0) return { repo: false, files: [], diff: '', cut: false };
-  const files = parseStatus(st.out.toString('utf8'));
+  const files = parseStatus(st.out.toString('utf8')).map((f) => (f.path.startsWith(prefix) ? { ...f, path: f.path.slice(prefix.length) } : f));
   // Against HEAD (staged and unstaged together); a repository without a commit yet has no HEAD: the staged diff then.
   // The a/ and b/ prefixes are set here, because the pane's diff reader needs them and a person's diff.noprefix or
   // diff.mnemonicPrefix would otherwise change them.
-  const plain = ['--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/'];
+  const plain = ['--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '--relative'];
   let d = await git(['diff', 'HEAD', ...plain, '-M']);
   if (d.code !== 0) d = await git(['diff', '--cached', ...plain]);
   const cut = d.out.length > MAX_DIFF;

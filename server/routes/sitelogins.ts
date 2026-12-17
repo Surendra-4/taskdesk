@@ -23,13 +23,14 @@ import { json, readBody, route } from './router.ts';
 import { personOf } from '../requestperson.ts';
 import { isMultiplayer } from '../people.ts';
 import { isServer } from '../mode.ts';
-import { checkFreeToken, computerByKey, denyLogin, getLoginGrant, setIndex, setPhoneToken, loginGrantsOf, onLoginGrantChange, overview, putVault, removeMacKey, removeVault } from '../sitelogins.ts';
+import { checkFreeToken, computerByKey, denyLogin, getLoginGrant, RETRY_MS, retryLogin, setIndex, setPhoneToken, loginGrantsOf, onLoginGrantChange, overview, putVault, removeMacKey, removeVault } from '../sitelogins.ts';
 import { isOwnVault } from '../pwstore.ts';
 import { slugOf } from '../sitelogins.ts';
 import { askOnMac, dismissAllOnMac, macCanAsk } from '../loginsonmac.ts';
 import { setUpComputer, shareToPhone } from '../computerkey.ts';
 import { askItemsOnMac, forgetOnMac, macCanAnswer, macNoteOf, onMacNote, syncItemVaultsNow } from '../itemsonmac.ts';
-import { accountLabel, allAccountsOf, deny as denyVault, getGrant as getVaultGrant, grantsOf as vaultGrantsOf, onGrantChange as onVaultGrantChange } from '../vault.ts';
+import { accountLabel, allAccountsOf, deny as denyVault, getGrant as getVaultGrant, grantsOf as vaultGrantsOf, onGrantChange as onVaultGrantChange, retry as retryVault } from '../vault.ts';
+import { denyMacGrant, getMacGrant, macGrantCanAsk, macGrantsOf, macScopeText, onMacGrantChange, reaskMacGrant } from '../macguard.ts';
 import { denySms, getSms, onSmsChange, smsView } from '../smscode.ts';
 import { approvalBody, notifyVault } from '../push.ts';
 import { broadcast } from '../store.ts';
@@ -40,6 +41,48 @@ const openRequests = (p: string) =>
   loginGrantsOf(p)
     .filter((g) => g.state === 'pending')
     .map((g) => ({ id: g.id, taskId: g.taskId, taskTitle: g.taskTitle, reason: g.reason, sites: g.sites, items: g.kind === 'change' ? (g.lines ?? []).slice(0, 4) : g.items.map((i) => (i.id || g.kind === 'secret' ? i.title : `Any login for ${i.host}`)), createdAt: g.createdAt, onMac: macCanAnswer(g) || (g.kind !== 'change' && macCanAsk(g)), ...(macNoteOf(g.id) ? { macError: macNoteOf(g.id) } : {}), ...(g.kind === 'card' ? { kind: 'card', ...(g.amount ? { amount: g.amount } : {}) } : g.kind === 'change' ? { kind: 'change' } : {}) }));
+/** Open Computer guard requests (macguard.ts), shown on the chat's and global approval card alongside logins. */
+const macGuards = (p: string) =>
+  macGrantsOf(p || null)
+    .filter((g) => g.state === 'pending')
+    .map((g) => ({ id: g.id, kind: 'mac' as const, taskId: g.taskId, taskTitle: g.taskTitle, reason: g.reason, what: macScopeText(g.scopes), createdAt: g.createdAt, onMac: macGrantCanAsk(p || null, g) }));
+/** Recently failed approvals that can be tried again from the web card (same window as retryLogin / vault.retry). */
+const failedApprovals = (p: string, now = Date.now()) => {
+  const logins = loginGrantsOf(p);
+  const retriedLogin = new Set(logins.map((x) => x.retryOf).filter(Boolean));
+  const vaults = vaultGrantsOf(p);
+  const retriedVault = new Set(vaults.map((x) => x.retryOf).filter(Boolean));
+  return [
+    ...logins
+      .filter((g) => g.state === 'ended' && g.endedBy === 'error' && g.retry !== false && g.kind !== 'change' && !retriedLogin.has(g.id) && now - (g.decidedAt ?? g.createdAt) <= RETRY_MS)
+      .map((g) => ({
+        id: g.id,
+        kind: (g.kind === 'card' ? 'card' : g.kind === 'secret' ? 'secret' : 'login') as 'login' | 'card' | 'secret',
+        taskId: g.taskId,
+        taskTitle: g.taskTitle,
+        reason: g.reason,
+        what: g.sites.join(', '),
+        error: g.error ?? 'Could not approve.',
+        createdAt: g.decidedAt ?? g.createdAt,
+      })),
+    ...vaults
+      .filter((g) => g.state === 'ended' && g.endedBy === 'error' && !g.linked && !retriedVault.has(g.id) && now - (g.decidedAt ?? g.createdAt) <= RETRY_MS)
+      .map((g) => {
+        const a = allAccountsOf(p).find((x) => x.id === g.account);
+        const kind = (a?.kind === 'connector' ? 'connector' : 'protected') as 'connector' | 'protected';
+        return {
+          id: g.id,
+          kind,
+          taskId: g.taskId,
+          taskTitle: g.taskTitle,
+          reason: g.reason,
+          what: `${a ? accountLabel(a) : 'A connector that asks you'} (${g.mode === 'write' ? 'read and write' : 'read only'})`,
+          error: g.error ?? 'Could not approve.',
+          createdAt: g.decidedAt ?? g.createdAt,
+        };
+      }),
+  ];
+};
 /** The other open approvals that only the iPhone can give (the sign-in or the code lives there): protected accounts
  *  (protected_access, vault.ts) and SMS codes (sms_code, smscode.ts). */
 const phoneOnly = (p: string) => [
@@ -63,6 +106,7 @@ onLoginGrantChange((g, change) => {
   if (change !== 'fill') changed(g.person);
 });
 onVaultGrantChange((g) => changed(g.person));
+onMacGrantChange((g) => changed(g.person));
 onSmsChange((r) => changed(r.person));
 import { fromThisMachine } from '../identity.ts';
 
@@ -75,7 +119,7 @@ export function register(router: Router) {
     if (!what && method === 'GET') {
       const p = personOf(ctx);
       if (p === null) return json(res, 403, { error: 'Forbidden' });
-      return json(res, 200, { available: true, person: p, ...overview(p), requests: openRequests(p), phoneOnly: phoneOnly(p) });
+      return json(res, 200, { available: true, person: p, ...overview(p), requests: openRequests(p), phoneOnly: phoneOnly(p), macGuards: macGuards(p), failed: failedApprovals(p) });
     }
     if (method !== 'POST') return json(res, 404, { error: 'Not found' });
     const p = personOf(ctx);
@@ -154,16 +198,24 @@ export function register(router: Router) {
         return json(res, 200, { ok: !!gone });
       }
       if (what === 'ask-mac') {
-        const g = typeof body.id === 'string' ? getLoginGrant(body.id) : undefined;
-        if (!g || g.person !== p || g.state !== 'pending') return json(res, 404, { error: 'No such open request.' });
-        // A change or an item-vault login: the Mac's own dialog (itemsonmac.ts); an on-request login: loginsonmac.ts.
-        return json(res, 200, { ok: askItemsOnMac(g) || askOnMac(g) });
+        const id = typeof body.id === 'string' ? body.id : '';
+        const g = getLoginGrant(id);
+        if (g && g.person === p && g.state === 'pending') {
+          // A change or an item-vault login: the Mac's own dialog (itemsonmac.ts); an on-request login: loginsonmac.ts.
+          return json(res, 200, { ok: askItemsOnMac(g) || askOnMac(g) });
+        }
+        const mg = getMacGrant(id);
+        if (mg && mg.person === p && mg.state === 'pending') {
+          return json(res, 200, { ok: reaskMacGrant(p || null, id) });
+        }
+        return json(res, 404, { error: 'No such open request.' });
       }
       if (what === 'deny') {
         // Remove an open request from the list: the agent is told no (like Deny on the iPhone).
         const id = typeof body.id === 'string' ? body.id : '';
         if (getLoginGrant(id)) denyLogin(p, id, 'mac');
         else if (getVaultGrant(id)) denyVault(p, id);
+        else if (getMacGrant(id)) denyMacGrant(p || null, id);
         else if (getSms(id)) denySms(p, id);
         else return json(res, 404, { error: 'No such open request.' });
         changed(p);
@@ -174,12 +226,28 @@ export function register(router: Router) {
         const id = typeof body.id === 'string' ? body.id : '';
         const g = getLoginGrant(id);
         const v = g ? undefined : getVaultGrant(id);
-        const r = g || v ? undefined : getSms(id);
-        const it = g ?? v ?? r;
+        const m = g || v ? undefined : getMacGrant(id);
+        const r = g || v || m ? undefined : getSms(id);
+        const it = g ?? v ?? m ?? r;
         if (!it || it.person !== p || it.state !== 'pending') return json(res, 404, { error: 'No such open request.' });
-        const title = g ? (g.kind === 'change' ? 'Change in 1Password?' : g.kind === 'card' ? `Pay on ${g.sites.join(', ')}?` : `Login for ${g.sites.join(', ')}?`) : v ? 'Connector access?' : 'SMS code?';
-        const sent = await notifyVault(isMultiplayer() ? p : null, title, approvalBody(it.taskTitle, it.reason), it.id);
+        const title = g ? (g.kind === 'change' ? 'Change in 1Password?' : g.kind === 'card' ? `Pay on ${g.sites.join(', ')}?` : `Login for ${g.sites.join(', ')}?`) : v ? 'Connector access?' : m ? 'Allow on your computer?' : 'SMS code?';
+        const sent = await notifyVault(isMultiplayer() ? p : null, title, approvalBody(it.taskTitle, it.reason), it.id, m ? 'mac' : 'vault');
         return json(res, 200, { ok: sent > 0, sent });
+      }
+      if (what === 'retry') {
+        // Try again after a failed approval: opens the same request once more with a new pending id.
+        const id = typeof body.id === 'string' ? body.id : '';
+        if (getLoginGrant(id)) {
+          const copy = retryLogin(p, id);
+          changed(p);
+          return json(res, 200, { ok: true, id: copy.id });
+        }
+        if (getVaultGrant(id)) {
+          const copy = retryVault(p, id);
+          changed(p);
+          return json(res, 200, { ok: true, id: copy.id });
+        }
+        return json(res, 404, { error: 'No such failed request.' });
       }
     } catch (e) {
       return json(res, 400, { error: (e as Error).message });
@@ -192,3 +260,5 @@ export function register(router: Router) {
 export const _personOf = personOf;
 export const _openRequests = openRequests;
 export const _phoneOnly = phoneOnly;
+export const _macGuards = macGuards;
+export const _failedApprovals = failedApprovals;

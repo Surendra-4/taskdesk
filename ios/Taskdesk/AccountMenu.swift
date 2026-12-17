@@ -123,18 +123,19 @@ enum AccountMenu {
         return parts.joined(separator: " · ")
     }
 
-    /// A field of the cap form is fine: empty (no cap) or a whole number 1–99 (the web's CapForm).
+    /// A field of the cap form is fine: empty or a whole number 0–100 (the web's CapForm); empty, 0 and 100 mean no cap.
     static func capValid(_ s: String) -> Bool {
         let t = s.trimmingCharacters(in: .whitespaces)
         if t.isEmpty { return true }
-        guard t.count <= 2, t.allSatisfy({ $0.isASCII && $0.isNumber }), let n = Int(t) else { return false }
-        return n >= 1
+        guard t.count <= 3, t.allSatisfy({ $0.isASCII && $0.isNumber }), let n = Int(t) else { return false }
+        return n <= 100
     }
 
-    /// The value a field saves: nil when empty.
+    /// The value a field saves: nil (no cap) when empty, 0 or 100, as the server's normalizeCap reads them.
     static func capValue(_ s: String) -> Int? {
         let t = s.trimmingCharacters(in: .whitespaces)
-        return t.isEmpty ? nil : Int(t)
+        guard let n = Int(t), n > 0, n < 100 else { return nil }
+        return n
     }
 
     /// Moves `id` one place up (-1) or down (+1), swapping it with its neighbour (web/team.ts `moveInOrder`); the list

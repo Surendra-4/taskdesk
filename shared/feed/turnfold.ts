@@ -95,7 +95,23 @@ const CARD_KINDS = new Set(['ask', 'done', 'stack']);
 export const isStep = (r: FoldRow) => STEP_KINDS.has(r.kind);
 /** A grey line Hide steps leaves out too: the context compaction ("368k → 44k tokens") or a pre-folded turn. */
 const quietOut = (r: FoldRow) => isStep(r) || r.kind === 'compact' || r.kind === 'fold';
-const startsTurn = (r: FoldRow) => r.kind === 'user' && r.by !== 'orchestrator' && !r.queued && !r.cardQ;
+export const startsTurn = (r: FoldRow) => r.kind === 'user' && r.by !== 'orchestrator' && !r.queued && !r.cardQ;
+export const isFileOverlap = (r: FoldRow) => r.kind === 'activity' && r.act === 'overlap' && (r.text ?? '').startsWith('Changes the same files (');
+
+/** A turn has one file-overlap group, anchored where its first alert appeared. */
+export function fileOverlapGroups<T>(items: readonly T[], rowOf: (item: T) => FoldRow): Map<number, number[]> {
+  const groups = new Map<number, number[]>();
+  let current: number[] | undefined;
+  for (const [i, item] of items.entries()) {
+    const row = rowOf(item);
+    if (startsTurn(row)) current = undefined;
+    if (!isFileOverlap(row)) continue;
+    if (current) current.push(i);
+    else groups.set(i, current = [i]);
+  }
+  return groups;
+}
+
 /** "Sent now: the current step was stopped": a queued message went in at once; the turn goes on, nobody stopped it. */
 const isSentNow = (r: FoldRow) => r.kind === 'activity' && r.act === 'stop' && (r.text ?? '').startsWith('Sent now');
 /** The person (or another task's agent) stopped the turn. */
@@ -188,6 +204,7 @@ export function foldTurns(rows: FoldRow[], o: { mode: ChatSteps; live?: boolean;
     const held = idx.filter((i) => {
       const r = rows[i];
       if (r.running) return false;
+      if (isFileOverlap(r)) return o.mode === 'fold';
       if (o.mode === 'fold' && r.keep !== undefined) return !r.keep;
       if (o.mode === 'hide' && r.keep !== undefined && r.kind !== 'assistant' && !isStop(r)) return !r.keep;
       if (o.mode === 'hide' && r.kind === 'assistant' && r.keep === true) return false;

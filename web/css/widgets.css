@@ -5,13 +5,13 @@
 .wdg-card { border-radius: calc(var(--radius-md) + 2px); box-shadow: 0 0 0 1px var(--line); background: var(--surface); overflow: hidden; }
 .wdg-head { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); color: var(--ink); font-size: var(--fs-sm); font-weight: 500; }
 .wdg-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 100%; border: 0; background: none; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; justify-content: flex-start; font-weight: inherit; }
-.wdg-open > svg { width: 15px; height: 15px; flex: none; color: var(--ink-muted); }
+.wdg-open > svg { width: 16px; height: 16px; flex: none; color: var(--ink-muted); }
 .wdg-open:hover .wdg-title { text-decoration: underline; text-underline-offset: 3px; }
 .wdg-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wdg-vtag { flex: none; color: var(--ink-muted); font-weight: 400; }
-.wdg-head .icon-btn { width: 28px; height: 28px; color: var(--ink-muted); }
+.wdg-head .icon-btn { color: var(--ink-muted); }
 .wdg-head .icon-btn:hover { color: var(--ink); }
-.wdg-head .icon-btn svg { width: 15px; height: 15px; }
+.wdg-head .icon-btn svg { width: 16px; height: 16px; }
 .wdg-fold svg { transition: transform .12s; }
 .wdg-fold.open svg { transform: rotate(90deg); }
 .wdg-card:has(.wdg-fold:not(.open)) .wdg-head { border-bottom: 0; }
@@ -39,7 +39,7 @@
 .wdg-comments li { display: flex; align-items: flex-start; gap: 8px; }
 .wdg-c-text { flex: 1; min-width: 0; }
 .wdg-c-text b { font-weight: 500; color: var(--ink-muted); }
-.wdg-pin { flex: none; width: 20px; height: 20px; border-radius: 50%; background: #2f80ed; color: #fff; font-size: 11px; font-weight: 600; line-height: 20px; text-align: center; }
+.count.wdg-pin { background: #2f80ed; color: var(--on-tile); }
 
 /* Publish (Publish.tsx): the button in the full-screen bar and its box, like Conductor's. */
 .wdg-pub-wrap { position: relative; display: inline-flex; }

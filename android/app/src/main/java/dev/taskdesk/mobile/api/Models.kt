@@ -81,6 +81,8 @@ data class TaskItem(
     val createdAt: Double = 0.0,
     val channel: String? = null,
     val contextWindow: Int? = null,
+    /** Started from the system health notice ("Fix it", POST /api/system/fix). */
+    val systemFix: Boolean? = null,
 ) : ViewTask, PeopleTask, dev.taskdesk.mobile.ProjectChat {
     /** `to`: the person it is offered to; `from`: the owner who offered it; `at`: when (ms). */
     @Serializable data class OwnerOffer(val to: String = "", val from: String? = null, val at: Double? = null, val taken: Boolean? = null)
@@ -102,7 +104,7 @@ data class TaskItem(
         @Serializable data class Last(val at: Double = 0.0, val end: String = "report", val text: String = "")
     }
     /** A Bot: its name and, on a shared server, its team, manager and who it asks (`notify`: manager | team). */
-    @Serializable data class BotRef(val name: String? = null, val team: List<String>? = null, val manager: String? = null, val notify: String? = null)
+    @Serializable data class BotRef(val name: String? = null, val team: List<String>? = null, val manager: String? = null, val notify: String? = null, val face: String? = null)
     /** `text` in English; a step's line also has its label `key` with `vars` (+ `sub`), shown in the app's language. */
     @Serializable data class NowLine(val text: String = "", val step: Int? = null, val of: Int? = null, val key: String? = null, val vars: Map<String, String>? = null, val sub: LabelPart? = null) {
         /** The line in the app's language (web api.ts nowText): a step's key with its vars, else the text (a plan step's
@@ -234,6 +236,7 @@ data class ChatEvent(
     val links: List<Link>? = null,
     val commands: List<Command>? = null,
     val offer: Boolean? = null,
+    val shellBlocks: List<String>? = null,
     val browser: String? = null,
     val approval: Approval? = null,
     val proposal: Proposal? = null,
@@ -390,6 +393,9 @@ data class ChatEvent(
     val qa: List<CardQuestion>? = null,
 )
 
+@Serializable data class StackSnapshot(val id: String? = null, val title: String? = null, val cards: List<StackCard> = emptyList(), val closed: String? = null)
+@Serializable data class StackActionReply(val ok: Boolean? = null, val error: String? = null, val kind: String? = null, val card: StackCard? = null, val stack: StackSnapshot? = null)
+
 /** A folder for a new task (GET /api/folders). */
 @Serializable data class Folder(val path: String = "", val recent: Boolean = false) {
     val name: String get() = path.trimEnd('/').substringAfterLast('/')
@@ -425,6 +431,24 @@ data class ChatEvent(
 @Serializable data class MeshDevice(val id: String = "", val name: String = "", val ip: String? = null, val online: Boolean = false, val lastSeen: String? = null, val place: String? = null, val kind: String? = null, val self: Boolean? = null)
 /** POST /api/mesh/join: a one-time code (valid once, until `expires`). */
 @Serializable data class MeshJoin(val code: String = "", val expires: String = "")
+/** Server health (GET /api/system, server/system.ts; web/api.ts SystemStatus). */
+@Serializable data class SystemStatus(
+    val free: Double = 0.0,
+    val total: Double = 0.0,
+    val low: Boolean = false,
+    val saveError: String? = null,
+    val cpu: Double = 0.0,
+    val cpuAvg: Double = 0.0,
+    val cpuHigh: Boolean = false,
+    val memUsed: Double = 0.0,
+    val memTotal: Double = 0.0,
+    val memLow: Boolean = false,
+) {
+    val hasProblem: Boolean get() = low || !saveError.isNullOrEmpty() || memLow || cpuHigh
+    /** "Disk full: cannot save" never hides. */
+    val canHide: Boolean get() = saveError.isNullOrEmpty()
+}
+
 /** Settings › Environments › Load (GET /api/system/history, server/loadhistory.ts; web/Load.tsx's LoadHistory): the last
  *  1, 7 or 30 days of one-minute samples as chart buckets, the stats and the verdict. */
 @Serializable data class LoadHistory(
@@ -477,8 +501,8 @@ data class ChatEvent(
     val micShown: Boolean get() = voice != false && caps?.dictation != false
 }
 
-/** Settings › Profile › Profile picture (GET/POST /api/profile-picture): `mode` upload | sso | initials; `sso`: the sign-in account has a picture; `from`: whose (GitHub, Google; null from a server before it). */
-@Serializable data class ProfilePicture(val mode: String = "initials", val sso: Boolean = false, val from: String? = null)
+/** Settings › Profile › Profile picture (GET/POST /api/profile-picture): `mode` upload | initials; `url`: the uploaded picture. */
+@Serializable data class ProfilePicture(val mode: String = "initials", val url: String? = null)
 
 /** Settings › Voice (GET /api/speech, server/routes/speech.ts): the person's own languages, dictionary and snippets. */
 @Serializable data class SpeechWord(val term: String = "", val aliases: List<String> = emptyList(), val learned: Boolean? = null)
@@ -829,6 +853,18 @@ data class ChatEvent(
 /** A saved attachment (POST /api/upload) and a saved voice recording (POST /api/voice). */
 @Serializable data class Upload(val path: String = "", val name: String = "", val size: Long = 0)
 
+@Serializable data class ArchiveCounts(val total: Int? = null, val mine: Int? = null)
+
+/** A shared notification sound (server/routes/sounds.ts). */
+@Serializable data class SharedSound(
+    val id: String = "",
+    val name: String = "",
+    val by: String? = null,
+    val at: Long = 0,
+    val mine: Boolean = false,
+    val removable: Boolean = false,
+)
+
 /** One page of the archive (GET /api/tasks/archive, server/tasklist.ts): newest first; `next` null at the end. */
 @Serializable data class ArchivePage(val tasks: List<TaskItem> = emptyList(), val next: String? = null)
 @Serializable data class VoiceUpload(val id: String = "", val seconds: Double = 0.0)
@@ -882,6 +918,9 @@ data class ChatEvent(
     val otherAgents: List<String> = emptyList(),
     val actual: Breakdown? = null,
     val plansPending: Boolean = false,
+    /** The vendors whose plans are still being read (server routes/usage.ts `plansLoading`): their subscriptions are
+     *  missing from this answer, so their rows, the totals and the paid splits show as loading. */
+    val plansLoading: List<String> = emptyList(),
 ) {
     @Serializable data class Breakdown(val perDay: List<Day>, val perPerson: List<Share>, val perTask: List<Share>)
 
@@ -1024,3 +1063,23 @@ val ChatEvent.canDismissOffer: Boolean
     get() = offer == true && options.orEmpty().size >= 2 && commands.isNullOrEmpty()
 
 @Serializable data class BotTemplate(val id: String, val name: String, val job: String, val tagline: String, val area: String)
+
+/** GET / POST /api/keybindings (server/routes/settings.ts): the person's shortcuts across every device. */
+@Serializable
+data class KeybindingAction(
+    val id: String = "",
+    val group: String = "",
+    val label: String = "",
+    val note: String? = null,
+    val default: List<String> = emptyList(),
+    val keys: List<String> = emptyList(),
+    val changed: Boolean = false,
+    val fixed: String? = null,
+    val clashes: List<String> = emptyList(),
+)
+
+@Serializable
+data class KeybindingList(
+    val keybindings: Map<String, String> = emptyMap(),
+    val actions: List<KeybindingAction> = emptyList(),
+)

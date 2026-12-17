@@ -7,6 +7,21 @@ import java.util.Locale
 
 /** The Bot sheet's words and checks (ios/Taskdesk/BotSheet.swift, API.swift `BotStats`). Pure, tested. */
 object BotRules {
+    const val DEFAULT_FACE = "g:smile"
+
+    /** Pastel color ids selectable in Bot settings ("" = onboarding mint default). */
+    val PASTEL_COLOR_IDS = listOf("", "teal", "blue", "purple", "pink", "red", "orange", "yellow")
+
+    /** Normalized settings pastel color id from a Bot face string ("" = onboarding mint). */
+    fun pastelColorId(face: String): String {
+        val raw = face.trim().split(':').getOrNull(2).orEmpty()
+        if (raw == "green") return ""
+        return if (raw in PASTEL_COLOR_IDS) raw else ""
+    }
+
+    /** Canonical circle Bot face for a chosen pastel color id. */
+    fun makeFace(color: String): String = if (color.isEmpty()) DEFAULT_FACE else "g:smile:$color"
+
     /** A face as text: a drawn glyph ("g:<glyph>:<color>", web/BotFace.tsx) has none. */
     fun faceText(face: String): String = if (face.trim().startsWith("g:")) "" else face.trim()
 
@@ -47,7 +62,7 @@ object BotRules {
     fun whenText(ms: Double, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String {
         val t = Instant.ofEpochMilli(ms.toLong()).atZone(zone)
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate() == t.toLocalDate()
-        return t.format(DateTimeFormatter.ofPattern(if (today) "HH:mm" else "EEE HH:mm", if (I18n.lang == Lang.DE) Locale.GERMAN else Locale.ENGLISH))
+        return t.format(DateTimeFormatter.ofPattern(if (today) "HH:mm" else "EEE HH:mm", if (I18n.lang == Lang.EN) Locale.ENGLISH else I18n.locale))
     }
 
     /** A cron line in a few words ("Every day 07:00", "Every 30 min"); anything unusual shows as it is (CronText). */
@@ -57,10 +72,16 @@ object BotRules {
         val (m, h, dom, mon) = p
         val dow = p[4]
         if (dom != "*" || mon != "*") return cron
-        if (h == "*" && m.startsWith("*/")) m.removePrefix("*/").toIntOrNull()?.let { return tr("Every {n} min", "n" to it) }
-        if (h == "*") m.toIntOrNull()?.let { return tr("Every hour at :{mm}", "mm" to "%02d".format(Locale.ROOT, it)) }
+        // Every few minutes or hours only on every day: the words have no room for the days ("0 */2 * * 1-5" is not
+        // "Every 2 h"), so such a line shows as it is.
+        if (h == "*" && dow == "*" && m.startsWith("*/")) m.removePrefix("*/").toIntOrNull()?.let { return tr("Every {n} min", "n" to it) }
+        if (h == "*" && dow == "*") m.toIntOrNull()?.let { return tr("Every hour at :{mm}", "mm" to "%02d".format(Locale.ROOT, it)) }
         val mm = m.takeIf { s -> s.isNotEmpty() && s.all { it.isDigit() } }?.toIntOrNull() ?: return cron
-        if (h.startsWith("*/")) h.removePrefix("*/").toIntOrNull()?.let { return tr("Every {n} h at :{mm}", "n" to it, "mm" to "%02d".format(Locale.ROOT, mm)) }
+        if (h.startsWith("*/")) h.removePrefix("*/").toIntOrNull()?.let {
+            if (dow != "*") return cron
+            if (it == 1) return tr("Every hour at :{mm}", "mm" to "%02d".format(Locale.ROOT, mm))
+            return tr("Every {n} h at :{mm}", "n" to it, "mm" to "%02d".format(Locale.ROOT, mm))
+        }
         val parts = h.split(',')
         val hours = parts.mapNotNull { it.toIntOrNull() }
         if (hours.isEmpty() || hours.size != parts.size) return cron
@@ -131,6 +152,7 @@ object BotRules {
         val company: String = "", val unit: String = "",
         val team: List<String> = emptyList(), val manager: String = "", val notify: String = "manager", val owner: String = "",
         val shared: Boolean = false, val taskOwner: String? = null, val offerTo: String? = null,
+        val routeQuestions: String = "owner",
     ) {
         val budgetValue: Double? get() = budget(budget)
         val valid: Boolean get() = name.isNotBlank() && job.isNotBlank() && budgetValue != null
@@ -149,7 +171,10 @@ object BotRules {
             put("face", face.trim()); put("name", name.trim()); put("job", job.trim()); put("budget", budgetValue ?: 0.0); put("level", level)
             put("company", company.trim()); put("unit", unit.trim())
             if (shared) { put("team", team); put("manager", managerSent); put("notify", notify) }
-            if (offers) put("owner", owner)
+            if (offers) {
+                put("owner", owner)
+                if (owner != taskOwner) put("routeQuestions", routeQuestions)
+            }
         }
         /** The new title when the old one was still "<face> <name>"; null: keep it. */
         fun title(old: String, b: dev.taskdesk.mobile.api.BotStats.Info): String? {

@@ -64,24 +64,6 @@ class ServerInfoTest {
     }
 
     @Test
-    fun connectionCases() {
-        for (c in cases["connection"]!!.jsonArray) {
-            val o = c.jsonObject
-            assertEquals(str(o["name"]), str(o["out"]), ServerInfo.connectionWord(o["in"]!!.jsonPrimitive.booleanOrNull!!))
-        }
-    }
-
-    @Test
-    fun tailscaleNoticeCases() {
-        val list = cases["tailscaleNotice"]!!.jsonArray
-        assertTrue(list.size >= 2)
-        for (c in list) {
-            val o = c.jsonObject
-            assertEquals(str(o["name"]), str(o["out"]), ServerInfo.tailscaleNotice(o["in"]!!.jsonPrimitive.booleanOrNull!!))
-        }
-    }
-
-    @Test
     fun versionCases() {
         for (c in cases["appVersion"]!!.jsonArray) {
             val o = c.jsonObject

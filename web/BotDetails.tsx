@@ -10,9 +10,8 @@ import {
   type MouseEvent,
 } from "react";
 import { charts, metrics, type Chart, type Goal } from "../server/goaltypes.ts";
-import { api, type Bot, type BotStats, type Task, type WorkflowJob } from "./api.ts";
+import { api, type AiLimit, type Bot, type BotStats, type Task, type WorkflowJob } from "./api.ts";
 import {
-  BentoBigChart,
   BentoSparkline,
   BentoSpendRing,
   formatGoalTarget,
@@ -22,17 +21,17 @@ import {
   shortDay,
 } from "./BentoCharts.tsx";
 import {
-  BOT_FORM_THEMES,
+  BOT_COLORS,
+  botAccentCss,
   botAlertOf,
+  botColorIdOf,
   BotFace,
-  botFormOf,
   followBotPointer,
   makeFace,
-  parseFace,
   stopBotPointer,
 } from "./BotFace.tsx";
 import { expression } from "./botface.ts";
-import { useChatGraph, type AskGoal } from "./BotGoal.tsx";
+import { GoalDetailChart, GoalTile, isGoalTrackingActive, useChatGraph, type AskGoal } from "./BotGoal.tsx";
 import { LEVEL_DESCRIPTIONS, LEVELS, money } from "./Bots.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Label } from "./components/ui/label.tsx";
@@ -42,9 +41,9 @@ import { t, uiLocale, useT } from "./i18n.ts";
 import { I } from "./icons.tsx";
 import { toggleAllJobs, toggleJob } from "./jobs.tsx";
 import { ago } from "./md.tsx";
-import { cronText, nextRunText, schedTitle } from "./Panel.tsx";
+import { cronText, schedTitle } from "./Panel.tsx";
 import { amAdmin, getMe, initial, isMine, isMultiplayer, myId, personColor, personName } from "./team.ts";
-import { Button, Chip, Dialog, IconButton, Select, Switch } from "./ui.tsx";
+import { Button, Chip, Dialog, IconButton, IconRow, Select, Skeleton, Switch } from "./ui.tsx";
 import { record, undoable } from "./undo.ts";
 import { safeHref } from "./links.ts";
 import { STATUS_LABEL, type WorkStatus } from "./worklist.ts";
@@ -52,10 +51,12 @@ import { WORK_EVENT, type WorkEvent } from "./WorkList.tsx";
 
 type BotDetailsProps = {
   task: Task;
-  stats?: BotStats;
+  /** undefined while loading, null if the server has no statistics for this Bot. */
+  stats?: BotStats | null;
   sheet: boolean;
   onClose: () => void;
   ask: AskGoal;
+  onChannelSettings?: () => void;
   initialView?: { view: BentoViewKind; param?: string; nonce: number } | null;
 };
 
@@ -67,6 +68,7 @@ export type BentoViewKind =
   | "profile"
   | "level"
   | "budget"
+  | "ailimit"
   | "work"
   | "shipped"
   | "team";
@@ -113,12 +115,6 @@ function clipOf(r: Rect, rad = 12): string {
 
 function reducedMotion(): boolean {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
-function isGoalTrackingActive(task: Task, goal: Goal): boolean {
-  if (!goal.tracking) return false;
-  const job = task.workflow?.jobs.find((j) => j.id === goal.id);
-  return job ? !job.paused : !goal.paused;
 }
 
 function goalJobOf(task: Task, goal: Goal): WorkflowJob | undefined {
@@ -245,10 +241,7 @@ function LevelPicker({
           );
         })}
       </div>
-      <div className="bento-lv-hint">
-        <I.info />
-        <span>{tr(LEVEL_DESCRIPTIONS[level])}</span>
-      </div>
+      <IconRow as="div" wrap className="bento-lv-hint" icon={<I.info />}>{tr(LEVEL_DESCRIPTIONS[level])}</IconRow>
     </>
   );
 }
@@ -269,6 +262,7 @@ function GoalDetailView({
   const tr = useT();
   const mine = isMine(task);
   const [confirmEl, confirm] = useConfirm();
+  const [histOpen, setHistOpen] = useState(false);
   const [showAllHist, setShowAllHist] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -421,7 +415,7 @@ function GoalDetailView({
             {tr("{n} readings", { n: valid.length })}
           </span>
         </div>
-        <BentoBigChart goal={goal} />
+        <GoalDetailChart goal={goal} />
       </div>
 
       {(mine || canShowInChat) && (
@@ -502,45 +496,57 @@ function GoalDetailView({
         )}
       </div>
 
-      <div className="bento-tile bento-static">
-        <div className="bento-tile-h">
+      <div className={`bento-tile bento-static${histOpen ? "" : " bento-hist-closed"}`}>
+        <Button
+          variant="ghost"
+          className="bento-hist-toggle"
+          aria-expanded={histOpen}
+          onClick={() => setHistOpen((v) => !v)}
+        >
           <span>{tr("History")}</span>
           <span className="bento-badge sm">{goal.readings.length}</span>
-        </div>
-        <div className="bento-list">
-          {visibleRows.map((reading, idx) => {
-            const origIdx = goal.readings.length - 1 - idx;
-            const prev = origIdx > 0 ? goal.readings[origIdx - 1]?.value : null;
-            const dd = reading.value != null && prev != null ? reading.value - prev : null;
-            const better = dd != null && (goal.direction === "down" ? dd < 0 : dd > 0);
-            return (
-              <div key={`${reading.at}-${origIdx}`} className="bento-li">
-                <span className="bento-hist-date">{shortDay(reading.at)}</span>
-                <span className="bento-li-grow">
-                  <span className="bento-li-v">
-                    {reading.value == null ? tr("No reading") : formatGoalValue(reading.value, goal.unit)}
-                  </span>
-                  {reading.note && <span className="bento-li-s bento-li-note">{reading.note}</span>}
-                </span>
-                {dd == null ? (
-                  <span className="bento-delta flat">{tr("Start")}</span>
-                ) : (
-                  <span className={`bento-delta ${dd === 0 ? "flat" : better ? "ok" : "off"}`}>
-                    {dd === 0
-                      ? "±0"
-                      : `${dd > 0 ? "+" : "−"}${formatGoalValue(Math.abs(Number(dd.toFixed(1))), goal.unit === "%" ? "%" : "", true)}`}
-                  </span>
-                )}
+          <span className={`bento-hist-chev${histOpen ? " open" : ""}`} aria-hidden="true">
+            <I.chevronDown />
+          </span>
+        </Button>
+        {histOpen && (
+          <>
+            <div className="bento-list">
+              {visibleRows.map((reading, idx) => {
+                const origIdx = goal.readings.length - 1 - idx;
+                const prev = origIdx > 0 ? goal.readings[origIdx - 1]?.value : null;
+                const dd = reading.value != null && prev != null ? reading.value - prev : null;
+                const better = dd != null && (goal.direction === "down" ? dd < 0 : dd > 0);
+                return (
+                  <div key={`${reading.at}-${origIdx}`} className="bento-li">
+                    <span className="bento-hist-date">{shortDay(reading.at)}</span>
+                    <span className="bento-li-grow">
+                      <span className="bento-li-v">
+                        {reading.value == null ? tr("No reading") : formatGoalValue(reading.value, goal.unit)}
+                      </span>
+                      {reading.note && <span className="bento-li-s bento-li-note">{reading.note}</span>}
+                    </span>
+                    {dd == null ? (
+                      <span className="bento-delta flat">{tr("Start")}</span>
+                    ) : (
+                      <span className={`bento-delta ${dd === 0 ? "flat" : better ? "ok" : "off"}`}>
+                        {dd === 0
+                          ? "±0"
+                          : `${dd > 0 ? "+" : "−"}${formatGoalValue(Math.abs(Number(dd.toFixed(1))), goal.unit === "%" ? "%" : "", true)}`}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {!showAllHist && goal.readings.length > 5 && (
+              <div className="bento-hist-more">
+                <Button size="sm" variant="ghost" onClick={() => setShowAllHist(true)}>
+                  {tr("Show all {n}", { n: goal.readings.length })}
+                </Button>
               </div>
-            );
-          })}
-        </div>
-        {!showAllHist && goal.readings.length > 5 && (
-          <div className="bento-hist-more">
-            <Button size="sm" variant="ghost" onClick={() => setShowAllHist(true)}>
-              {tr("Show all {n}", { n: goal.readings.length })}
-            </Button>
-          </div>
+            )}
+          </>
         )}
       </div>
     </div>
@@ -713,7 +719,7 @@ function NewGoalView({
           <BotFace face={bot.face} size={22} />
         </span>
         <span className="bento-helper-text">
-          {tr("{name} finds a metric, measures a baseline and asks you before tracking.", { name: bot.name })}
+          {tr("{name} finds a metric, measures a baseline and starts tracking it.", { name: bot.name })}
         </span>
       </div>
 
@@ -843,19 +849,19 @@ function ProfileEditView({ task, onBack }: { task: Task; onBack: () => void }) {
   const tr = useT();
   const id = useId();
   const bot = task.bot!;
-  const initialParsed = parseFace(bot.face);
-  const [name, setName] = useState(bot.name);
-  const [job, setJob] = useState(bot.job);
-  const [theme, setTheme] = useState<string>(initialParsed?.glyph || "rim");
+  const initialColor = botColorIdOf(bot.face);
+  const [name, setName] = useState(bot.name ?? "");
+  const [job, setJob] = useState(bot.job ?? "");
+  const [color, setColor] = useState<string>(initialColor);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const draftFace = useMemo(() => {
-    if (!initialParsed && theme === "rim") return bot.face;
-    return makeFace(theme, initialParsed?.color ?? "");
-  }, [bot.face, initialParsed, theme]);
+    if (color === initialColor) return bot.face;
+    return makeFace("smile", color);
+  }, [bot.face, color, initialColor]);
 
-  const activeForm = botFormOf(theme);
+  const heroAccent = botAccentCss(draftFace);
 
   const save = async () => {
     const cleanName = name.trim();
@@ -900,23 +906,22 @@ function ProfileEditView({ task, onBack }: { task: Task; onBack: () => void }) {
         onPointerMove={followBotPointer}
         onPointerLeave={stopBotPointer}
       >
-        <span className="bento-avatar-box bento-avatar-hero" style={{ "--bento-face": "var(--live)" } as CSSProperties}>
+        <span className="bento-avatar-box bento-avatar-hero" style={{ "--bento-face": heroAccent } as CSSProperties}>
           <BotFace face={draftFace} size={68} state="Idle" />
         </span>
-        <div className="bento-themes">
-          {BOT_FORM_THEMES.map((t) => {
-            const active = activeForm === botFormOf(t);
+        <div className="bento-swatches" role="radiogroup" aria-label={tr("Color")}>
+          {BOT_COLORS.map((c) => {
+            const active = color === c.id;
             return (
               <Button
-                key={t}
+                key={c.id || "mint"}
                 variant="ghost"
-                aria-label={t}
+                aria-label={c.id || tr("Default")}
                 aria-pressed={active}
-                className={`bento-th${active ? " on" : ""}`}
-                onClick={() => setTheme(t)}
-              >
-                <BotFace face={makeFace(t, "")} size={30} state="Idle" />
-              </Button>
+                className={`bento-sw rim-v-c${active ? " on" : ""}`}
+                data-c-color={c.id || undefined}
+                onClick={() => setColor(c.id)}
+              />
             );
           })}
         </div>
@@ -989,14 +994,16 @@ function PermissionView({ task }: { task: Task }) {
   );
 }
 
-function BudgetView({ task, stats, onBack }: { task: Task; stats?: BotStats; onBack: () => void }) {
+function BudgetView({ task, stats, onBack }: { task: Task; stats?: BotStats | null; onBack: () => void }) {
   const tr = useT();
   const bot = task.bot!;
   const mine = isMine(task);
+  // The spend comes with the Bots' stats (GET /api/bots); until they are in it is not known, so nothing says $0.
+  const known = !!stats;
   const spent = stats?.spent ?? 0;
-  const [cap, setCap] = useState(bot.budget || 50);
+  const [cap, setCap] = useState(bot.budget ?? 0);
   const [busy, setBusy] = useState(false);
-  const dirty = cap !== bot.budget;
+  const dirty = cap !== (bot.budget ?? 0);
   const maxSlider = Math.max(200, Math.ceil((bot.budget || 50) / 50) * 50 * 2);
   const pct = cap > 0 ? Math.round((spent / cap) * 100) : 0;
 
@@ -1028,8 +1035,8 @@ function BudgetView({ task, stats, onBack }: { task: Task; stats?: BotStats; onB
     setBusy(true);
     try {
       await api.setBot(task.id, { budget: cap });
-      record(tr("Changed monthly budget to {amount}", { amount: `$${cap}` }), () => api.setBot(task.id, { budget: prev }));
-      flash(tr("Budget set to ${n}/mo", { n: cap }));
+      record(tr("Changed monthly budget to {amount}", { amount: cap > 0 ? `$${cap}` : tr("No budget") }), () => api.setBot(task.id, { budget: prev }));
+      flash(cap > 0 ? tr("Budget set to ${n}/mo", { n: cap }) : tr("No budget"));
       onBack();
     } catch (e) {
       flash((e as Error).message);
@@ -1042,28 +1049,30 @@ function BudgetView({ task, stats, onBack }: { task: Task; stats?: BotStats; onB
     <div className="bento-dv">
       <div className="bento-tile bento-static bento-budget-hero">
         <span className="bento-ring">
-          <BentoSpendRing spent={spent} cap={cap} size={156} stroke={14} />
+          <BentoSpendRing spent={known ? spent : 0} cap={cap} size={156} stroke={14} />
           <span className="bento-ring-center">
-            <b className="bento-ring-big">{money(spent)}</b>
-            <span>{cap > 0 ? tr("of ${cap} · {pct}%", { cap, pct }) : tr("this month")}</span>
+            {known ? <b className="bento-ring-big">{money(spent)}</b> : stats === null ? "–" : <Skeleton shape="block" className="sk-bot-spent" />}
+            <span>{cap > 0 ? (known ? tr("of ${cap} · {pct}%", { cap, pct }) : tr("of ${cap}", { cap })) : tr("No budget")}</span>
           </span>
         </span>
-        <div className="bento-hero-badges bento-center-badges">
+        {known && <div className="bento-hero-badges bento-center-badges">
           <span className="bento-badge bento-outline">
             <I.trendChart />≈ {money(projected)} {tr("by {month} {day}", { month: monthShort, day: daysInMonth })}
           </span>
-          <span className={`bento-badge ${overBudget || nearBudget ? "off" : "ok"}`}>
-            {overBudget || nearBudget ? <I.warn /> : <I.check />}
-            {overBudget ? tr("Over budget") : nearBudget ? tr("Near budget") : tr("Within budget")}
-          </span>
-        </div>
+          {cap > 0 && (
+            <span className={`bento-badge ${overBudget || nearBudget ? "off" : "ok"}`}>
+              {overBudget || nearBudget ? <I.warn /> : <I.check />}
+              {overBudget ? tr("Over budget") : nearBudget ? tr("Near budget") : tr("Within budget")}
+            </span>
+          )}
+        </div>}
       </div>
 
       {mine && (
         <div className="bento-tile bento-static">
           <div className="bento-tile-h">
             <span>{tr("Monthly budget")}</span>
-            <span className="bento-tile-h-right bento-big bento-big-sm">${cap}</span>
+            <span className="bento-tile-h-right bento-big bento-big-sm">{cap > 0 ? `$${cap}` : tr("No budget")}</span>
           </div>
           <input type="range" className="bento-range" min={0} max={maxSlider} step={5} value={cap} aria-label={tr("Monthly budget")} style={{ "--bento-p": `${(cap / maxSlider) * 100}%` } as CSSProperties} onChange={(e) => setCap(Number(e.target.value))} />
           <div className="bento-scale">
@@ -1072,9 +1081,9 @@ function BudgetView({ task, stats, onBack }: { task: Task; stats?: BotStats; onB
             <span>${maxSlider}</span>
           </div>
           <div className="bento-presets">
-            {[25, 50, 100, 150].map((v) => (
+            {[0, 25, 50, 100, 150].map((v) => (
               <Chip key={v} on={cap === v} onClick={() => setCap(v)}>
-                ${v}
+                {v === 0 ? tr("No budget") : `$${v}`}
               </Chip>
             ))}
           </div>
@@ -1119,6 +1128,245 @@ function BudgetView({ task, stats, onBack }: { task: Task; stats?: BotStats; onB
   );
 }
 
+const SUB_PCT_PRESETS = [10, 25, 50, 75] as const;
+const SPEND_USD_PRESETS = [10, 25, 50, 100] as const;
+
+function formatSubPct(n: number): string {
+  if (n > 0 && n < 1) return "<1%";
+  return `${Math.round(n)}%`;
+}
+
+function sameAiLimit(a: AiLimit | null | undefined, b: AiLimit | null | undefined): boolean {
+  if (!a && !b) return true;
+  if (!a || !b || a.mode !== b.mode) return false;
+  return a.mode === "subscription" ? a.pct === (b as { pct: number }).pct : a.usd === (b as { usd: number }).usd;
+}
+
+function AiLimitView({
+  task,
+  stats,
+  onBack,
+}: {
+  task: Task;
+  stats?: BotStats | null;
+  onBack: () => void;
+}) {
+  const tr = useT();
+  const bot = task.bot!;
+  const mine = isMine(task);
+  const initial = bot.aiLimit ?? null;
+  const [enabled, setEnabled] = useState<boolean>(initial !== null);
+  const [mode, setMode] = useState<"subscription" | "spend">(initial?.mode ?? "subscription");
+  const [pctVal, setPctVal] = useState<string>(initial?.mode === "subscription" ? String(initial.pct) : "25");
+  const [usdVal, setUsdVal] = useState<string>(initial?.mode === "spend" ? String(initial.usd) : "25");
+  const [busy, setBusy] = useState(false);
+
+  const subPct = stats?.aiSubPct ?? 0;
+  const paidUsd = stats?.aiPaid ?? 0;
+
+  const parsedPct = Math.round(Number(pctVal));
+  const parsedUsd = Math.round(Number(usdVal) * 100) / 100;
+  const validPct = Number.isFinite(parsedPct) && parsedPct >= 1 && parsedPct <= 100;
+  const validUsd = Number.isFinite(parsedUsd) && parsedUsd > 0 && parsedUsd <= 100_000;
+
+  const nextLimit: AiLimit | null = !enabled
+    ? null
+    : mode === "subscription"
+      ? (validPct ? { mode: "subscription", pct: parsedPct } : null)
+      : (validUsd ? { mode: "spend", usd: parsedUsd } : null);
+
+  const valid = !enabled || nextLimit !== null;
+  const dirty = valid && !sameAiLimit(nextLimit, initial);
+
+  const activeCap = mode === "subscription" ? (validPct ? parsedPct : 0) : (validUsd ? parsedUsd : 0);
+  const activeUsed = mode === "subscription" ? subPct : paidUsd;
+  const fillPct = enabled && activeCap > 0 ? Math.min(100, Math.round((activeUsed / activeCap) * 100)) : 0;
+  const over = enabled && activeCap > 0 && activeUsed >= activeCap;
+  const near = enabled && activeCap > 0 && !over && activeUsed >= activeCap * 0.8;
+
+  const save = async () => {
+    if (busy || !mine || !valid) return;
+    setBusy(true);
+    try {
+      await api.setBot(task.id, { aiLimit: nextLimit });
+      flash(nextLimit ? tr("AI usage limit saved") : tr("AI usage limit turned off"));
+      onBack();
+    } catch (e) {
+      flash((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="bento-dv">
+      <div className="bento-tile bento-static bento-ailimit-hero">
+        <div className="bento-tile-h">
+          <span className="bento-ico purple">
+            <I.gauge />
+          </span>
+          <span>{mode === "subscription" ? tr("Subscription usage") : tr("Actual AI spend")}</span>
+          <span className="bento-tile-h-right">
+            {!enabled ? (
+              <span className="bento-badge sm">{tr("Off")}</span>
+            ) : over ? (
+              <span className="bento-badge sm off">{tr("Limit reached")}</span>
+            ) : near ? (
+              <span className="bento-badge sm off">{tr("Near limit")}</span>
+            ) : (
+              <span className="bento-badge sm ok">{tr("Within limit")}</span>
+            )}
+          </span>
+        </div>
+        <div className="bento-ailimit-num">
+          <span className="bento-big">
+            {mode === "subscription" ? formatSubPct(subPct) : money(paidUsd)}
+            <small>
+              {mode === "subscription"
+                ? (enabled && validPct ? tr("/ {pct}% of subscription", { pct: parsedPct }) : tr("of subscription · weekly"))
+                : (enabled && validUsd ? tr("/ ${usd} actual spend", { usd: parsedUsd }) : tr("actual spend · monthly"))}
+            </small>
+          </span>
+          {enabled && mode === "spend" && validUsd && <span className="bento-ailimit-pct">{fillPct}%</span>}
+        </div>
+        {enabled && activeCap > 0 && (
+          <div className="bento-ai-bar" aria-hidden="true">
+            <i className={over ? "over" : near ? "near" : ""} style={{ width: `${Math.max(fillPct, activeUsed > 0 ? 3 : 0)}%` }} />
+          </div>
+        )}
+      </div>
+
+      {mine && (
+        <div className="bento-tile bento-static">
+          <div className="bento-tile-h">
+            <span>{tr("AI usage limit")}</span>
+            <span className="bento-tile-h-right">
+              <Switch
+                checked={enabled}
+                aria-label={tr("Enable AI usage limit")}
+                onCheckedChange={setEnabled}
+              />
+            </span>
+          </div>
+
+          <div className="bento-ailimit-seg" role="tablist" aria-label={tr("Limit type")}>
+            <Button
+              variant="ghost"
+              role="tab"
+              aria-selected={mode === "subscription"}
+              className={`bento-ailimit-seg-btn${mode === "subscription" ? " on" : ""}`}
+              onClick={() => setMode("subscription")}
+            >
+              {tr("% of subscription")}
+            </Button>
+            <Button
+              variant="ghost"
+              role="tab"
+              aria-selected={mode === "spend"}
+              className={`bento-ailimit-seg-btn${mode === "spend" ? " on" : ""}`}
+              onClick={() => setMode("spend")}
+            >
+              {tr("$ actual spend")}
+            </Button>
+          </div>
+
+          {mode === "subscription" ? (
+            <>
+              <div className="bento-presets">
+                {SUB_PCT_PRESETS.map((v) => (
+                  <Chip
+                    key={v}
+                    on={enabled && validPct && parsedPct === v}
+                    onClick={() => {
+                      setEnabled(true);
+                      setPctVal(String(v));
+                    }}
+                  >
+                    {v}%
+                  </Chip>
+                ))}
+              </div>
+              <div className="bento-ailimit-custom">
+                <Label className="bento-ailimit-custom-lbl" htmlFor="bot-ailimit-pct">{tr("Limit")}</Label>
+                <span className="bento-ailimit-input">
+                  <Input
+                    id="bot-ailimit-pct"
+                    className="plain"
+                    inputMode="numeric"
+                    value={pctVal}
+                    onChange={(e) => {
+                      setEnabled(true);
+                      setPctVal(e.target.value.replace(/[^\d]/g, "").slice(0, 3));
+                    }}
+                    aria-label={tr("Subscription limit in percent")}
+                  />
+                  <span className="bento-ailimit-unit">%</span>
+                </span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="bento-presets">
+                {SPEND_USD_PRESETS.map((v) => (
+                  <Chip
+                    key={v}
+                    on={enabled && validUsd && parsedUsd === v}
+                    onClick={() => {
+                      setEnabled(true);
+                      setUsdVal(String(v));
+                    }}
+                  >
+                    ${v}
+                  </Chip>
+                ))}
+              </div>
+              <div className="bento-ailimit-custom">
+                <Label className="bento-ailimit-custom-lbl" htmlFor="bot-ailimit-usd">{tr("Monthly cap")}</Label>
+                <span className="bento-ailimit-input">
+                  <span className="bento-ailimit-unit">$</span>
+                  <Input
+                    id="bot-ailimit-usd"
+                    className="plain"
+                    inputMode="decimal"
+                    value={usdVal}
+                    onChange={(e) => {
+                      setEnabled(true);
+                      setUsdVal(e.target.value.replace(/[^\d.]/g, "").slice(0, 8));
+                    }}
+                    aria-label={tr("Actual monthly spend limit in dollars")}
+                  />
+                </span>
+              </div>
+            </>
+          )}
+
+          <div className="bento-lv-hint">
+            <I.info />
+            <span>
+              {!enabled
+                ? tr("Unlimited by default. Turn on to cap scheduled runs by subscription % or actual spend.")
+                : mode === "subscription"
+                  ? tr("Pauses scheduled runs at {pct}% of your weekly subscription capacity across providers. You can still message {name} anytime.", { pct: validPct ? parsedPct : "–", name: bot.name })
+                  : tr("Pauses scheduled runs at ${usd} of actual monthly pay-per-use spend (subscription calls cost $0). Resets on the 1st.", { usd: validUsd ? parsedUsd : "–" })}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {mine && (
+        <div className="bento-sticky-foot">
+          <Button variant="ghost" disabled={busy} onClick={onBack}>
+            {tr("Cancel")}
+          </Button>
+          <Button variant="primary" busy={busy} disabled={busy || !dirty} onClick={() => void save()}>
+            {tr("Save")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function WorkView({ task, autoAdd }: { task: Task; autoAdd?: boolean }) {
   const tr = useT();
   const mine = isMine(task);
@@ -1126,8 +1374,8 @@ function WorkView({ task, autoAdd }: { task: Task; autoAdd?: boolean }) {
   const onCount = jobs.filter((j) => !j.paused).length;
   const allOn = jobs.length > 0 && onCount === jobs.length;
   const workItems = task.work ?? [];
-  const [adding, setAdding] = useState(!!autoAdd);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState<{ text: string } | null>(autoAdd ? { text: "" } : null);
+  const adding = draft !== null;
   const [busy, setBusy] = useState(false);
   const addInput = useRef<HTMLInputElement>(null);
 
@@ -1136,7 +1384,7 @@ function WorkView({ task, autoAdd }: { task: Task; autoAdd?: boolean }) {
   }, [adding]);
 
   const addWork = async () => {
-    const title = draft.trim();
+    const title = draft?.text.trim();
     if (!title || busy) return;
     setBusy(true);
     try {
@@ -1145,8 +1393,8 @@ function WorkView({ task, autoAdd }: { task: Task; autoAdd?: boolean }) {
         () => api.setWork(task.id, { title, status: "backlog" }),
         (r) => r.item && api.setWork(task.id, { id: r.item.id, remove: true }),
       );
-      setDraft("");
-      setAdding(false);
+      // The input stays editable while Add is pending. Only close the edit that was submitted.
+      setDraft((current) => current === draft ? null : current);
     } catch (e) {
       flash((e as Error).message);
     } finally {
@@ -1271,7 +1519,7 @@ function WorkView({ task, autoAdd }: { task: Task; autoAdd?: boolean }) {
       )}
 
       {mine && !adding && (
-        <Button variant="outline" className="bento-dashed-btn" onClick={() => setAdding(true)}>
+        <Button variant="outline" className="bento-dashed-btn" onClick={() => setDraft({ text: "" })}>
           <I.plus /> {tr("Add work")}
         </Button>
       )}
@@ -1285,12 +1533,12 @@ function WorkView({ task, autoAdd }: { task: Task; autoAdd?: boolean }) {
         >
           <Input
             ref={addInput}
-            value={draft}
+            value={draft.text}
             placeholder={tr("What should run, and when?")}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => setDraft({ text: e.target.value })}
             className="bento-flex1"
           />
-          <Button variant="primary" type="submit" busy={busy} disabled={busy || !draft.trim()}>
+          <Button variant="primary" type="submit" busy={busy} disabled={busy || !draft.text.trim()}>
             {tr("Add")}
           </Button>
         </form>
@@ -1299,7 +1547,7 @@ function WorkView({ task, autoAdd }: { task: Task; autoAdd?: boolean }) {
   );
 }
 
-function ShippedView({ task, stats }: { task: Task; stats?: BotStats }) {
+function ShippedView({ task, stats }: { task: Task; stats?: BotStats | null }) {
   const tr = useT();
   const shipped = stats?.shipped ?? 0;
   const doneItems = (task.work ?? []).filter((w) => w.status === "done");
@@ -1311,12 +1559,16 @@ function ShippedView({ task, stats }: { task: Task; stats?: BotStats }) {
         <span className="bento-ico purple bento-ico-lg">
           <I.pr />
         </span>
-        <span className="bento-big bento-big-sm">
-          {shipped}
-          <small>
-            {tr(shipped === 1 ? "PR" : "PRs")} · {monthShort}
-          </small>
-        </span>
+        {stats ? (
+          <span className="bento-big bento-big-sm">
+            {shipped}
+            <small>
+              {tr(shipped === 1 ? "PR" : "PRs")} · {monthShort}
+            </small>
+          </span>
+        ) : stats === null ? "–" : (
+          <Skeleton shape="block" className="sk-bot-shipped" />
+        )}
       </div>
       <div className="bento-tile bento-static">
         {doneItems.length > 0 ? (
@@ -1339,6 +1591,8 @@ function ShippedView({ task, stats }: { task: Task; stats?: BotStats }) {
               );
             })}
           </div>
+        ) : stats === null ? "–" : !stats ? (
+          <Skeleton className="sk-bot-spent" />
         ) : (
           <span className="bento-helper-text">
             {shipped > 0
@@ -1365,9 +1619,11 @@ function TeamView({ task }: { task: Task }) {
   const availableToAdd = others.filter((p) => !team.includes(p.id));
   const [busy, setBusy] = useState(false);
   const [ownerDraft, setOwnerDraft] = useState(task.ownerOffer?.to ?? task.owner ?? "");
+  const [askRoute, setAskRoute] = useState(false);
 
   useEffect(() => {
     setOwnerDraft(task.ownerOffer?.to ?? task.owner ?? "");
+    setAskRoute(false);
   }, [task.owner, task.ownerOffer?.to]);
 
   const members = [
@@ -1436,7 +1692,7 @@ function TeamView({ task }: { task: Task }) {
     }
   };
 
-  const offerOwner = async (target: string) => {
+  const offerOwner = async (target: string, routeQuestions?: "owner" | "keep") => {
     if (!mine || busy || !task.owner || !target) return;
     const nextTeam = target !== task.owner && !team.includes(target) ? [...team, target] : team;
     setBusy(true);
@@ -1444,7 +1700,9 @@ function TeamView({ task }: { task: Task }) {
       await api.setBot(task.id, {
         ...(nextTeam !== team ? { team: nextTeam } : {}),
         owner: target,
+        ...(routeQuestions ? { routeQuestions } : {}),
       });
+      setAskRoute(false);
       flash(
         target === task.owner
           ? tr("Handover offer canceled")
@@ -1478,6 +1736,7 @@ function TeamView({ task }: { task: Task }) {
 
   const incomingOffer = multi && !!task.owner && task.ownerOffer?.to === myId();
   const routingValue = bot.notify === "team" && team.length > 0 ? "__team__" : bot.manager || ownerId;
+  const currentRoutingLabel = routingValue === "__team__" ? tr("Everyone on team") : personName(routingValue);
   const crew = [ownerId, ...team].filter((x, i, a): x is string => !!x && a.indexOf(x) === i);
   const routingOptions = [
     ...crew.map((id) => ({ value: id, label: personName(id) })),
@@ -1487,6 +1746,7 @@ function TeamView({ task }: { task: Task }) {
     { value: ownerId, label: tr("{name} (current)", { name: ownerDisplay }) },
     ...others.map((p) => ({ value: p.id, label: p.name })),
   ];
+  const shouldAskRouting = !!ownerDraft && ownerDraft !== task.owner && routingValue !== ownerDraft;
 
   return (
     <div className="bento-dv">
@@ -1592,20 +1852,43 @@ function TeamView({ task }: { task: Task }) {
                 </Button>
               </div>
             ) : (
-              <div className="bento-input-row">
-                <Select
-                  ariaLabel={tr("Owner")}
-                  value={ownerDraft}
-                  disabled={busy}
-                  onChange={setOwnerDraft}
-                  options={ownerOptions}
-                />
-                {ownerDraft && ownerDraft !== task.owner && (
-                  <Button size="sm" variant="primary" disabled={busy} onClick={() => void offerOwner(ownerDraft)}>
-                    {tr("Hand over")}
-                  </Button>
+              <>
+                <div className="bento-input-row">
+                  <Select
+                    ariaLabel={tr("Owner")}
+                    value={ownerDraft}
+                    disabled={busy}
+                    onChange={(v) => {
+                      setOwnerDraft(v);
+                      setAskRoute(false);
+                    }}
+                    options={ownerOptions}
+                  />
+                  {ownerDraft && ownerDraft !== task.owner && !askRoute && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={busy}
+                      onClick={() => (shouldAskRouting ? setAskRoute(true) : void offerOwner(ownerDraft, "owner"))}
+                    >
+                      {tr("Hand over")}
+                    </Button>
+                  )}
+                </div>
+                {askRoute && ownerDraft && ownerDraft !== task.owner && (
+                  <div className="bento-field">
+                    <span className="bento-note">{tr("Also change where questions go to?")}</span>
+                    <div className="bento-row-actions">
+                      <Button size="sm" variant="primary" disabled={busy} onClick={() => void offerOwner(ownerDraft, "owner")}>
+                        {tr("Send to {name}", { name: personName(ownerDraft) })}
+                      </Button>
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => void offerOwner(ownerDraft, "keep")}>
+                        {tr("Keep {name}", { name: currentRoutingLabel })}
+                      </Button>
+                    </div>
+                  </div>
                 )}
-              </div>
+              </>
             )}
           </div>
         </div>
@@ -1712,7 +1995,7 @@ function DetailLayer({
   );
 }
 
-export function BotDetails({ task, stats, sheet, onClose, ask, initialView }: BotDetailsProps) {
+export function BotDetails({ task, stats, sheet, onClose, ask, onChannelSettings, initialView }: BotDetailsProps) {
   const tr = useT();
   const bot = task.bot!;
   const mine = isMine(task);
@@ -1726,6 +2009,24 @@ export function BotDetails({ task, stats, sheet, onClose, ask, initialView }: Bo
       : [],
   );
   const [closingId, setClosingId] = useState<number | null>(null);
+  const [runningOpen, setRunningOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("td-bento-running-open") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const toggleRunning = () => {
+    setRunningOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("td-bento-running-open", next ? "1" : "0");
+      } catch {
+        /* ignore storage errors */
+      }
+      return next;
+    });
+  };
   const nextId = useRef(initialView ? 2 : 1);
   const vpRef = useRef<HTMLDivElement>(null);
   const lastInitialNonce = useRef(initialView?.nonce ?? 0);
@@ -1833,6 +2134,8 @@ export function BotDetails({ task, stats, sheet, onClose, ask, initialView }: Bo
         return tr("Permission");
       case "budget":
         return tr("Spend");
+      case "ailimit":
+        return tr("AI usage limit");
       case "work":
         return tr("Work");
       case "shipped":
@@ -1888,7 +2191,8 @@ export function BotDetails({ task, stats, sheet, onClose, ask, initialView }: Bo
     asking: task.asking,
     needsYou: stats?.needsYou,
   });
-  const accentCss = "var(--live)";
+  const accentCss = botAccentCss(bot.face);
+  const hasBudgetTile = budget > 0 || spent > 0;
 
   const me = getMe();
   const teamAvatars = [
@@ -1940,6 +2244,8 @@ export function BotDetails({ task, stats, sheet, onClose, ask, initialView }: Bo
         return <PermissionView task={task} />;
       case "budget":
         return <BudgetView task={task} stats={stats} onBack={goBack} />;
+      case "ailimit":
+        return <AiLimitView task={task} stats={stats} onBack={goBack} />;
       case "work":
         return <WorkView task={task} autoAdd={entry.autoAddWork} />;
       case "shipped":
@@ -2002,12 +2308,6 @@ export function BotDetails({ task, stats, sheet, onClose, ask, initialView }: Bo
                       {ago(stats.lastWake)}
                     </span>
                   )}
-                  {stats?.nextWake && (
-                    <span className="bento-wake" title={tr("Next wake")}>
-                      <I.clock />
-                      {nextRunText(stats.nextWake)}
-                    </span>
-                  )}
                 </span>
               </span>
               {mine && (
@@ -2040,41 +2340,9 @@ export function BotDetails({ task, stats, sheet, onClose, ask, initialView }: Bo
               </div>
             )}
 
-            {keyGoals.map((g) => {
-              const ok = goalOnTarget(g);
-              const active = isGoalTrackingActive(task, g);
-              const latest = goalLatest(g);
-              const showUnitSmall = g.unit && g.unit !== "%" && g.unit !== "$";
-              return (
-                <Button
-                  key={g.id}
-                  variant="ghost"
-                  className={`bento-tile bento-nav bento-goal ${ok ? "ok" : "off"}${!active ? " is-paused" : ""}`}
-                  data-bento-key={`goal:${g.id}`}
-                  aria-label={`${g.metric}: ${latest == null ? tr("No reading") : formatGoalValue(latest, g.unit)}, ${tr("target")} ${formatGoalTarget(g)}`}
-                  onClick={handleTileClick("goal", g.id, `goal:${g.id}`)}
-                >
-                  <GoArrow />
-                  <span className="bento-g-name">{g.metric}</span>
-                  <span className="bento-g-row">
-                    <span className="bento-big">
-                      {latest == null ? "—" : formatGoalValue(latest, g.unit, true)}
-                      {latest != null && showUnitSmall && <small>{g.unit}</small>}
-                    </span>
-                    {!active && (
-                      <span className="bento-badge sm bento-paused-pill" title={tr("Tracking paused")}>
-                        <I.pause />
-                      </span>
-                    )}
-                    <span className={`bento-badge sm ${ok ? "ok" : "off"}`}>
-                      {ok ? <I.check /> : <I.target />}
-                      {formatGoalTarget(g, true)}
-                    </span>
-                  </span>
-                  <BentoSparkline goal={g} />
-                </Button>
-              );
-            })}
+            {keyGoals.map((goal) => (
+              <GoalTile key={goal.id} task={task} goal={goal} onOpen={handleTileClick("goal", goal.id, `goal:${goal.id}`)} />
+            ))}
 
             {allGoals.length > 0 && (
               <Button
@@ -2110,38 +2378,88 @@ export function BotDetails({ task, stats, sheet, onClose, ask, initialView }: Bo
               </Button>
             )}
 
-            {/* RUNNING Section */}
-            <div className="bento-sec">
-              <span>{tr("RUNNING")}</span>
-            </div>
-
-            {/* Spend Tile (row-span 2) */}
+            {/* RUNNING Section (collapsible) */}
             <Button
               variant="ghost"
-              className="bento-tile bento-nav bento-budget bento-row2"
-              data-bento-key="budget"
-              aria-label={tr("Spend {spent}", { spent: money(spent) })}
-              onClick={handleTileClick("budget", undefined, "budget")}
+              className="bento-sec bento-sec-toggle"
+              aria-expanded={runningOpen}
+              onClick={toggleRunning}
             >
-              <GoArrow />
-              <span className="bento-tile-top">
-                <span className="bento-ico blue">
-                  <I.wallet />
-                </span>
-                <span className="bento-t-label">{tr("Spend")}</span>
-              </span>
-              <span className="bento-ring">
-                <BentoSpendRing spent={spent} cap={budget} size={104} stroke={11} />
-                <span className="bento-ring-center">
-                  <b>{money(spent)}</b>
-                  <span>{budget > 0 ? tr("of ${n}", { n: budget }) : tr("this month")}</span>
-                </span>
-              </span>
-              <span className="bento-budget-foot">
-                {budget > 0 && <span className="bento-badge sm">{spendPct}%</span>}
-                <span>{monthShort}</span>
+              <span>{tr("RUNNING")}</span>
+              <span className={`bento-sec-chev${runningOpen ? " open" : ""}`} aria-hidden="true">
+                <I.chevronDown />
               </span>
             </Button>
+
+            {runningOpen && (
+              <>
+            {/* Channel settings tile for fixed Bots (Personal Assistant / Inbox manager) */}
+            {onChannelSettings && stats?.ib && (
+              <Button
+                variant="ghost"
+                className="bento-tile bento-nav bento-team-row bento-span2"
+                onClick={onChannelSettings}
+              >
+                <span className="bento-ico blue">
+                  <I.tray />
+                </span>
+                <span className="bento-lv-main">
+                  <span className="bento-t-label">{tr("Inbox › Channels and style")}</span>
+                  <span className="bento-lv-name">
+                    {stats.ib.on ? tr("On") : tr("Off")} · {stats.ib.looked} / {stats.ib.drafts}
+                  </span>
+                </span>
+                <GoArrow className="bento-go-inline" />
+              </Button>
+            )}
+            {onChannelSettings && stats?.wa && (
+              <Button
+                variant="ghost"
+                className="bento-tile bento-nav bento-team-row bento-span2"
+                onClick={onChannelSettings}
+              >
+                <span className="bento-ico green">
+                  <I.message />
+                </span>
+                <span className="bento-lv-main">
+                  <span className="bento-t-label">{tr("Messenger settings")}</span>
+                  <span className="bento-lv-name">
+                    {stats.wa.linked ? tr("Connected") : tr("Not linked")} · {stats.wa.fromYou + stats.wa.fromAssistant}
+                  </span>
+                </span>
+                <GoArrow className="bento-go-inline" />
+              </Button>
+            )}
+
+            {/* Spend Tile (row-span 2 when a budget or spend exists) */}
+            {hasBudgetTile && (
+              <Button
+                variant="ghost"
+                className="bento-tile bento-nav bento-budget bento-row2"
+                data-bento-key="budget"
+                aria-label={stats ? tr("Spend {spent}", { spent: money(spent) }) : tr("Spend")}
+                onClick={handleTileClick("budget", undefined, "budget")}
+              >
+                <GoArrow />
+                <span className="bento-tile-top">
+                  <span className="bento-ico blue">
+                    <I.wallet />
+                  </span>
+                  <span className="bento-t-label">{tr("Spend")}</span>
+                </span>
+                <span className="bento-ring">
+                  <BentoSpendRing spent={stats ? spent : 0} cap={budget} size={104} stroke={11} />
+                  <span className="bento-ring-center">
+                    {stats ? <b>{money(spent)}</b> : stats === null ? "–" : <Skeleton className="sk-bot-spent-sm" />}
+                    <span>{budget > 0 ? tr("of ${n}", { n: budget }) : tr("this month")}</span>
+                  </span>
+                </span>
+                <span className="bento-budget-foot">
+                  {budget > 0 && !!stats && <span className="bento-badge sm">{spendPct}%</span>}
+                  <span>{monthShort}</span>
+                </span>
+              </Button>
+            )}
 
             {/* Work Tile */}
             <Button
@@ -2186,7 +2504,7 @@ export function BotDetails({ task, stats, sheet, onClose, ask, initialView }: Bo
               variant="ghost"
               className="bento-tile bento-nav bento-small"
               data-bento-key="shipped"
-              aria-label={tr("Shipped {n} PRs", { n: shipped })}
+              aria-label={stats ? tr("Shipped {n} PRs", { n: shipped }) : tr("Shipped")}
               onClick={handleTileClick("shipped", undefined, "shipped")}
             >
               <GoArrow />
@@ -2197,10 +2515,14 @@ export function BotDetails({ task, stats, sheet, onClose, ask, initialView }: Bo
                 <span className="bento-t-label">{tr("Shipped")}</span>
               </span>
               <span className="bento-small-bottom">
-                <span className="bento-big">
-                  {shipped}
-                  <small>{tr(shipped === 1 ? "PR" : "PRs")}</small>
-                </span>
+                {stats ? (
+                  <span className="bento-big">
+                    {shipped}
+                    <small>{tr(shipped === 1 ? "PR" : "PRs")}</small>
+                  </span>
+                ) : stats === null ? "–" : (
+                  <Skeleton shape="block" className="sk-bot-shipped" />
+                )}
                 <span className="bento-bars" aria-hidden="true">
                   <i className="bento-bar" style={{ height: "30%" }} />
                   <i className="bento-bar" style={{ height: "55%" }} />
@@ -2260,23 +2582,20 @@ export function BotDetails({ task, stats, sheet, onClose, ask, initialView }: Bo
               </Button>
             )}
 
-            {/* Team Tile */}
-            <Button
-              variant="ghost"
-              className={`bento-tile bento-nav bento-small${!hasChatGraph ? " bento-span2" : ""}`}
-              data-bento-key="team"
-              aria-label={tr("Team")}
-              onClick={handleTileClick("team", undefined, "team")}
-            >
-              <GoArrow />
-              <span className="bento-tile-top">
+            {/* Team Tile (compact single-row when spanning full width; vertical when paired next to Chart in chat) */}
+            {!hasChatGraph ? (
+              <Button
+                variant="ghost"
+                className="bento-tile bento-nav bento-team-row bento-span2"
+                data-bento-key="team"
+                aria-label={tr("Team")}
+                onClick={handleTileClick("team", undefined, "team")}
+              >
                 <span className="bento-ico gray">
                   <I.people />
                 </span>
                 <span className="bento-t-label">{tr("Team")}</span>
-              </span>
-              <span className="bento-small-bottom">
-                <span className="bento-stack">
+                <span className="bento-stack bento-ml-auto">
                   {teamAvatars.slice(0, 4).map((m) => (
                     <span key={m.id} className="bento-av" style={{ background: m.color }}>
                       {m.letter}
@@ -2284,8 +2603,100 @@ export function BotDetails({ task, stats, sheet, onClose, ask, initialView }: Bo
                   ))}
                 </span>
                 <span className="bento-big bento-big-md">{teamAvatars.length}</span>
-              </span>
-            </Button>
+                <GoArrow className="bento-go-inline" />
+              </Button>
+            ) : (
+              <Button
+                variant="ghost"
+                className="bento-tile bento-nav bento-small"
+                data-bento-key="team"
+                aria-label={tr("Team")}
+                onClick={handleTileClick("team", undefined, "team")}
+              >
+                <GoArrow />
+                <span className="bento-tile-top">
+                  <span className="bento-ico gray">
+                    <I.people />
+                  </span>
+                  <span className="bento-t-label">{tr("Team")}</span>
+                </span>
+                <span className="bento-small-bottom">
+                  <span className="bento-stack">
+                    {teamAvatars.slice(0, 4).map((m) => (
+                      <span key={m.id} className="bento-av" style={{ background: m.color }}>
+                        {m.letter}
+                      </span>
+                    ))}
+                  </span>
+                  <span className="bento-big bento-big-md">{teamAvatars.length}</span>
+                </span>
+              </Button>
+            )}
+
+            {/* AI Usage Limit Tile (when enabled) */}
+            {bot.aiLimit && (() => {
+              const lim = bot.aiLimit;
+              const isSub = lim.mode === "subscription";
+              const used = isSub ? (stats?.aiSubPct ?? 0) : (stats?.aiPaid ?? 0);
+              const cap = isSub ? lim.pct : lim.usd;
+              const fillPct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
+              const aiState = stats?.aiLimitState ?? (cap > 0 && used >= cap ? "over" : cap > 0 && used >= cap * 0.8 ? "near" : "ok");
+              const badge = aiState === "over" ? tr("Reached") : aiState === "near" ? tr("Near limit") : isSub ? tr("Subscription") : tr("Actual spend");
+              const summary = isSub
+                ? tr("{used} / {pct}% of subscription", { used: formatSubPct(used), pct: lim.pct })
+                : tr("{used} / ${usd} actual spend", { used: money(used), usd: lim.usd });
+              return (
+                <Button
+                  variant="ghost"
+                  className={`bento-tile ${mine ? "bento-nav" : "bento-static"} bento-ailimit-tile bento-span2`}
+                  data-bento-key="ailimit"
+                  aria-label={`${tr("AI usage limit")}: ${summary}`}
+                  onClick={mine ? handleTileClick("ailimit", undefined, "ailimit") : undefined}
+                >
+                  {mine && <GoArrow />}
+                  <span className="bento-tile-top">
+                    <span className="bento-ico purple">
+                      <I.gauge />
+                    </span>
+                    <span className="bento-t-label">{tr("AI usage limit")}</span>
+                    <span className={`bento-badge sm ${aiState === "ok" ? "ok" : "off"}`}>
+                      {badge}
+                    </span>
+                  </span>
+                  <span className="bento-ai-bar" aria-hidden="true">
+                    <i className={aiState === "over" ? "over" : aiState === "near" ? "near" : ""} style={{ width: `${Math.max(fillPct, used > 0 ? 3 : 0)}%` }} />
+                  </span>
+                  <span className="bento-ailimit-foot">
+                    <span>{summary}</span>
+                    <span>{isSub ? tr("Weekly") : tr("Resets 1st")}</span>
+                  </span>
+                </Button>
+              );
+            })()}
+
+            {/* Dashed buttons for unset Monthly budget & AI usage limit (matching Set a goal / New Bot) */}
+            {!hasBudgetTile && mine && (
+              <Button
+                variant="outline"
+                className="bento-dashed-btn bento-span2"
+                data-bento-key="budget"
+                onClick={handleTileClick("budget", undefined, "budget")}
+              >
+                <I.plus /> {tr("Add monthly budget")}
+              </Button>
+            )}
+            {!bot.aiLimit && mine && (
+              <Button
+                variant="outline"
+                className="bento-dashed-btn bento-span2"
+                data-bento-key="ailimit"
+                onClick={handleTileClick("ailimit", undefined, "ailimit")}
+              >
+                <I.plus /> {tr("Add AI usage limit")}
+              </Button>
+            )}
+              </>
+            )}
           </div>
         </div>
 
@@ -2332,7 +2743,7 @@ export function BotTopBento({
   onExpand,
 }: {
   task: Task;
-  stats?: BotStats;
+  stats?: BotStats | null;
   onExpand: (view?: BentoViewKind, param?: string) => void;
 }) {
   const tr = useT();
@@ -2373,13 +2784,13 @@ export function BotTopBento({
       <Button
         variant="ghost"
         className="bento-top-tile"
-        aria-label={tr("Spend {spent}", { spent: money(spent) })}
+        aria-label={stats ? tr("Spend {spent}", { spent: money(spent) }) : tr("Spend")}
         onClick={() => onExpand("budget")}
       >
         <span className="bento-ico blue bento-ico-xs">
           <I.wallet />
         </span>
-        <span className="bento-top-val">{money(spent)}</span>
+        {stats ? <span className="bento-top-val">{money(spent)}</span> : stats === null ? "–" : <Skeleton className="sk-bot-spent-sm" />}
         {budget > 0 && <span className="bento-top-sub">/${budget}</span>}
       </Button>
 

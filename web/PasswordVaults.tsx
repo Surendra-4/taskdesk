@@ -11,7 +11,7 @@ import { api, type PwComputer, type PwToSetUp, type PwItem, type PwLevel, type P
 import { filterBy, rankBy, terms } from "./search.ts";
 import { SetGroup, SetRow, SetTitle } from "./Settings.tsx";
 import { I } from "./icons.tsx";
-import { Select, Notice, Segmented, Badge, Button, Dot, Highlight, SearchEmpty, SearchField, type DotTone, SkeletonRows } from "./ui.tsx";
+import { Select, Notice, Segmented, Badge, Button, Dot, IconButton, Highlight, SearchEmpty, SearchField, type DotTone, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
@@ -136,7 +136,30 @@ export function BackTo({ label, onBack }: { label: string; onBack: () => void })
   );
 }
 
-/** The person's vaults: one row per vault with its access as a sentence and Open ›, which opens the vault's own page. */
+/** A level's sign in a row (the same icons as Connectors); the tooltip says it in words. */
+export const LEVEL_ICON: Record<PwLevel, () => ReactNode> = { free: () => <I.zap />, approval: () => <I.fingerprint />, never: () => <I.eyeOff /> };
+
+/** One fixed-width icon column of a list row (Devices, vaults, connected password managers): the words in its tooltip. */
+export function PwCell({ tip, tone, children }: { tip?: string; tone?: "bad" | "warn" | "ok"; children?: ReactNode }) {
+  return (
+    <span className={`pwl-cell ${tone ?? ""}`} data-tip={tip} aria-label={tip} role={tip ? "img" : undefined}>
+      {children}
+    </span>
+  );
+}
+/** A count with its icon, right-aligned; 0 keeps the column's room but shows nothing. */
+export function PwNum({ n, tip, children }: { n: number | null | undefined; tip: string; children: ReactNode }) {
+  if (!n) return <span className="pwl-num" aria-hidden />;
+  return (
+    <span className="pwl-num" data-tip={tip} aria-label={tip} role="img">
+      {n}
+      {children}
+    </span>
+  );
+}
+
+/** The person's vaults: one row per vault, the name on the left and its counts, sync and level as icon columns on the
+ *  right (the words in their tooltips). The whole row opens the vault's own page (a click, or Enter on the row). */
 export function VaultList({ page, onOpen, onAdd }: { page: PwOpenPage; onOpen: (slug: string) => void; onAdd: () => void }) {
   const tr = useT();
   const vaults = loginVaults(page);
@@ -149,47 +172,67 @@ export function VaultList({ page, onOpen, onAdd }: { page: PwOpenPage; onOpen: (
           </Button>
         </SetRow>
       )}
-      {vaults.map((v) => (
-        <SetRow key={v.slug} label={v.name} status={<Access level={v.level} />}>
-          <span className="muted small">
-            {counts(tr, v)}
-            {v.from?.sync && <span className="live-word"> · {tr("kept in sync")}</span>}
-          </span>
-          <Button variant="outline" size="sm" onClick={() => onOpen(v.slug)}>
-            {tr("Open ›")}
-          </Button>
-        </SetRow>
-      ))}
+      {vaults.map((v) => {
+        const from = v.from ? (page.connected.find((c) => c.slug === v.from!.vault)?.name ?? v.from.vault) : "";
+        const level = `${tr(ACCESS[v.level].sentence)} · ${tr(LEVEL[v.level].tip)}`;
+        return (
+          <div
+            key={v.slug}
+            className="mrow set-row pwl-row pwl-open"
+            role="button"
+            tabIndex={0}
+            aria-label={tr("Open {name}", { name: v.name })}
+            onClick={() => onOpen(v.slug)}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+              e.preventDefault();
+              onOpen(v.slug);
+            }}
+          >
+            <span className="pwl-who">
+              <span className="set-label-text pwl-name" title={v.name}>{v.name}</span>
+              {v.from?.error && <span className="pwl-desc bad" title={v.from.error}>{v.from.error}</span>}
+            </span>
+            <span className="pwl-cells">
+              <PwNum n={v.logins} tip={tr("{n} logins", { n: v.logins })}><I.key /></PwNum>
+              <PwNum n={v.cards} tip={tr("{n} cards", { n: v.cards })}><I.card /></PwNum>
+              <PwNum n={v.passkeys} tip={tr("{n} passkeys", { n: v.passkeys ?? 0 })}><I.passkey /></PwNum>
+              <PwNum n={v.notes} tip={tr("{n} notes", { n: v.notes })}><I.note /></PwNum>
+              {v.from?.sync ? (
+                <PwCell tip={v.from.error ? tr("Kept in sync with {name} · the last copy failed", { name: from }) : tr("Kept in sync with {name}", { name: from })} tone={v.from.error ? "bad" : undefined}>
+                  {v.from.error ? <I.warn /> : <I.refresh />}
+                </PwCell>
+              ) : (
+                <PwCell />
+              )}
+              <PwCell tip={level}>{LEVEL_ICON[v.level]()}</PwCell>
+              <span className="pwl-chev" aria-hidden>
+                <I.chevron />
+              </span>
+            </span>
+          </div>
+        );
+      })}
     </SetGroup>
   );
 }
 
 type Platform = "mac" | "windows" | "linux";
-/** How a computer keeps its key and asks, in its own words: a Mac (Secure Enclave, Touch ID), Windows (Windows' data
- *  protection, Windows Hello or the app's dialog) or Linux (the keyring or a file only that user reads, the app's
- *  dialog: Linux has no Touch ID equivalent). electron/devicekey.cjs, docs/passwords.md "Devices". */
-function computerSub(tr: Tr, c: PwComputer): string {
+const PLATFORM_ICON: Record<Platform, () => ReactNode> = { mac: () => <I.apple />, windows: () => <I.windows />, linux: () => <I.monitor /> };
+const kindOf = (tr: Tr, platform: Platform) => (platform === "windows" ? tr("Windows PC") : platform === "linux" ? tr("Linux computer") : tr("Mac"));
+/** Where a computer keeps its key and how it asks, as an icon and its words: a Mac (Secure Enclave, Touch ID), Windows
+ *  (Windows' data protection, Windows Hello or the app's dialog) or Linux (the keyring or a file only that user reads,
+ *  the app's dialog: Linux has no Touch ID equivalent). electron/devicekey.cjs, docs/passwords.md "Devices". */
+function keyCell(tr: Tr, c: PwComputer): { icon: ReactNode; tip: string; tone?: "warn" } {
   const platform = c.platform ?? "mac";
-  const kind = platform === "windows" ? tr("Windows PC") : platform === "linux" ? tr("Linux computer") : tr("Mac");
-  const link = c.linked ? tr("{kind}, linked with your phone", { kind }) : tr("{kind}, on its own (link it on the phone: Settings › Your computer)", { kind });
-  const away = c.online ? [] : [tr("offline now")];
   if (platform === "windows" || platform === "linux") {
     const store = c.store === "dpapi" ? tr("Key kept by Windows' data protection") : c.store === "keyring" ? tr("Key kept in your keyring") : tr("Key in a file only you can read (no keyring found)");
     const how = c.presence === "hello" ? tr("approves with Windows Hello") : platform === "windows" ? tr("approves with a confirmation (Windows Hello is not set up)") : tr("approves with a confirmation (Linux has no Touch ID)");
-    // The app there keeps the line itself: while it holds the key, every task's commands ask there first.
-    return [link, ...away, `${store}; ${how}`, tr("Commands there ask you once per chat, also with “Run on my computer without asking” on")].join(" · ");
+    return { icon: c.store === "dpapi" || c.store === "keyring" ? <I.shield /> : <I.file />, tip: `${store}; ${how}` };
   }
-  return [
-    link,
-    ...away,
-    c.bound
-      ? tr("Key bound to Taskdesk's signed helper: its Touch ID approvals count on their own")
-      : c.canBind
-        ? c.onlyHere
-          ? tr("Give your phone the vaults only this computer holds first, then bind the key")
-          : tr("Bind the key to Taskdesk's signed helper, so its Touch ID approvals count on their own")
-        : tr("Its Touch ID approvals count only with the Computer guard on (update Taskdesk there for the signed helper)"),
-  ].join(" · ");
+  if (c.bound) return { icon: <I.fingerprint />, tip: tr("Key bound to Taskdesk's signed helper: its Touch ID approvals count on their own") };
+  if (c.canBind) return { icon: <I.fingerprint />, tip: c.onlyHere ? tr("Give your phone the vaults only this computer holds first, then bind the key") : tr("Bind the key to Taskdesk's signed helper, so its Touch ID approvals count on their own") };
+  return { icon: <I.fingerprint />, tip: tr("Its Touch ID approvals count only with the Computer guard on (update Taskdesk there for the signed helper)"), tone: "warn" };
 }
 const setUpSub = (tr: Tr, platform: Platform) =>
   platform === "windows"
@@ -199,6 +242,29 @@ const setUpSub = (tr: Tr, platform: Platform) =>
       : tr("Keeps the key in its Secure Enclave; approves with Touch ID");
 const setUpTip = (tr: Tr, platform: Platform) =>
   platform === "windows" ? tr("Make this computer's key for your vaults (kept by Windows) · C") : platform === "linux" ? tr("Make this computer's key for your vaults (kept in your keyring) · C") : tr("Make this computer's key for your vaults (Secure Enclave) · C");
+
+/** A device's row: its platform icon and name on the left, its buttons, then the icon columns linked · online · key
+ *  (the words in their tooltips). Text under the name only when something is missing. */
+function DeviceRow({ icon, kind, name, sub, actions, link, online, store, end }: { icon: ReactNode; kind: string; name: string; sub?: ReactNode; actions?: ReactNode; link?: ReactNode; online?: ReactNode; store?: ReactNode; /** last, after the columns: Remove */ end?: ReactNode }) {
+  return (
+    <div className="mrow set-row pwl-row">
+      <span className="pwl-lead" data-tip={kind} aria-label={kind} role="img">
+        {icon}
+      </span>
+      <span className={`pwl-who ${sub ? "two" : ""}`}>
+        <span className="set-label-text pwl-name" title={name}>{name}</span>
+        {sub && <span className="pwl-desc">{sub}</span>}
+      </span>
+      {actions && <span className="pwl-acts">{actions}</span>}
+      <span className="pwl-cells">
+        {link ?? <PwCell />}
+        {online ?? <PwCell />}
+        {store ?? <PwCell />}
+        <span className="pwl-end">{end}</span>
+      </span>
+    </div>
+  );
+}
 
 /** Your devices: the phone and each of the person's computers (any number: Mac, Windows, Linux) hold their own keys of
  *  the vaults that ask you, and each works alone. Linked (the pairing, Settings › Your computer on the phone), they
@@ -260,35 +326,70 @@ export function Devices({ page, flash, reload }: { page: Extract<PwPage, { avail
     return () => (window.removeEventListener("keydown", k), window.removeEventListener(VAULT_ACTION, take));
   }, []);
   return (
-    <SetGroup title={tr("Your devices")} note={tr("Each device keeps its own key for the vaults that ask you, and works on its own. Set up as many computers as you like; link your phone with each and they show the same vaults. A request goes to all of them, and any one decides.")}>
-      <SetRow label={tr("Phone")} status={page.phone ? tr("Set up: opens your vaults with Face ID and approves") : tr("Not set up: open Passwords in the phone app")}>
-        <Badge tone={page.phone ? "neutral" : "outline"}>{tr(page.phone ? "Ready" : "Not set up")}</Badge>
-      </SetRow>
+    <SetGroup title={tr("Your devices")} note={<>{tr("Each device keeps its own key for the vaults that ask you, and works on its own. Set up as many computers as you like; link your phone with each and they show the same vaults. A request goes to all of them, and any one decides.")}{computers.some((c) => c.platform === "windows" || c.platform === "linux") && <> {tr("Commands on a Windows or Linux computer ask you there once per chat, also with “Run on my computer without asking” on.")}</>}</>}>
+      <DeviceRow
+        icon={<I.phone />}
+        kind={tr("Phone")}
+        name={tr("Phone")}
+        sub={page.phone ? undefined : tr("Not set up: open Passwords in the phone app")}
+        store={page.phone ? <PwCell tip={tr("Set up: opens your vaults with Face ID and approves")}><I.fingerprint /></PwCell> : undefined}
+      />
       {confirmUi}
-      {computers.map((c) => (
-        <SetRow key={c.publicKey} label={computerLabel(c)} status={computerSub(tr, c)}>
-          {c.linked && c.toShare > 0 && (
-            <Button size="sm" disabled={busy || !c.online} onClick={() => share(c)} tip={tr("Give your phone the vaults only this computer holds (you approve there) · C")}>
-              {tr("Give phone {n} vaults", { n: c.toShare })}
-            </Button>
-          )}
-          {canBind(c) && (
-            <Button size="sm" variant={c.linked && c.toShare > 0 ? "outline" : "primary"} disabled={busy || !c.online} onClick={() => bind(c)} tip={tr("The one-time switch to a key bound to Taskdesk's signed helper: your phone gets the vaults only there first, then Touch ID, then pair the phone again · C")}>
-              {tr("Bind key")}
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void remove(c)} tip={tr("Remove this computer: its copies of your vaults go, your other devices keep theirs")}>
-            {tr("Remove")}
-          </Button>
-          <Badge>{tr("Ready")}</Badge>
-        </SetRow>
-      ))}
+      {computers.map((c) => {
+        const platform = c.platform ?? "mac";
+        const store = keyCell(tr, c);
+        return (
+          <DeviceRow
+            key={c.publicKey}
+            icon={PLATFORM_ICON[platform]()}
+            kind={kindOf(tr, platform)}
+            name={computerLabel(c)}
+            actions={
+              (c.linked && c.toShare > 0) || canBind(c) ? (
+                <>
+                  {c.linked && c.toShare > 0 && (
+                    <Button size="sm" disabled={busy || !c.online} onClick={() => share(c)} tip={tr("Give your phone the vaults only this computer holds (you approve there) · C")}>
+                      {tr("Give phone {n} vaults", { n: c.toShare })}
+                    </Button>
+                  )}
+                  {canBind(c) && (
+                    <Button size="sm" variant={c.linked && c.toShare > 0 ? "outline" : "primary"} disabled={busy || !c.online} onClick={() => bind(c)} tip={tr("The one-time switch to a key bound to Taskdesk's signed helper: your phone gets the vaults only there first, then Touch ID, then pair the phone again · C")}>
+                      {tr("Bind key")}
+                    </Button>
+                  )}
+                </>
+              ) : undefined
+            }
+            link={
+              c.linked ? (
+                <PwCell tip={tr("Linked with your phone")}><I.link /></PwCell>
+              ) : (
+                <PwCell tone="warn" tip={tr("On its own: link it on the phone (Settings › Your computer)")}><I.unlink /></PwCell>
+              )
+            }
+            online={<PwCell tip={c.online ? tr("Online") : tr("Offline now")}><Dot tone={c.online ? "ok" : "muted"} /></PwCell>}
+            store={<PwCell tip={store.tip} tone={store.tone}>{store.icon}</PwCell>}
+            end={
+              <IconButton size="sm" disabled={busy} onClick={() => void remove(c)} label={tr("Remove {host}", { host: computerLabel(c) })} tip={tr("Remove this computer: its copies of your vaults go, your other devices keep theirs")}>
+                <I.trash />
+              </IconButton>
+            }
+          />
+        );
+      })}
       {toSetUp.map((t, i) => (
-        <SetRow key={t.mac} label={t.name} status={setUpSub(tr, t.platform)}>
-          <Button variant="primary" size="sm" kbd={i === 0 ? "C" : undefined} disabled={busy} onClick={() => setUp(t)} tip={setUpTip(tr, t.platform)}>
-            {tr("Set up")}
-          </Button>
-        </SetRow>
+        <DeviceRow
+          key={t.mac}
+          icon={PLATFORM_ICON[t.platform]()}
+          kind={kindOf(tr, t.platform)}
+          name={t.name}
+          actions={
+            <Button variant="primary" size="sm" kbd={i === 0 ? "C" : undefined} disabled={busy} onClick={() => setUp(t)} tip={setUpTip(tr, t.platform)}>
+              {tr("Set up")}
+            </Button>
+          }
+          store={<PwCell tip={setUpSub(tr, t.platform)}>{t.platform === "mac" ? <I.fingerprint /> : <I.shield />}</PwCell>}
+        />
       ))}
       {!computers.length && !toSetUp.length && (
         <SetRow label={tr("Computers")} sub={page.anyComputer ? tr("Open Taskdesk on your computer, with Taskdesk up to date there, to set it up here") : tr("Connect a computer to Taskdesk first (⇧D), with Taskdesk up to date there")} />

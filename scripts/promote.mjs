@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The steps of .github/workflows/promote.yml that are not a phone store (docs/RELEASING.md, "Channels and promotion").
-//   plan --to beta|stable [--branch release/X.Y] [--commit <sha>] [--older-desktop] [--platforms server,desktop|ios|android|all] [--dry-run]   the plan: JSON into $RUNNER_TEMP/plan.json (or --out), the
+//   plan --to beta|stable [--branch release/X.Y] [--commit <sha>] [--older-desktop] [--skip-canary] [--platforms server,desktop|ios|android|all] [--dry-run]   the plan: JSON into $RUNNER_TEMP/plan.json (or --out), the
 //                                                         text into the log and the job summary, outputs for the jobs
 //   release                                              the tag and the GitHub release of the plan
 //   changelog                                            stable only: a branch with CHANGELOG "Unreleased" moved into
@@ -27,9 +27,10 @@ async function plan() {
   const commit = opt('commit') || undefined
   const branch = opt('branch') || undefined
   const olderDesktop = argv.includes('--older-desktop')
+  const skipCanary = argv.includes('--skip-canary')
   const platforms = opt('platforms') || 'server,desktop'
   if (to === 'stable' && platforms !== 'server,desktop') throw new Error('Choose mobile platforms only on a manual beta.')
-  const p = to === 'beta' ? await planBeta({ commit, branch, olderDesktop, platforms }) : await planStable({ commit, branch, olderDesktop })
+  const p = to === 'beta' ? await planBeta({ commit, branch, olderDesktop, platforms, skipCanary }) : await planStable({ commit, branch, olderDesktop, skipCanary })
   if (p.android && isOff(process.env.PLAY_PROMOTE)) throw new Error('PLAY_PROMOTE blocks this Android promotion. Wait for the hold to lift or select a beta without Android.')
   const dryRun = argv.includes('--dry-run')
   if (!dryRun) {

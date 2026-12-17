@@ -15,7 +15,7 @@ export function codexUsage(params: Record<string, unknown> | undefined, threadId
 /** A manual compaction the person asked for: `/compact`, alone or with instructions after it (what to keep). null: a
  *  plain message ("/compacting is slow" is not a command). */
 export function compactRequest(message: string): { instructions: string } | null {
-  const m = message.trim().match(/^\/compact(?:\s+([\s\S]*))?$/);
+  const m = message.trim().match(/^\/compact(?:\s+([\s\S]*))?$/i);
   return m ? { instructions: (m[1] ?? '').trim() } : null;
 }
 

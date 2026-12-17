@@ -1,0 +1,100 @@
+{
+  "about": "The chat canary's scenarios (scripts/chat-canary.mjs, docs/chat-canary.md): what a chat must do on every model. Each runs as messages in one chat per engine, in this order, so a run stays cheap. Steps: send (a message, optional attach), expect (checks on what came since the last action), pick / picks / answer (a question card, as the apps send it), explain (a question on an option), next (a done card's next step), switch (move the chat to the next engine of the run). {run} is the run's id. Every bug in chats gets a scenario here.",
+  "scenarios": [
+    {
+      "id": "text",
+      "title": "Plain text with Markdown",
+      "steps": [
+        { "send": "Chat canary test {run}. Answer in plain chat text: the word CANARY-TEXT-41 and a fenced code block with the line `echo canary`. Then call Taskdesk's report_done tool with the summary \"text ok\". Do nothing else: no files, no commands." },
+        { "expect": { "done": true, "says": ["CANARY-TEXT-41"] } }
+      ]
+    },
+    {
+      "id": "image-in",
+      "title": "An image sent to the agent",
+      "steps": [
+        { "send": "[image #1] Open the attached image. One color fills all of it. Call report_done with the summary \"Color: <the color in one English word>\".", "attach": ["red.png"] },
+        { "expect": { "done": true, "says": ["red"] } }
+      ]
+    },
+    {
+      "id": "file-in",
+      "title": "A text file sent to the agent",
+      "steps": [
+        { "send": "Read the attached text file. It names a code word. Call report_done with the summary \"Word: <the code word>\".", "attach": ["word.txt"] },
+        { "expect": { "done": true, "says": ["ZEBRA-4417"] } }
+      ]
+    },
+    {
+      "id": "ask-single",
+      "title": "Question card: one option with a note",
+      "steps": [
+        { "send": "Call Taskdesk's ask_user tool now with the question \"Canary: pick a fruit\" and exactly three options: Apple, Pear, Plum. When my answer comes, call report_done with a summary that repeats the option I picked and my note, word for word." },
+        { "expect": { "ask": { "options": 3 } } },
+        { "pick": "Pear", "note": "NOTE-PEACH-77" },
+        { "expect": { "done": true, "says": ["Pear", "NOTE-PEACH-77"] } }
+      ]
+    },
+    {
+      "id": "ask-multi",
+      "title": "Question card: several options",
+      "steps": [
+        { "send": "Call ask_user now with the question \"Canary: pick colors\", the options Red, Green and Blue, and multi set to true so I can pick several. When my answer comes, call report_done with a summary that names every color I picked." },
+        { "expect": { "ask": { "options": 3, "multi": true } } },
+        { "picks": ["Red", "Blue"] },
+        { "expect": { "done": true, "says": ["Red", "Blue"] } }
+      ]
+    },
+    {
+      "id": "ask-input",
+      "title": "Question card: a written answer",
+      "steps": [
+        { "send": "Call ask_user now with the question \"Canary: type the code\", no options, and input set (placeholder \"Code\") so I write the answer. When it comes, call report_done with a summary that repeats it word for word." },
+        { "expect": { "ask": { "input": true } } },
+        { "answer": "TYPED-9931" },
+        { "expect": { "done": true, "says": ["TYPED-9931"] } }
+      ]
+    },
+    {
+      "id": "ask-explain",
+      "title": "Question card: a question on an option",
+      "steps": [
+        { "send": "Call ask_user now with the question \"Canary: which plan?\" and the options Plan A and Plan B. If I ask you something about an option, answer it with Taskdesk's card_answer tool and wait for my pick. Once I pick, call report_done with a summary that names the plan." },
+        { "expect": { "ask": { "options": 2 } } },
+        { "explain": 0, "text": "What is Plan A? Answer with a sentence that contains EXPLAIN-OK-62." },
+        { "expect": { "answered": ["EXPLAIN-OK-62"] } },
+        { "pick": "Plan A" },
+        { "expect": { "done": true, "says": ["Plan A"] } }
+      ]
+    },
+    {
+      "id": "done-next",
+      "title": "Done card: a next step",
+      "steps": [
+        { "send": "Call report_done now with the summary \"next step test\" and exactly one next step: label \"Send the code\", kind \"here\", reply \"NEXT-STEP-5521\". When that message comes back to you, call report_done with a summary that repeats it word for word." },
+        { "expect": { "done": { "nextSteps": 1 } } },
+        { "next": 0 },
+        { "expect": { "done": true, "says": ["NEXT-STEP-5521"] } }
+      ]
+    },
+    {
+      "id": "media-out",
+      "title": "An image the agent shows on its card",
+      "steps": [
+        { "send": "Copy the file canary.png from the working folder to ~/ui-walkthroughs/canary-{run}.png (make the folder if needed). Then call report_done with the summary \"media ok\" and that file's absolute path in media." },
+        { "expect": { "done": { "media": 1 } } }
+      ]
+    },
+    {
+      "id": "handover",
+      "title": "Switch the model in the middle of a chat",
+      "steps": [
+        { "send": "Remember this code word for later in this chat: ORCA-5150. Call report_done with the summary \"noted\"." },
+        { "expect": { "done": true } },
+        { "switch": "next" },
+        { "send": "Which code word did I ask you to remember earlier in this chat? Call report_done with a summary that contains it." },
+        { "expect": { "done": true, "says": ["ORCA-5150"], "onNext": true } }
+      ]
+    }
+  ]
+}

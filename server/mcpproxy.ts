@@ -27,6 +27,9 @@ import { ReadBuffer, serializeMessage } from '@modelcontextprotocol/sdk/shared/s
 import { spawnOnMac, type MacProc } from './macchannel.ts';
 import { realPointerUse, realPointerRefusal, withPanelNote, PANEL_NOTE } from './macpointer.ts';
 import { userName } from './settings.ts';
+import { DEFAULT_SERVICE, findSecret } from './secrets.ts';
+import { APP_TOKEN_KEY, loadToken } from '../kit/lib/github.mjs';
+import { placeholders } from '../kit/lib/util.mjs';
 
 const DATA_DIR = process.env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk');
 const CACHE_FILE = path.join(DATA_DIR, 'mcp-cache.json');
@@ -460,13 +463,22 @@ export function kitStamp(name: string, file = path.join(process.env.TASKDESK_KIT
     kitFile = { path: file, mtimeMs, connectors };
   }
   const entry = kitFile.connectors[base];
-  return entry === undefined ? '' : JSON.stringify(entry);
+  if (entry === undefined) return '';
+  // Which version of each key it names: a replaced key gives another stamp. Never the value: this ends up in the name
+  // of a cache entry on disk.
+  const text = JSON.stringify(entry);
+  const keys = [...new Set(placeholders(text))].map((n) => {
+    if (n === APP_TOKEN_KEY) return `${n}@${loadToken(path.join(path.dirname(file), 'github-app.json'))?.expires_at ?? ''}`;
+    const f = findSecret('', n, DEFAULT_SERVICE);
+    return f ? `${n}=${f.item.id}@${f.item.updatedAt}` : '';
+  });
+  return text + keys.filter(Boolean).join(' ');
 }
 
 export function proxyServer(name: string, config: McpServerConfig, cwd = os.homedir(), opts: ProxyOpts = {}): McpSdkServerConfigWithInstance {
   const cfg = config as Cfg;
-  const key = `${name}:${crypto.createHash('sha1').update(JSON.stringify(cfg) + (cfg.type && cfg.type !== 'stdio' ? '' : cwd) + kitStamp(name)).digest('hex').slice(0, 12)}`;
-  const cacheKey = opts.cacheKey ?? key;
+  // Asked per message: a key replaced while this chat runs reaches its next call.
+  const keyNow = () => `${name}:${crypto.createHash('sha1').update(JSON.stringify(cfg) + (cfg.type && cfg.type !== 'stdio' ? '' : cwd) + kitStamp(name)).digest('hex').slice(0, 12)}`;
   let page: number | null = null; // this session's page
   const inflight = new Map<string | number, AbortController>();
   const cancelOne = (id: string | number, reason: string) => {
@@ -498,6 +510,8 @@ export function proxyServer(name: string, config: McpServerConfig, cwd = os.home
         }
         if (!('method' in msg) || !('id' in msg)) return; // stray responses
         let m = msg as unknown as Req;
+        const key = keyNow();
+        const cacheKey = opts.cacheKey ?? key;
         const call = m.method === 'tools/call' ? (m.params as ToolCall | undefined) : undefined;
         const paged = call?.name ? pageTools(cacheKey) : null;
         if (paged && call?.name && page !== null && paged.has(call.name) && call.name !== 'close_page' && call.arguments?.pageId === undefined) {

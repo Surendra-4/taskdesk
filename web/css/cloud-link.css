@@ -1,0 +1,5 @@
+/* cloud-link: managed Taskdesk Cloud account & billing link above the sidebar footer.
+   Loaded after styles.css (featurestyles.ts imports every file in web/css). */
+.side-cloud-link { display: flex; align-items: center; gap: 8px; margin: 0 8px 4px; padding: 6px 8px; border-radius: var(--radius-sm); color: var(--ink-muted); font-size: var(--fs-sm); text-decoration: none; }
+.side-cloud-link:hover { background: var(--sidebar-hover); color: var(--ink); }
+.phone .side-cloud-link { display: none; }

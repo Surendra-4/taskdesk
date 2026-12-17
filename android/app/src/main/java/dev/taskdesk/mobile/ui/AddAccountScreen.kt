@@ -533,9 +533,9 @@ internal fun AddClaude(
             }
             f.state == "starting" || (f.state == "url" && f.url == null) -> Busy(tr("Getting the sign-in link from Claude…"))
             f.state == "url" -> {
-                Text(tr("1. Open Claude's sign-in page and allow access with the account you want to add."), color = p.ink, style = MaterialTheme.typography.bodyMedium)
+                NumberedStep(1, tr("Open Claude's sign-in page and allow access with the account you want to add."), style = MaterialTheme.typography.bodyMedium)
                 Button(onClick = { f.url?.let { runCatching { uri.openUri(it) } } }) { Text(tr("Open sign-in page")) }
-                Text(tr("2. Paste the code it shows:"), color = p.ink, style = MaterialTheme.typography.bodyMedium)
+                NumberedStep(2, tr("Paste the code it shows:"), style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(tr("Code from the sign-in page")) })
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = {

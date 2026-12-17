@@ -264,7 +264,7 @@ function tableHtml(rows: Map<number, Map<number, Cell>>, widths: Map<number, num
     h += '</tr>';
   }
   h += '</tbody></table></div>';
-  if (nRows > MAX_ROWS || nCols > MAX_COLS) h = `<div class="note">Showing the first ${Math.min(nRows, MAX_ROWS)} rows and ${cols} columns of ${nRows} × ${nCols}. Download the file for all of it.</div>` + h;
+  if (nRows > MAX_ROWS || nCols > MAX_COLS) h = `<div class="note">Showing the first ${Math.min(nRows, MAX_ROWS)} rows and ${Math.min(nCols, MAX_COLS)} columns of ${nRows} × ${nCols}. Download the file for all of it.</div>` + h;
   return h;
 }
 
@@ -317,8 +317,10 @@ export function parseDelimited(text: string, sep: string): string[][] {
           i++;
         } else q = false;
       } else f += ch;
-    } else if (ch === '"' && f === '') q = true;
-    else if (ch === sep) {
+    } else if (ch === '"' && f.trim() === '') {
+      f = '';
+      q = true;
+    } else if (ch === sep) {
       row.push(f);
       f = '';
     } else if (ch === '\n' || ch === '\r') {
@@ -358,6 +360,16 @@ export function delimitedPage(name: string, text: string, sep: string, shim: str
 
 const DATE_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]);
 const BUILTIN_FMT: Record<number, string> = { 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%', 11: '0.00E+00', 14: 'yyyy-mm-dd', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 18: 'h:mm AM/PM', 19: 'h:mm:ss AM/PM', 20: 'h:mm', 21: 'h:mm:ss', 22: 'yyyy-mm-dd h:mm', 37: '#,##0 ;(#,##0)', 38: '#,##0 ;[Red](#,##0)', 39: '#,##0.00;(#,##0.00)', 40: '#,##0.00;[Red](#,##0.00)', 45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mm:ss.0', 49: '@' };
+/** Built-in ids of other locales (East Asian, Thai) that a file uses without writing their format out: the format they
+ *  stand for here, as SheetJS reads them. 27-31 and 50-58 are dates in Chinese, Japanese and Korean Excel (56 a time),
+ *  72-81 the Thai dates, times and minutes, 59-62 and 67-68 its numbers and percents. Without this such a date showed as
+ *  its serial number (45000). */
+const LOCALE_IDS: Record<number, number> = {
+  ...Object.fromEntries([27, 28, 29, 30, 31, 50, 51, 52, 53, 54, 55, 57, 58].map((id) => [id, 14])),
+  56: 21,
+  59: 1, 60: 2, 61: 3, 62: 4, 67: 9, 68: 10,
+  72: 14, 73: 15, 74: 16, 75: 17, 76: 20, 77: 21, 78: 22, 79: 45, 80: 46, 81: 47,
+};
 /** Excel keeps a number format to 255 characters; a longer one comes from no spreadsheet app and is read per cell,
  *  so it is left out (the cell shows as General). */
 const MAX_FMT = 255;
@@ -409,6 +421,33 @@ function textAround(section: string, cur: string | undefined): [string, string] 
   return [join(parts.slice(0, first)), join(parts.slice(last + 1))];
 }
 
+/** The text a format section shows without its number: quoted and escaped text, plain characters, the currency of
+ *  `[$€-407]`. `_x` pads with a space, `*x` fills with one x, `?` is a space; colours and conditions are dropped.
+ *  Null for a broken section (an unclosed quote or bracket): the cell then shows its number. */
+function sectionText(section: string): string | null {
+  let out = '';
+  for (let i = 0; i < section.length; i++) {
+    const ch = section[i]!;
+    if (ch === '"') {
+      const end = section.indexOf('"', i + 1);
+      if (end < 0) return null;
+      out += section.slice(i + 1, end);
+      i = end;
+    } else if (ch === '[') {
+      const end = section.indexOf(']', i);
+      if (end < 0) return null;
+      out += /^\[\$([^\]-]*)/.exec(section.slice(i, end + 1))?.[1] ?? '';
+      i = end;
+    } else if (ch === '\\' || ch === '*') out += section[++i] ?? '';
+    else if (ch === '_') {
+      out += ' ';
+      i++;
+    } else if (ch === '?') out += ' ';
+    else if (ch !== '@') out += ch;
+  }
+  return out.trim();
+}
+
 /** A cell's number as Excel would show it with that format (the common cases: dates, times, decimals, thousands,
  *  percent, a currency sign; anything else falls back to the plain number). Pure. */
 export function formatNumber(v: number, code: string | undefined, date1904 = false): string {
@@ -450,12 +489,17 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
     const time = hours + minutes + seconds + fraction + period;
     return hasDate && hasTime ? `${date} ${time}` : hasTime ? time : date;
   }
+  // A section without digits shows only its own text, and so does zero where every digit is optional (`?`):
+  // Accounting's zero is "$ -", `0;-0;"none"` shows "none", `;;;` hides the number.
+  const text = !/general/i.test(bare) && (!/[0#?]/.test(bare) || (v === 0 && !/[0#]/.test(bare))) ? sectionText(pick) : null;
+  if (text !== null) return text;
   const pct = bare.includes('%');
   const sci = /E[+-]/i.test(bare);
   // Decimals: as many as the format has 0s after the point; `#`s after them are shown only when not zero ("0.0#":
   // 1.25 is 1.25, 1.5 is 1.5; "000.##": 5.5678 is 005.57, 5 is 005). Capped at 100: toFixed throws above, and one such
-  // cell would fail the whole workbook.
-  const frac = /\.([0#]+)/.exec(bare)?.[1] ?? '';
+  // cell would fail the whole workbook. A `?` counts as a `#` ("0.0??": 1.234 is 1.234, 1.5 is 1.5); Excel puts a space
+  // in place of a `?`'s zero, to line up the points, and that space is left out like `_x` padding.
+  const frac = /\.([0#?]+)/.exec(bare)?.[1] ?? '';
   const dec = Math.min(100, /^0+/.exec(frac)?.[0].length ?? 0);
   const maxDec = Math.min(100, Math.max(dec, frac.length));
   const thousands = /[#0],[#0]/.test(bare);
@@ -551,7 +595,9 @@ export function xlsxPage(name: string, buf: Buffer, shim: string): string {
     const fonts = kids(find(t, 'fonts'), 'font');
     const fills = kids(find(t, 'fills'), 'fill');
     for (const xf of kids(find(t, 'cellXfs'), 'xf')) {
-      const id = Number(xf.attrs.numFmtId ?? 0);
+      const own = Number(xf.attrs.numFmtId ?? 0);
+      // A format the file writes out wins; else a locale's built-in id reads as the standard one it stands for.
+      const id = fmts.has(own) ? own : (LOCALE_IDS[own] ?? own);
       const css: string[] = [];
       const font = fonts[Number(xf.attrs.fontId ?? 0)];
       if (font && Number(xf.attrs.fontId ?? 0) !== 0) {
@@ -571,7 +617,7 @@ export function xlsxPage(name: string, buf: Buffer, shim: string): string {
       }
       const al = child(xf, 'alignment');
       styles.push({
-        fmt: fmts.get(id) ?? BUILTIN_FMT[id],
+        fmt: fmts.get(own) ?? BUILTIN_FMT[id],
         date: DATE_IDS.has(id),
         css: css.join(';'),
         align: al?.attrs.horizontal,
@@ -1086,7 +1132,7 @@ export async function documentPage(kind: string, name: string, buf: Buffer, shim
 /** A CSV's separator: comma, semicolon (Excel in many countries) or tab. */
 export function guessSep(head: string): string {
   // Remove quoted fields before splitting into records, including a field cut short by the sample boundary.
-  const unquoted = head.replace(/^\uFEFF/, '').replace(/(^|[,;\t\r\n])"(?:[^"]|"")*(?:"|$)/g, '$1');
+  const unquoted = head.replace(/^\uFEFF/, '').replace(/(^|[,;\t\r\n])[ \t]*"(?:[^"]|"")*(?:"|$)/g, '$1');
   const rows = unquoted.split(/\r\n?|\n/).slice(0, 5).filter(Boolean);
   const line = rows.join('\n');
   const count = (c: string) => line.split(c).length - 1;

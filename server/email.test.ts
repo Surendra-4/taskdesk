@@ -66,6 +66,11 @@ test('a sender counts only when the provider confirmed the From domain', () => {
     'mx.google.com; dmarc=pass header.from=example.com', 
     'mx.google.com; dmarc=fail header.from=example.com'
   ], from, G), true, `the provider's own pass on top`);
+
+  // iCloud and Fastmail write lines without a word on the sender above their verdict
+  const icloud = (dmarc: string) => ['bimi.icloud.com; bimi=none', 'arc.icloud.com; arc=none', `dmarc.icloud.com; dmarc=${dmarc} header.from=example.com`];
+  assert.equal(senderVerified(icloud('pass'), from, ['icloud.com']), true, 'the verdict below bimi and arc');
+  assert.equal(senderVerified([...icloud('fail'), ...icloud('pass')], from, ['icloud.com']), false, 'a forged pass below that verdict');
 });
 
 test('a forged Authentication-Results header in a parsed mail does not confirm the sender', async () => {

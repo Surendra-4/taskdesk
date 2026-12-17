@@ -211,7 +211,7 @@ export const ROUTE_MODE_ID = 'routeMode';
 /** Automatic's modes as the picker's right column; `isDefault` marks the person's own setting (shown as "Default"). */
 export const routeModeOption = (personMode: string) => ({
   id: ROUTE_MODE_ID,
-  label: 'Mode', // i18n-ignore: translated where shown
+  label: 'Automatic', // i18n-ignore: translated where shown
   type: 'select' as const,
   role: 'reasoning' as const,
   options: (Object.keys(ROUTE_MODE_INFO) as (keyof typeof ROUTE_MODE_INFO)[]).map((m) => ({ id: m, label: ROUTE_MODE_INFO[m].label, description: ROUTE_MODE_INFO[m].tip, ...(m === personMode ? { isDefault: true } : {}) })),

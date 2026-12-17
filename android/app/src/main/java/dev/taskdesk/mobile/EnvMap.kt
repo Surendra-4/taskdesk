@@ -57,6 +57,10 @@ object EnvMap {
         val ssh: String? = null,
         val host: String? = null,
         val lastSeen: String? = null,
+        /** Free memory there in MB (a place that answered), for the row's number column. */
+        val memMb: Double? = null,
+        /** Why a place cannot be reached: the red line under its name. */
+        val error: String? = null,
     )
 
     private const val AUTO = "auto"
@@ -66,6 +70,8 @@ object EnvMap {
     private val Place.ok: Boolean get() = status?.ok != false
     private val Place.taskCount: Int get() = tasks ?: 0
     private val Place.sshHost: String? get() = ssh?.takeIf { it.isNotEmpty() }
+    private fun Place.memOf(): Double? = if (ok) status?.memAvailableMb else null
+    private fun Place.errOf(): String? = if (ok) null else status?.error ?: ""
     private fun placeState(p: Place): String = if (!p.ok) "offline" else if (p.taskCount > 0) "working" else "online"
 
     /** Every machine once, in the list's order: servers, computers, phones, SSH environments; this device first in its group. */
@@ -83,12 +89,12 @@ object EnvMap {
         val hub = EnvDevice(
             id = "place:$HUB", kind = if (input.hub == "server") "server" else "computer", name = hubName,
             state = hubPlace?.let(::placeState) ?: "online", tasks = hubPlace?.taskCount ?: 0, me = input.hub == "me",
-            isDefault = hubPlace?.default == true, place = HUB,
+            isDefault = hubPlace?.default == true, place = HUB, memMb = hubPlace?.memOf(), error = hubPlace?.errOf(),
             server = if (asServer) current!!.id else null,
             host = if (asServer) current!!.host.takeIf { it.isNotEmpty() && it != hubName } else null,
         )
         out += hub
-        for (p in others) out += EnvDevice(id = "place:${p.id}", kind = "server", name = p.name, place = p.id, isDefault = p.default, state = placeState(p), tasks = p.taskCount)
+        for (p in others) out += EnvDevice(id = "place:${p.id}", kind = "server", name = p.name, place = p.id, isDefault = p.default, state = placeState(p), tasks = p.taskCount, memMb = p.memOf(), error = p.errOf())
 
         // The person's devices on the Taskdesk network; one that is their computer running tasks is that place, once.
         val used = mutableSetOf<String>()
@@ -102,7 +108,7 @@ object EnvMap {
                 me = m.self == true && !hub.me,
                 netName = m.name.takeIf { it.isNotEmpty() && it != name },
                 lastSeen = if (m.online) null else m.lastSeen,
-                place = p?.id, linked = p?.mac == true, isDefault = p?.default == true, tasks = p?.taskCount ?: 0,
+                place = p?.id, linked = p?.mac == true, isDefault = p?.default == true, tasks = p?.taskCount ?: 0, memMb = p?.memOf(), error = p?.errOf(),
                 state = if (!m.online) "offline" else if (p != null && p.taskCount > 0) "working" else "online",
             )
         }
@@ -113,6 +119,7 @@ object EnvMap {
             out += EnvDevice(
                 id = "place:${p.id}", kind = if (ssh != null) "ssh" else "computer", name = p.name, place = p.id, linked = p.mac == true,
                 isDefault = p.default, state = placeState(p), tasks = p.taskCount, ssh = ssh, where = if (ssh != null) "ssh" else "net",
+                memMb = p.memOf(), error = p.errOf(),
             )
         }
         // This device, when the network did not name it: a phone without the network, an older server.

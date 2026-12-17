@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { framePlace, shownAddress } from './framehost.ts';
 
-const O = 'https://box.tailxxxx.ts.net';
+const O = 'https://box.example.com';
 const start = '/preview/AbCdEfGhIjKlMnOpQrStUv/index.html';
 
 test('the page may say where it is only under its own preview token', () => {

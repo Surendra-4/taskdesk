@@ -244,6 +244,6 @@ test('fileTarget: path, file:// and a bare absolute path are files; web and Task
   assert.equal(fileTarget('/local-browser/abc/index.html'), undefined);
   assert.equal(fileTarget('//example.com/a'), undefined);
   assert.equal(fileTarget('http://localhost:5173'), undefined);
-  assert.equal(fileTarget('https://host.tailXXXX.ts.net:8443'), undefined);
+  assert.equal(fileTarget('https://host.example.com:8443'), undefined);
   assert.equal(fileTarget(undefined), undefined);
 });

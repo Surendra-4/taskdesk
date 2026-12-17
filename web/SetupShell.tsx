@@ -4,8 +4,7 @@
 // on an optional screen, exactly one primary button right. Only ↵ and ← show as key badges; every other key stays in
 // its tooltip and the ? help. Works from 420 px wide: the top bar grows with its content, nothing has a fixed height.
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { Button } from './ui.tsx';
-import { I } from './icons.tsx';
+import { StepNumber, Button } from './ui.tsx';
 import { Mascot } from './Mascot.tsx';
 import { TourLogo } from './Logo.tsx';
 import { useT } from './i18n.ts';
@@ -39,9 +38,7 @@ export function SetupFrame({ phases, later, children }: { phases: Phase[]; later
             <ol className="wz-phases" aria-label={tr('Setup steps')}>
               {phases.map((p, i) => (
                 <li key={p.id} className={`wz-phase is-${p.state}`} aria-current={p.state === 'now' ? 'step' : undefined}>
-                  <span className="wz-phase-mark" aria-hidden>
-                    {p.state === 'done' ? <I.check /> : <span>{i + 1}</span>}
-                  </span>
+                  <StepNumber n={i + 1} current={p.state === 'now'} done={p.state === 'done'} aria-hidden />
                   <span className="wz-phase-label">{tr(p.label)}</span>
                   {p.state === 'done' && <span className="sr-only">{tr('done')}</span>}
                 </li>

@@ -62,6 +62,14 @@ test('the list and the archive pages leave them out', async () => {
   store.updateTask(t.id, { status: 'archived', archivedAt: Date.now() });
   const page = await callApi(ctx('bob'), 'GET', '/api/tasks/archive');
   assert.equal(page.status, 200);
+  assert.ok((page.body as { total: number }).total >= 1);
+  const counts = await callApi(ctx('bob'), 'GET', '/api/tasks/archive?counts=1&limit=1');
+  assert.equal(counts.status, 200);
+  assert.ok((counts.body as { mine: number }).mine >= 1);
+  assert.equal('tasks' in (counts.body as object), false);
+  store.updateTask(t.id, { status: 'working' });
+  const next = await callApi(ctx('bob'), 'GET', '/api/tasks/archive?counts=1');
+  assert.equal((next.body as { mine: number }).mine, (counts.body as { mine: number }).mine - 1);
   clean(page.body, 'the archive page');
 });
 

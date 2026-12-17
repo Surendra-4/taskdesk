@@ -29,4 +29,15 @@ final class AttachmentsTests: XCTestCase {
         }
         XCTAssertEqual(words, ["see ", "#1", " ", "now", "⏎", "ok"])
     }
+
+    /// A fork hands the message over as the new chat's draft: its files open as tiles, and sent again it is the same message.
+    @MainActor func testAForkedMessageOpensWithItsFilesAsTiles() {
+        let message = "Build the page like [image #1]\n\nAttached files (open them with the Read tool):\n- /u/plan.png (image #1)\n- /u/notes.pdf"
+        Drafts.set("forked", message)
+        defer { Drafts.set("forked", "") }
+        let chat = ChatModel(taskId: "forked", store: Store())
+        XCTAssertEqual(chat.draftBox.text, "Build the page like [image #1]")
+        XCTAssertEqual(chat.files.items.map(\.name), ["plan.png", "notes.pdf"])
+        XCTAssertEqual(chat.files.compose(chat.draftBox.text), message)
+    }
 }

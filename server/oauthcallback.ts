@@ -134,8 +134,8 @@ export function gatewayCallback(host: string, pathname: string, search: string, 
   return { person, connector, url: `${base}${search.startsWith('?') ? search : `?${search}`}` };
 }
 
-// Server mode: a sign-in finished in the server browser comes back from this machine itself, and `tailscale serve`
-// names the node's owner as its login (identity.ts fromThisMachine), not the person who signed in. Such a callback
+// Server mode: a sign-in finished in the server browser comes back from this machine itself, which acts as nobody
+// (identity.ts fromThisMachine), not as the person who signed in. Such a callback
 // counts only for a sign-in Taskdesk started for that person and connector in the last 15 minutes, matched by its
 // state (single use); the person's kit then checks the state and its PKCE verifier again.
 const SIGNIN_MS = 15 * 60_000;

@@ -5,7 +5,23 @@ import fs from 'node:fs';
 import * as S from './stack.ts';
 import type { ChatEvent, StackData } from './api.ts';
 
-type Case = { name: string; fn: string; stack?: StackData; skipped?: string[]; at?: string | null; from?: string | null; card?: string; events?: ChatEvent[]; want: unknown };
+type Case = {
+  name: string;
+  fn: string;
+  stack?: StackData;
+  skipped?: string[];
+  at?: string | null;
+  from?: string | null;
+  card?: string;
+  events?: ChatEvent[];
+  pending?: Record<string, S.PendingPick>;
+  inFlight?: string[];
+  option?: number;
+  actor?: string | null;
+  now?: number;
+  filter?: S.StackFilter;
+  want: unknown;
+};
 const file = JSON.parse(fs.readFileSync(new URL('./stack.cases.json', import.meta.url), 'utf8')) as { stack: StackData; cases: Case[] };
 
 for (const c of file.cases) {
@@ -20,6 +36,14 @@ for (const c of file.cases) {
           return S.currentOf(s, c.skipped, c.at)?.id ?? null;
         case 'nextAfter':
           return S.nextAfter(s, c.skipped ?? [], c.from ?? null);
+        case 'nextAfterPending': {
+          const eff: StackData = { ...s, cards: S.applyPendingPicks(s.cards, c.pending ?? {}) };
+          return S.nextAfter(eff, c.skipped ?? [], c.from ?? null);
+        }
+        case 'decisionPhase':
+          return S.decisionPhase(card(c.card!), new Set(c.inFlight ?? []));
+        case 'resolvePickConflict':
+          return S.resolvePickConflict(card(c.card!), c.option ?? 0, c.actor ?? null);
         case 'previousOf':
           return S.previousOf(s, c.from ?? null);
         case 'waitsFor':
@@ -36,6 +60,16 @@ for (const c of file.cases) {
           return S.undoKind(card(c.card!));
         case 'openStackOf':
           return S.openStackOf(c.events!)?.id ?? null;
+        case 'monitorStackOf':
+          return S.monitorStackOf(c.events!)?.id ?? null;
+        case 'graceInfo': {
+          const dueAt = S.graceDueAt(s.cards);
+          return { count: S.unsentCards(s.cards).length, dueAt: dueAt ?? 0, sec: S.graceCountdownSec(dueAt, c.now ?? 0) };
+        }
+        case 'filterStackCards':
+          return S.filterStackCards(s.cards, c.filter ?? 'all').map((x) => x.id);
+        case 'filterCountsOf':
+          return S.filterCountsOf(s.cards);
         default:
           throw new Error(`unknown fn ${c.fn}`);
       }

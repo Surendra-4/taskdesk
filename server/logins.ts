@@ -180,10 +180,10 @@ export function noticeText(list: Broken[]): string {
   return list.length === 1 ? first : `${first} (and ${list.length - 1} more)`;
 }
 
-/** The WhatsApp line: what broke and where to fix it (the app's public address when the server has one). A tailnet or
- *  Taskdesk network name is no address for a messenger: a phone with only the Taskdesk network cannot open it. */
+/** The WhatsApp line: what broke and where to fix it (the app's public address when the server has one). A Taskdesk network
+ *  name is no address for a messenger: a phone with only the Taskdesk network cannot open it. */
 export function chatText(list: Broken[], host?: string): string {
-  if (host && /(^|\.)(ts\.net|internal|invalid|localhost)$/i.test(host)) host = undefined;
+  if (host && /(^|\.)(internal|invalid|localhost)$/i.test(host)) host = undefined;
   const where = host ? `https://${host}/` : 'Connectors';
   return `🔑 ${noticeText(list)}. Sign in again in Settings › Connectors${host ? `: ${where}` : '.'}`;
 }

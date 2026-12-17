@@ -104,13 +104,21 @@ struct NoteRow: View {
     var body: some View {
         let tone = Notes.tone(event)
         let raw = Notes.text(event)
-        let fullText = event.kind == "user" ? (raw.components(separatedBy: "\n").first ?? raw) : raw
+        let label = event.kind == "user" ? (raw.components(separatedBy: "\n").first ?? raw) : raw
+        let presentation: (summaryKey: String?, detail: String?) = switch event.item {
+        case .notice(let item): (item.summaryKey, item.detail)
+        case .userMessage(let item): (item.summaryKey, item.detail)
+        case .error(let item): (item.summaryKey, nil)
+        default: (nil, nil)
+        }
+        let fullText = presentation.detail ?? label
         let foldedText: String = {
+            if let key = presentation.summaryKey { return tr(key) }
             if event.kind == "error" && event.labelKey == nil {
-                let s = Notes.errorSummary(fullText)
-                return s.isEmpty ? fullText : s
+                let s = Notes.errorSummary(label)
+                return s.isEmpty ? label : s
             }
-            return fullText.components(separatedBy: "\n").first ?? fullText
+            return label.components(separatedBy: "\n").first ?? label
         }()
         let hasDetail = foldedText != fullText
         let expandable = hasDetail || overflows || open

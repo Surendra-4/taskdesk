@@ -99,7 +99,7 @@ The channel is read from `TASKDESK_UPDATE_CHANNEL`, else the channel file (`~/.t
 Server, desktop app and phone app belong on the same channel: SERVER = DESKTOP = MOBILE. The server's channel is the track.
 
 - **Desktop app.** Settings › Maintenance (a server: Server updates) switches the server and this desktop app together, never one alone (`askSrvUpdate` in `web/App.tsx`, the app's `setUpdateChannel` in `electron/preload.cjs`). A desktop app on another channel than its server takes the server's by itself; if the two still differ (an older app, `TASKDESK_UPDATE_CHANNEL` set), Server updates shows a warning with a "Match the server" button (`trackWarning` in `web/care.ts`).
-- **Phone apps.** The channel of a phone is the store it came from, so the phone only checks: it sends its platform and build to `GET /api/track` and the server (`server/track.ts`, tested) says whether that build can be on the server's channel. The builds of the channels come from the notes of the releases ("iPhone build: n. Android: X.Y.Z (n).", the versionName `package.json`'s since #1008, `1.0.<n>` before; `buildsLine` keeps that form so older servers read it too); a build up to the stable one is stable, above it up to the beta's is beta, above that edge. On a mismatch Settings › Maintenance › Versions shows a warning with: switch the server and the desktop app to the phone's channel (an admin), and the way to move the phone: the store (stable), the public TestFlight or Play opt-in page (beta), or asking us for an invitation to the internal test (edge: the Discussions, or a mail when `TASKDESK_INVITE_MAIL` names an address). The iPhone reports `testflight` when it has a sandbox receipt, which rules out stable; the iPhone's App Store link is `TASKDESK_APP_STORE_URL` until the app is on the App Store. Tests `server/track.test.ts`.
+- **Phone apps.** The channel of a phone is the store it came from, so the phone only checks: it sends its platform and build to `GET /api/track` and the server (`server/track.ts`, tested) says whether that build can be on the server's channel. The builds of the channels come from the notes of the releases ("iPhone build: n. Android: X.Y.Z (n).", the versionName `package.json`'s since #1008, `1.0.<n>` before; `buildsLine` keeps that form so older servers read it too); a build up to the stable one is stable, above it up to the beta's is beta, above that edge. On a mismatch Settings › Maintenance › Versions shows a warning with: switch the server and the desktop app to the phone's channel (an admin), and the way to move the phone: the store (stable), the public TestFlight or Play opt-in page (beta), or asking us for an invitation to the internal test (edge: the Discussions, or a mail when `TASKDESK_INVITE_MAIL` names an address). The iPhone reports `testflight` when it has a sandbox receipt, which rules out stable; the iPhone's App Store link is `APP_STORE` in `web/phoneapp.ts` (`TASKDESK_APP_STORE_URL` overrides it). Tests `server/track.test.ts`.
 
 ## Channels and promotion
 
@@ -160,9 +160,9 @@ A promotion ships server and desktop. A phone build goes out only when the maint
 **The release train.** The rules, decided by the maintainer on 14.12.2026:
 
 - **Stable twice a week:** Monday and Thursday, 09:30 (Europe/Berlin). Never on a Friday or a weekend: a bad release then sits until Monday.
-- **Betas on workdays** (Monday to Friday), whenever `master` has user-visible changes since the last beta and its checks are green. A beta needs no test round.
+- **Betas on workdays** (Monday to Friday), whenever `master` has user-visible changes since the last beta, its checks are green, and the chat canary gate is green (a green run within the last 24 h and no open `chat-canary` issue). A beta needs no device test round.
 - **Before every stable, an intensive test round on the candidate beta:** the test coordinator and one test run per device (a fresh server install, an upgrade from the last stable, Linux, Windows, Mac, Android as the client), as in [release-round.md](release-round.md) phases 3 and 4.
-- **Stable only when** the test round is through, no issue labelled `regression` is open, and the candidate beta ran at least 24 hours without a new error group.
+- **Stable only when** the test round is through, the chat canary gate is green (within the last 24 h, no open `chat-canary` issue), no issue labelled `regression` is open, and the candidate beta ran at least 24 hours without a new error group.
 - **Standing OK:** the release agent cuts betas and stables whose gates hold without asking and reports afterwards ("Who promotes" above). Right after each stable it merges the version bump (`queue:hotfix`, "Version names").
 
 - **Hold stable:** set the repository variable `STABLE_PROMOTE` to `off` (also `false` or `0`, any case; `gh variable set STABLE_PROMOTE --body off`) and every promotion to `stable`, by the train or by hand, ends red in its Gate step with the reason; betas go on. Use it while a store reviews a build that a new stable would replace. Delete the variable to go on. Holds live in repository variables that the workflow checks itself, never only in an agent's notes, so no session can forget one.
@@ -330,11 +330,13 @@ tests to stable (roles, phases, lessons): [release-round.md](release-round.md). 
 
 Releases are verified in five layers so promoting a beta does not depend on one long manual pass:
 
-1. **Fast (every PR):** `pnpm test` and `pnpm typecheck` (`ci.yml`). Flaky tests are fixed or quarantined within a day; a red `master` blocks the merge queue.
+1. **Fast (every PR):** `pnpm test`, `pnpm typecheck`, and the Web UI chat end-to-end suite (`scripts/chat-e2e.mjs` in `ci.yml`, running `scripts/chat-canary.scenarios.json` against engine fakes through a real Taskdesk instance and headless Chrome, saving card screenshots as the `chat-e2e-shots` artifact). Flaky tests are fixed or quarantined within a day; a red `master` blocks the merge queue.
 2. **Server smoke on every beta (automated):** fresh install of the service on a clean Ubuntu environment (install script, setup chat, first start, API health, version name matches across platforms), and an upgrade from the last stable release keeping chats, cards, to-dos, Bots, and passwords.
 3. **Desktop smoke on three OS (automated, `.github/workflows/desktop-smoke.yml`, `scripts/desktop-smoke.mjs`):** runs on macOS, Windows, and Linux runners after a promotion (`Promote` / `Desktop channel`) or by hand. Starts a real local Taskdesk server, launches the packaged app against it (`TASKDESK_SMOKE=1 TASKDESK_SMOKE_SERVICE=1`), checks that it reaches the server (service page, not the start page) and reports the expected version, and tests auto-update from the previous published build on all three platforms.
 4. **Phone connection tests (automated where possible):** iOS UI tests (`ios/TaskdeskUITests`) and Android instrumented tests covering pairing, new chat, reopen while a request runs, network switch, and notification tap.
 5. **Manual release checklist (short, below):** only what cannot be automated — fresh Mac first start with macOS permissions, TestFlight and Google Play installs, store review notes, and screen recording.
+
+**Chat canary (every night, real models; hard 24 h release gate):** `scripts/chat-canary.mjs` runs the chat scenarios (text, images and files in, every kind of card and click on a card, media on a card, a model switch in the middle of a chat) against the real models through a test instance of `master`, one chat per engine ([chat-canary.md](chat-canary.md)), and records each engine's native raw stream to flag unknown provider event types against `server/engines/fixtures`. It catches what the fakes of layer 1 cannot: a provider that changed its CLI, events, tool schemas or limits. A provider without capacity left is skipped, never red. `scripts/chat-canary-nightly.sh` publishes the verdict as a `chat-canary` GitHub commit status (`CANARY_PUBLISH_STATUS=1`) alongside `~/.taskdesk/chat-canary/latest/result.json`. Both `scripts/release-status.mjs` and `promote.yml` (`scripts/promote.mjs plan`) enforce a green canary within the last 24 h with no open `chat-canary` issue for beta and stable promotions (`-f skip_canary=true` overrides it only with explicit maintainer approval).
 
 **Rules:**
 - Every bug found in a beta gets a test before or with the fix; open issues with the `regression` label block promotion to stable.
@@ -351,6 +353,7 @@ Releases are verified in five layers so promoting a beta does not depend on one 
 - [ ] Layer 2: server fresh-install and upgrade-from-stable smoke green
 - [ ] Layer 3: `Desktop smoke (Mac, Windows, Linux)` (`desktop-smoke.yml`) green on `desktop-beta`
 - [ ] Layer 4: iOS and Android connection tests green
+- [ ] Chat canary: the newest nightly report on the beta commit or later has no ❌ (skips are fine); link it
 
 **Manual — fresh start / onboarding**
 - [ ] Taskdesk Cloud path in the tour ("Create my server")
@@ -374,9 +377,11 @@ Use a disposable Ubuntu 24.04 VM with systemd for the upgrade check in the relea
 ```sh
 sudo git clone https://github.com/taskdeskdev/taskdesk.git /opt/taskdesk-deploy
 sudo git -C /opt/taskdesk-deploy checkout --detach v0.3.2
-sudo env TASKDESK_AUTO_UPDATE=0 SKIP_DOCKER=1 SKIP_TAILSCALE=1 WITH_DICTATION=0 \
+sudo env TASKDESK_AUTO_UPDATE=0 SKIP_DOCKER=1 SKIP_MESH_ENGINE=1 SKIP_TAILSCALE=1 WITH_DICTATION=0 \
   /opt/taskdesk-deploy/scripts/install-server.sh
 ```
+
+(`SKIP_MESH_ENGINE` is the newer name; releases before it read `SKIP_TAILSCALE`, which newer ones accept until 2027-03-31.)
 
 From a separate checkout containing the smoke test, pass the installed tag and the candidate tag or commit. If the candidate has just been published, fetch it into `/opt/taskdesk-deploy` first. For subsequent releases, use the previous stable tag in place of `v0.3.2`.
 

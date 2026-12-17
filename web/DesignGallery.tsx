@@ -8,7 +8,7 @@ import { inOverlay } from "./typing.ts";
 import { filterBy } from "./search.ts";
 import { Page } from "./Page.tsx";
 import { I } from "./icons.tsx";
-import { Badge, Button, Card, CloseX, Chip, Count, Dialog, Dot, Empty, Highlight, Icon, IconButton, IconRow, Kbd, Notice, Progress, SearchEmpty, SearchField, Segmented, Select, SetRowsSkeleton, Shimmer, SidebarRow, Skeleton, SkeletonRows, StatusMark, Switch, type IconName } from "./ui.tsx";
+import { Badge, Button, Card, CloseX, Chip, Count, StepNumber, Dialog, Dot, Empty, Highlight, Icon, IconButton, IconRow, Kbd, Notice, Progress, SearchEmpty, SearchField, Segmented, Select, SetRowsSkeleton, Shimmer, SidebarRow, Skeleton, SkeletonRows, StatusMark, Switch, type IconName } from "./ui.tsx";
 import { ChatSkeleton, IssuesSkeleton } from "./skeletons.tsx";
 import { Card as UiCard, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "./components/ui/card.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
@@ -471,7 +471,7 @@ export function DesignGallery({ onBack }: { onBack: () => void }) {
         </div>
       </Section>
 
-      <Section id="states" title={tr("Badges and states")} note={tr("<Badge> a short state, <Dot> 8 or 6 px, <Count> a small number (never red), <StatusMark> the state of a row at 16 or 20 px, <IconRow> an icon centred on the first line of its text. Icons come in 12, 16 and 20 px.")}>
+      <Section id="states" title={tr("Badges and states")} note={tr("<Badge> a short state, <Dot> 8 or 6 px, <Count> a small number, <StatusMark> the state of a row at 16 or 20 px, <IconRow> an icon centred on the first line of its text. Icons come in 12, 16 and 20 px.")}>
         <div className="dg-line">
           {BADGE_TONES.map((t) => (
             <Badge key={t} tone={t}>
@@ -516,6 +516,11 @@ export function DesignGallery({ onBack }: { onBack: () => void }) {
               <Count n={3} tone={t} /> {t}
             </span>
           ))}
+          <Count n={1} size="compact" tone="strong" />
+          <Count n={123} />
+          <StepNumber n={1} done />
+          <StepNumber n={2} current />
+          <StepNumber n={3} />
           <Chip on={false}>
             {tr("Mine")} <Count n={12} />
           </Chip>

@@ -3,9 +3,13 @@
 // failed, Taskdesk cannot open a key it uses at its level), then the keys in use, then the ones only agents and
 // scripts use; the open one's detail sits on the right (below its row on a narrow screen): the masked value, revealed
 // only at "Fills at once", its level, what uses it (links), its check, last use, the name for scripts, Replace and Delete.
+// A row: the name (and its service) on the left, then icon columns with the words in their tooltips: what uses it
+// (up to three logos, or a terminal for agents and scripts), its check, its level; only a failure is a red line under the name.
 // Keys: N new secret, / filter, J/K or ↓/↑ move, ↵ open, Esc close; in the open one R replace, C check, V reveal.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, type SecretLevel, type SecretRow, type SecretsPage as Page } from "./api.ts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, type SecretLevel, type SecretRow, type SecretUse, type SecretsPage as Page } from "./api.ts";
+import { ConnectorLogo } from "./ConnectorCatalog.tsx";
+import { entryOf, type CatalogEntry } from "./connectorCatalog.ts";
 import { SetTitle } from "./Settings.tsx";
 import type { SettingsId } from "./Settings.tsx";
 import { Badge, Button, Dot, Highlight, Kbd, Notice, SearchEmpty, SearchField, Segmented, SkeletonRows } from "./ui.tsx";
@@ -27,17 +31,61 @@ const LEVELS: { value: SecretLevel; label: string; tip: string }[] = [
 ];
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-/** The line under a secret's name: what it is for. */
-const usedText = (r: SecretRow, tr: (k: string, v?: Record<string, string | number>) => string) => (r.usedBy.length ? r.usedBy.map((u) => usedLabel(u, tr)).join(", ") : tr("Agents and scripts"));
+const LEVEL_ICON: Record<SecretLevel, ReactNode> = { free: <I.zap />, approval: <I.fingerprint />, never: <I.eyeOff /> };
+type Tr = (k: string, v?: Record<string, string | number>) => string;
 
-function checkText(r: SecretRow, tr: (k: string, v?: Record<string, string | number>) => string): { tone: "ok" | "bad" | "wait" | "muted"; text: string } {
-  if (r.missing) return { tone: "bad", text: tr("No value yet") };
-  if (r.serverCannot) return { tone: "bad", text: tr("Taskdesk cannot open it at this level") };
-  if (r.conflict) return { tone: "bad", text: tr("Two values: pick one") };
-  if (!r.check) return { tone: "muted", text: r.checkable ? tr("Not checked yet") : tr("No automatic check") };
-  if (r.check.ok === false) return { tone: "bad", text: r.check.detail || tr("Failed") };
-  if (r.check.ok === null) return { tone: "wait", text: r.check.detail || tr("No automatic check") };
-  return { tone: "ok", text: tr("Works · {when}", { when: ago(r.check.at) }) };
+/** A secret's check: the words (the detail's line, the row's red line when it failed), the row's icon and its tooltip. */
+function checkText(r: SecretRow, tr: Tr): { tone: "ok" | "bad" | "wait" | "muted"; text: string; icon: ReactNode; tip: string } {
+  const bad = (text: string) => ({ tone: "bad" as const, text, icon: <I.warn />, tip: text });
+  if (r.missing) return bad(tr("No value yet"));
+  if (r.serverCannot) return bad(tr("Taskdesk cannot open it at this level"));
+  if (r.conflict) return bad(tr("Two values: pick one"));
+  if (!r.check) return r.checkable ? { tone: "muted", text: tr("Not checked yet"), icon: <I.clock />, tip: tr("Not checked yet · open it and press C") } : { tone: "muted", text: tr("No automatic check"), icon: <I.minus />, tip: tr("No automatic check") };
+  if (r.check.ok === false) return bad(r.check.detail || tr("Failed"));
+  if (r.check.ok === null) return { tone: "wait", text: r.check.detail || tr("No automatic check"), icon: <I.minus />, tip: r.check.detail || tr("No automatic check") };
+  const text = tr("Works · {when}", { when: ago(r.check.at) });
+  return { tone: "ok", text, icon: <I.check />, tip: text };
+}
+
+/** The catalog entry behind a "Used by" entry, for its logo: a connector or model provider by its id, a messenger by
+ *  its page, voice by the service's name. */
+function entryForUse(u: SecretUse): CatalogEntry | null {
+  if (u.kind === "messenger") return entryOf(u.to);
+  if (u.kind === "voice") return entryOf((u.label.split("›").pop() ?? "").trim().replace(/\s+/g, ""));
+  if (u.kind === "agent") return entryOf(u.label.split(" ")[0]);
+  return u.id ? entryOf(u.id) : null;
+}
+
+/** The row's "Used by" column: up to three logos (+n), or a terminal for keys only agents and scripts use. */
+function UsedCell({ r }: { r: SecretRow }) {
+  const tr = useT();
+  if (!r.usedBy.length)
+    return (
+      <span className="sec-used">
+        <span className="sec-ico" data-tip={tr("Agents and scripts")} aria-label={tr("Agents and scripts")} role="img">
+          <I.terminal />
+        </span>
+      </span>
+    );
+  const shown = r.usedBy.length > 3 ? r.usedBy.slice(0, 2) : r.usedBy;
+  const rest = r.usedBy.slice(shown.length);
+  return (
+    <span className="sec-used" aria-label={tr("Used by {list}", { list: r.usedBy.map((u) => usedLabel(u, tr)).join(", ") })}>
+      {shown.map((u) => {
+        const label = usedLabel(u, tr);
+        return (
+          <span key={`${u.kind}-${u.label}`} className="sec-logo" data-tip={label}>
+            <ConnectorLogo name={(u.label.split("›").pop() ?? u.label).trim()} entry={entryForUse(u)} />
+          </span>
+        );
+      })}
+      {rest.length > 0 && (
+        <span className="sec-more" data-tip={rest.map((u) => usedLabel(u, tr)).join(", ")}>
+          +{rest.length}
+        </span>
+      )}
+    </span>
+  );
 }
 
 /** The width of the page: the detail goes beside the list from 820 px on. */
@@ -165,13 +213,18 @@ export function SecretsPage({ flash, onSection }: { flash: (text: string) => voi
                             {(r.title || r.name).charAt(0).toUpperCase()}
                           </span>
                           <span className="sec-names">
-                            <span className="sec-title"><Highlight text={r.title || r.name} query={q} /></span>
-                            {(r.title !== r.name || r.service !== "taskdesk") && <span className="sec-sub mono"><Highlight text={r.service === "taskdesk" ? r.name : `${r.service} / ${r.name}`} query={q} /></span>}
+                            <span className={`sec-title ${r.title && r.title !== r.name ? "" : "mono"}`}><Highlight text={r.title || r.name} query={q} /></span>
+                            {(r.title !== r.name || r.service !== "taskdesk") && <span className="sec-sub mono"><Highlight text={[r.title !== r.name ? r.name : "", r.service !== "taskdesk" ? r.service : ""].filter(Boolean).join(" · ")} query={q} /></span>}
+                            {c.tone === "bad" && <span className="sec-bad">{c.text}</span>}
                           </span>
-                          <span className="sec-used">{usedText(r, tr)}</span>
-                          <span className="sec-level">{lv ? tr(lv.label) : ""}</span>
-                          <span className="sec-check">
-                            <Dot tone={c.tone} /> <span className="sec-check-text">{c.text}</span>
+                          <span className="sec-cells">
+                            <UsedCell r={r} />
+                            <span className={`sec-ico ${c.tone}`} data-tip={c.tip} aria-label={c.tip} role="img">{c.icon}</span>
+                            {lv ? (
+                              <span className="sec-ico" data-tip={`${tr(lv.label)} · ${tr(lv.tip)}`} aria-label={tr(lv.label)} role="img">{LEVEL_ICON[lv.value]}</span>
+                            ) : (
+                              <span className="sec-ico" aria-hidden />
+                            )}
                           </span>
                         </Button>
                         {!wide && on && detail}

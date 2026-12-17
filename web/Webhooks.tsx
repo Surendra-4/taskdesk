@@ -25,7 +25,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
   const [created, setCreated] = useState<{ name: string; url: string } | null>(null);
   // The form for a new webhook opens from the list's New webhook button.
   const [adding, setAdding] = useState(false);
-  // The webhook address only a private network reaches (a tailnet name, the Taskdesk network): CI cannot post to it.
+  // The webhook address only a private network reaches (the Taskdesk network): CI cannot post to it.
   const [privateBase, setPrivateBase] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [updating, setUpdating] = useState<string | null>(null);
@@ -139,7 +139,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
             {tr("Active webhooks")}
             {privateBase && (
               <InfoTip warn label={tr("Active webhooks")}>
-                {tr("This address is reachable only on your private network (the Taskdesk network or a tailnet), so CI, Sentry or a form on the internet cannot reach it. Put a reverse proxy with a public name in front of Taskdesk and add that name to TASKDESK_PUBLIC_HOSTS; the URLs then use it.")}
+                {tr("This address is reachable only on your private network (the Taskdesk network), so CI, Sentry or a form on the internet cannot reach it. Put a reverse proxy with a public name in front of Taskdesk and add that name to TASKDESK_PUBLIC_HOSTS; the URLs then use it.")}
               </InfoTip>
             )}
           </>

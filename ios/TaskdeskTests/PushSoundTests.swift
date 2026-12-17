@@ -8,9 +8,13 @@ final class PushSoundTests: XCTestCase {
         XCTAssertEqual(PushSound.play(on: false, pick: "marimba"), .silent)
         XCTAssertEqual(PushSound.play(on: true, pick: "marimba"), .file("needs_marimba.wav"))
         XCTAssertEqual(PushSound.play(on: true, pick: "system"), .system)
-        // Nothing saved, or a pick that is no longer a choice (a shared sound of the web): the chime, as on the web.
+        // Nothing saved, or a pick that is no longer a choice (an uncached shared sound): the chime, as on the web.
         XCTAssertEqual(PushSound.play(on: true, pick: nil), .file("needs_chime.wav"))
         XCTAssertEqual(PushSound.play(on: true, pick: "s-abc123"), .file("needs_chime.wav"))
+        // A cached shared sound plays its Library/Sounds file.
+        XCTAssertTrue(PushSound.isShared("s-abc123"))
+        XCTAssertFalse(PushSound.isShared("chime"))
+        XCTAssertEqual(PushSound.play(on: true, pick: "s-abc123", sharedFile: PushSound.sharedFile("s-abc123")), .file("shared_s-abc123.caf"))
     }
 
     func testEveryBuiltinIsBundled() {

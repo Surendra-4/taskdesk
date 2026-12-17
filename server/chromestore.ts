@@ -120,6 +120,15 @@ export async function refreshStoreVersion(storeId: string, now = Date.now(), fet
 }
 
 /**
+ * Whether the store answered (or failed) for `storeId` at least once since the server started, so `storeChannel` will
+ * not change on its own for a while. True with the override, or for an id that is never checked.
+ */
+export function storeChecked(storeId: string): boolean {
+  if (override() || !/^[a-p]{32}$/.test(storeId)) return true;
+  return (checks.get(storeId)?.checkedAt ?? 0) > 0;
+}
+
+/**
  * The store item this server points people to: the beta item on a beta or edge server once it has a version live,
  * else the stable one. `serverChannel` is the server's update channel (serverupdate.ts; undefined counts as edge, like
  * the update settings do).

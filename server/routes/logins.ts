@@ -27,6 +27,7 @@ import { json, readBody, route } from './router.ts';
 import { byAgent, type Ctx } from '../ctx.ts';
 import { getPerson, isMultiplayer, type Person } from '../people.ts';
 import { KitError, checkConnector, checkSecretItem, kitText, loginFinish, loginStart, setSecretItem } from '../kit.ts';
+import { kitCommandLine } from '../kitcmd.ts';
 import { loopbackCallback, takeSignin } from '../oauthcallback.ts';
 import { lastLogins, markAppLogin, refreshLogins } from '../logins.ts';
 import { forgetPersonServers } from '../mcp.ts';
@@ -229,7 +230,7 @@ export function register(router: Router) {
           row = await moveToServer(p, name);
         }
         if (!row || row.group !== 'account' || !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(name)) return json(res, 404, { error: 'No such account connector.' });
-        const id = openTerminal({ cwd: personHome(p), command: `taskdesk login ${name}`, person: !byAgent(ctx), onExit: () => void refreshLogins(p, { notify: false }).catch(() => {}) });
+        const id = openTerminal({ cwd: personHome(p), command: kitCommandLine(`login ${name}`), person: !byAgent(ctx), onExit: () => void refreshLogins(p, { notify: false }).catch(() => {}) });
         trackTerminal(id, ctx.person);
         deviceLogins.set(id, p.id);
         // Long past any sign-in (Microsoft's code lasts 15 minutes); the terminal itself goes by itself (terminal.ts).

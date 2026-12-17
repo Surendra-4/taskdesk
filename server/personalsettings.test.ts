@@ -38,6 +38,13 @@ test('Agents may use the clipboard: the phone reads it here and changes it only 
   assert.equal(getSettings(null).clipboard, true);
 });
 
+test('single-user agents cannot change agentTodos through either settings route', async () => {
+  const agent = { ...LOCAL_CTX, via: 'task1234' };
+  assert.equal((await callApi(agent, 'POST', '/api/settings', { agentTodos: 'auto' })).status, 403);
+  assert.equal((await callApi(agent, 'POST', '/api/settings/personal', { agentTodos: 'off' })).status, 403);
+  assert.equal(getSettings(null).agentTodos, 'ask');
+});
+
 test('POST /api/settings/personal saves one switch at a time and answers the whole view', async () => {
   for (const key of ['smartOrder', 'bots', 'onlyMine', 'sameTask', 'quietFyi', 'fullContext'] as const) {
     const was = ((await callApi(LOCAL_CTX, 'GET', '/api/settings/personal')).body as View)[key];

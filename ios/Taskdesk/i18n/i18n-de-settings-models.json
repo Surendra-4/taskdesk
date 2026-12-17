@@ -47,7 +47,7 @@
   "% of 5 h": "% von 5 h",
   "Weekly cap in percent": "Wochengrenze in Prozent",
   "% of the week": "% der Woche",
-  "Empty: no cap, up to the limit": "Leer: keine Grenze, bis zum Limit",
+  "Empty, 0 or 100: no cap, up to the limit": "Leer, 0 oder 100: keine Grenze, bis zum Limit",
   "Shared with": "Geteilt mit",
   "Provider": "Anbieter",
   "Favourite models": "Lieblingsmodelle",

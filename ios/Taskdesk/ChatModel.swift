@@ -95,6 +95,9 @@ final class ChatModel: ObservableObject {
     @Published var repliedCards: Set<String> = [] { didSet { if repliedCards != oldValue { derive() } } }
     /// Decision stacks closed on this phone while `stack-close` is in flight: they leave the dock at once and roll back on refusal.
     @Published var closedStacks: [String: String] = [:] { didSet { if closedStacks != oldValue { derive() } } }
+    /// Optimistic local stack picks in flight (`stackId -> cardId -> PendingPick`), overlaid onto `events` so rapid
+    /// sequential taps and stale loads never bounce back to a card whose pick is already processing.
+    @Published var pendingPicks: [String: [String: Stacks.PendingPick]] = [:] { didSet { if pendingPicks != oldValue { derive() } } }
     /// Optimistic emoji reactions in flight per event id, applied on top of server reactions until the next load settles.
     @Published var pendingReacts: [String: [Reactions.Pending]] = [:]
     /// Bumped by the person's own send: the chat scrolls to it wherever it was.
@@ -163,6 +166,8 @@ final class ChatModel: ObservableObject {
         linkAction = OpenURLAction { url in box.handler?(url) ?? .systemAction }
         live = AgentText.of(taskId)
         quote = QuoteDrafts.get(taskId)
+        // A fork's draft lists the message's files (TaskDetailView `branch`): they show as tiles.
+        draftBox.text = files.restore(draftBox.text, api: store.api)
         #if DEBUG
         if let t = UserDefaults.standard.string(forKey: "demoStreaming"), !t.isEmpty { AgentText.demo(taskId, t) }
         #endif
@@ -203,6 +208,7 @@ final class ChatModel: ObservableObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.storeDirty = false
+            if self.store.task(self.taskId) != nil || self.store.bot(self.taskId)?.isFixed != true { self.idleBot = nil }
             let s = self.snapshot()
             let k = self.key()
             guard s != self.seen || k != self.deriveKey else { return }
@@ -229,15 +235,28 @@ final class ChatModel: ObservableObject {
         }
     }
 
+    // Idle fixed Bots are omitted from the chat list. Keep their details with this screen so
+    // a list refresh neither drops the title nor makes a hidden chat appear in Chats.
+    private var idleBot: TaskItem?
+    var chatTask: TaskItem? { store.task(taskId) ?? idleBot }
+
+    func loadIdleBot() async {
+        guard seen.bot?.isFixed == true, store.task(taskId) == nil, let api = store.api,
+              let item = try? await api.task(taskId), !Task.isCancelled,
+              store.pairing == api.pairing, store.task(taskId) == nil else { return }
+        idleBot = item
+        storeWillChange()
+    }
+
     private func snapshot() -> ChatStoreView {
-        ChatStoreView(task: store.task(taskId), me: store.me, offline: store.offline, people: store.people, places: store.places,
+        ChatStoreView(task: chatTask, me: store.me, offline: store.offline, people: store.people, places: store.places,
                       browser: store.hasBrowser, bot: store.bot(taskId), flash: store.flash, sharedInto: store.sharedInto,
                       paired: store.pairing != nil, tabs: ChatHistory.tabs(store.task(taskId), store.tasks),
                       fullContext: store.personal?.fullContext == true, starting: store.isStarting(taskId))
     }
 
     private func key() -> DeriveKey {
-        let t = store.task(taskId)
+        let t = chatTask
         return DeriveKey(me: store.me?.person, multiplayer: store.multiplayer, people: store.multiplayer ? store.people : [:],
                          prompt: t?.prompt, createdAt: t?.createdAt, updatedAt: t?.createdAt == nil ? t?.updatedAt : nil, owner: t?.owner,
                          steps: store.me?.chatSteps, live: Self.live(t), liveSince: Self.live(t) ? t?.turnStartedAt : nil)
@@ -264,6 +283,37 @@ final class ChatModel: ObservableObject {
             events.removeAll { $0.id == id }
             derive()
         }
+    }
+
+    /// Records or clears an optimistic local pick on a decision stack card.
+    func setPendingPick(stackId: String, cardId: String, pick: Stacks.PendingPick?) {
+        var map = pendingPicks[stackId] ?? [:]
+        if let pick { map[cardId] = pick } else { map.removeValue(forKey: cardId) }
+        if map.isEmpty { pendingPicks.removeValue(forKey: stackId) } else { pendingPicks[stackId] = map }
+    }
+
+    /// Patches a decision stack event in place from an authoritative 200/409 server reply so the UI updates at once
+    /// without waiting for a second GET or SSE push, and invalidates any stale in-flight load.
+    func patchStack(_ stackId: String, title: String? = nil, cards: [StackCard]? = nil, card: StackCard? = nil, closed: String?? = nil) {
+        guard cards != nil || card != nil || closed != nil else { return }
+        guard let i = events.firstIndex(where: { $0.id == stackId && $0.kind == "stack" }) else { return }
+        etag = nil
+        generation += 1
+        var ev = events[i]
+        if let title { ev.title = title }
+        if let cards {
+            ev.cards = cards
+        } else if let card, var list = ev.cards, let ci = list.firstIndex(where: { $0.id == card.id }) {
+            list[ci] = card
+            ev.cards = list
+        }
+        if let closed { ev.closed = closed }
+        events[i] = ev
+        if let updated = ev.cards, let cur = pendingPicks[stackId] {
+            let pruned = Stacks.prunePendingPicks(updated, pending: cur)
+            if pruned.isEmpty { pendingPicks.removeValue(forKey: stackId) } else if pruned != cur { pendingPicks[stackId] = pruned }
+        }
+        derive()
     }
 
     /// The person sent something from this phone (the chat scrolls to it).
@@ -338,18 +388,18 @@ final class ChatModel: ObservableObject {
         }
     }
 
-    func load() async {
-        guard let api = store.api else { return }
+    @discardableResult
+    func load() async -> Bool {
+        guard let api = store.api else { return false }
         // A new task this phone is still creating (POST /api/tasks in flight) is not on the server yet: wait for
         // `finishStarting` or the list to carry it instead of firing a 404.
-        if store.isStarting(taskId) { return }
+        if store.isStarting(taskId) { return false }
         let signpost = Perf.begin("chat load")
         defer { Perf.end("chat load", signpost) }
         generation += 1
         let gen = generation
         inFlight += 1
-        loadedAt = Date()
-        let started = loadedAt
+        let started = Date()
         defer {
             inFlight -= 1
             if inFlight == 0, pushedAgain {
@@ -365,7 +415,9 @@ final class ChatModel: ObservableObject {
             let got = try await api.events(taskId, etag: useEtag, folded: wantFolded)
             loadedFolded = wantFolded
             // A newer load started meanwhile: its answer counts, not this older one.
-            guard gen == generation else { return }
+            guard gen == generation else { return false }
+            // Only bump `loadedAt` once a load actually succeeded; a failed/superseded load must never silence the fallback poll.
+            loadedAt = Date()
             if etag != got.etag { etag = got.etag }
             guard var list = got.events else {
                 // Unchanged (304): nothing to decode or build again. A reply or voice message sent meanwhile may already be in it.
@@ -374,12 +426,23 @@ final class ChatModel: ObservableObject {
                 live.settle(events, loadStarted: started)
                 if error != nil { error = nil }
                 if loadError != nil { loadError = nil }
-                return
+                return true
             }
             #if DEBUG
             // `-demoVoiceBubbles 1`: the voice bubble's states at the end of the chat (screenshots).
             if UserDefaults.standard.bool(forKey: "demoVoiceBubbles") { list += VoiceBubble.demoEvents }
             #endif
+            // Prune optimistic stack picks the server has already caught up with.
+            if !pendingPicks.isEmpty {
+                var nextPending = pendingPicks
+                for e in list where e.kind == "stack" {
+                    if let cur = nextPending[e.id], let cards = e.cards {
+                        let pruned = Stacks.prunePendingPicks(cards, pending: cur)
+                        if pruned.isEmpty { nextPending.removeValue(forKey: e.id) } else { nextPending[e.id] = pruned }
+                    }
+                }
+                if nextPending != pendingPicks { pendingPicks = nextPending }
+            }
             // Fades in only when there was nothing on screen; over a saved copy the chat changes in place.
             let fade = !loaded && events.isEmpty
             let changed = list != events
@@ -396,18 +459,20 @@ final class ChatModel: ObservableObject {
             if ChatCache.current(cacheRound) { ChatCache.set(taskId, list, updatedAt: store.task(taskId)?.updatedAt) }
             if error != nil { error = nil }
             if loadError != nil { loadError = nil }
+            return true
         } catch {
-            guard gen == generation else { return }
+            guard gen == generation else { return false }
             // A load the view itself ended (it closed) is no failure.
-            if error is CancellationError { return }
+            if error is CancellationError { return false }
             // A new task this phone just started (it opens with its own id at once) may not be on the server yet: its
             // 404 is "not there yet", not an error; the next poll reads it (#1106). Its "seen" waits for that too.
-            if case APIError.http(404, _) = error, !loaded, store.isRecentlyStarted(taskId) || store.task(taskId) != nil { return }
+            if case APIError.http(404, _) = error, !loaded, store.isRecentlyStarted(taskId) || store.task(taskId) != nil { return false }
             let message = error.localizedDescription
             // Into the bug report's error log once per failure, not every 2.5 s while it lasts.
             if self.error != message { ErrorLog.add(ChatLoad.logLine(taskId: taskId, loaded: loaded, error: error)) }
             if self.error != message { self.error = message }
             if !loaded, loadError != message { loadError = message }
+            return false
         }
     }
 
@@ -427,10 +492,10 @@ final class ChatModel: ObservableObject {
 
     /// Everything in `ChatDerived`, the same rules as before (web/dock.ts for the dock and the answers).
     private func compute() -> ChatDerived {
-        let events = Stacks.applyingClosed(self.events, closed: closedStacks)
+        let events = Stacks.applyingPendingPicks(Stacks.applyingClosed(self.events, closed: closedStacks), pending: pendingPicks)
         let me = store.me?.person
         let multiplayer = store.multiplayer
-        let task = store.task(taskId)
+        let task = chatTask
         var out = ChatDerived()
 
         // This task's voice messages that the chat from Taskdesk does not show yet.
@@ -465,7 +530,12 @@ final class ChatModel: ObservableObject {
                 if !after { out.dockDone = d }
             }
         }
-        if dockAsks.isEmpty { out.dockStack = Stacks.openStack(events) }
+        if dockAsks.isEmpty {
+            out.dockStack = Stacks.openStack(events)
+            if out.dockStack == nil, out.dockProposal == nil, out.dockDone == nil {
+                out.dockStack = Stacks.monitorStack(events)
+            }
+        }
         if !dockAsks.isEmpty {
             out.dockIds = Set(dockAsks.map(\.id) + [out.dockProposal?.id].compactMap { $0 })
         } else if let st = out.dockStack {
@@ -566,6 +636,8 @@ final class ChatModel: ObservableObject {
             if ToolSteps.isStep(e), !liveSub, case let .tools(list)? = rows.last, !list.contains(where: TurnFold.isRunningSubagent) {
                 rows[rows.count - 1] = .tools(list + [e])
             } else if e.kind == "ask", e.answered == true || replied.contains(e.id) || voiceAnswered.contains(e.id), (lastReply.map { $0 > i } ?? false) || !outbox.isEmpty || !myVoice.isEmpty {
+                held.append(.event(e))
+            } else if e.kind == "stack", !(e.closed ?? "").isEmpty || !(e.cards ?? []).contains(where: Stacks.waiting) {
                 held.append(.event(e))
             } else {
                 rows.append(ToolSteps.isStep(e) ? .tools([e]) : .event(e))

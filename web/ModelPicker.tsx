@@ -14,7 +14,7 @@ import { barOptions, claudeOptions, columnOptions, currentValue, levelLabel, nex
 import { providerRank } from './vendors.ts';
 import { FAV, favKey, foldAccounts, foldPicks, forPlace, initialTab, kindTags, readRecents, routeModeOption, rowsFor, ROUTE_MODE_ID, ROUTE_MODE_INFO, saveRecent, stickyTraits, saveSticky, type Fav, type PickRow } from './modelpicker.ts';
 import { AUTO_PICK, isAutoPick, useModels, type Pick } from './Models.tsx';
-import { Badge, Chip, Highlight, SearchEmpty, SearchField, Segmented, Kbd } from './ui.tsx';
+import { Badge, Chip, Count, Highlight, SearchEmpty, SearchField, Segmented, Kbd } from './ui.tsx';
 import { ModelPickerSkeleton } from './skeletons.tsx';
 import { accountLabel, accountOf, agentIdOf, providerOf } from './provideraccount.ts';
 import { Button as UiButton } from './components/ui/button.tsx';
@@ -257,7 +257,7 @@ export function ModelPicker({
                   : [p.ready === false ? tr('{name}: Not ready. {msg}', { name: p.name, msg: p.status ?? '' }) : p.name, p.email].filter(Boolean).join(' · ')}
                 onClick={() => { setQ(''); setTab(p.id); }} onKeyDown={(e) => railKey(e, rail.current, input.current)}>
                 <Logo kind={logoKey(p)} size={18} />
-                {tags.get(p.id) && <span className="mp-rail-tag">{tags.get(p.id)}</span>}
+                {tags.get(p.id) && <Count size="compact" tone="strong" className="mp-rail-tag" n={tags.get(p.id)} />}
               </Btn>
             ))}
           </div>

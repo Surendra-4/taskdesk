@@ -9,6 +9,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.style.TextOverflow
 import dev.taskdesk.mobile.FolderSearch
+import dev.taskdesk.mobile.SearchMatch
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -49,7 +50,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.taskdesk.mobile.I18n
-import dev.taskdesk.mobile.Lang
 import dev.taskdesk.mobile.Recorder
 import dev.taskdesk.mobile.SettingsTree
 import dev.taskdesk.mobile.api.Folder
@@ -139,28 +139,54 @@ internal fun DefaultFolderRow(s: PersonalSettings, folders: (suspend () -> List<
         scope.launch { list = runCatching { folders?.invoke() }.getOrNull().orEmpty() }
     }
     if (open) {
-        fun pick(path: String?) { open = false; scope.launch { s.put("defaultFolder", path) } }
-        val rows = FolderSearch.rows(list, q)
-        AlertDialog(
-            onDismissRequest = { open = false },
-            title = { Text(tr(SettingsTree.Behavior.DEFAULT_FOLDER)) },
-            text = {
-                Column {
-                    SearchField(q, { q = it }, tr("Search folders, or type a path"))
-                    LazyColumn(Modifier.heightIn(max = 360.dp).padding(top = 8.dp)) {
-                        if (q.isBlank()) item { FolderPick(tr("No default folder"), null, current == null) { pick(null) } }
-                        items(rows, key = { (if (it.typed) "t:" else "f:") + it.path }) { r ->
-                            if (r.typed) FolderPick(tr("Use {path}", "path" to r.path), null, false) { pick(r.path) }
-                            else FolderPick(r.path.trimEnd('/').substringAfterLast('/'), r.path + if (r.recent) " · " + tr("Recent") else "", r.path == current, query = q) { pick(r.path) }
-                        }
-                        if (rows.isEmpty() && q.isNotBlank()) item { SearchEmpty(q, tr("folders"), { q = "" }) }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { open = false }) { Text(tr("Cancel")) } },
+        FolderSearchDialog(
+            title = tr(SettingsTree.Behavior.DEFAULT_FOLDER),
+            folders = list,
+            current = current,
+            noneLabel = tr("No default folder"),
+            noneValue = null,
+            onPick = { path -> open = false; scope.launch { s.put("defaultFolder", path) } },
+            onDismiss = { open = false },
         )
     }
+}
+
+/**
+ * Reusable folder search dialog (FolderSearch): searches folders by substring or takes a typed path (~ or /),
+ * with a top "No default folder" or "Automatic" choice.
+ */
+@Composable
+internal fun FolderSearchDialog(
+    title: String,
+    folders: List<Folder>,
+    current: String?,
+    noneLabel: String,
+    noneValue: String?,
+    onPick: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var q by remember { mutableStateOf("") }
+    val rows = FolderSearch.rows(folders, q)
+    val showNone = SearchMatch.terms(q).isEmpty() || (noneValue != null && SearchMatch.matches(listOf("automatic", noneLabel), q))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                SearchField(q, { q = it }, tr("Search folders, or type a path"))
+                LazyColumn(Modifier.heightIn(max = 360.dp).padding(top = 8.dp)) {
+                    if (showNone) item { FolderPick(noneLabel, null, current == noneValue) { onPick(noneValue) } }
+                    items(rows, key = { (if (it.typed) "t:" else "f:") + it.path }) { r ->
+                        if (r.typed) FolderPick(tr("Use {path}", "path" to r.path), null, false) { onPick(r.path) }
+                        else FolderPick(r.path.trimEnd('/').substringAfterLast('/'), r.path + if (r.recent) " · " + tr("Recent") else "", r.path == current, query = q) { onPick(r.path) }
+                    }
+                    if (rows.isEmpty() && !showNone && q.isNotBlank()) item { SearchEmpty(q, tr("folders"), { q = "" }) }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel")) } },
+    )
 }
 
 @Composable
@@ -171,7 +197,7 @@ private fun FolderPick(title: String, sub: String?, on: Boolean, query: String =
             Text(highlighted(title, query, searchHitColor()), color = p.ink, fontWeight = if (on) FontWeight.SemiBold else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (sub != null) Text(highlighted(sub, query, searchHitColor()), style = MaterialTheme.typography.bodySmall, color = p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (on) Icon(Icons.Filled.Check, null, tint = p.ink, modifier = Modifier.size(18.dp))
+        if (on) Icon(Icons.Filled.Check, null, tint = p.ink, modifier = Modifier.size(IconSize.row))
     }
 }
 
@@ -192,8 +218,8 @@ internal fun CompactRow(s: PersonalSettings, offline: Boolean) {
     SetFoot(tr("400k is cheaper and faster per request, 1M keeps more context and uses more of the limits. For all your chats."))
 }
 
-/** Settings › Profile › Profile picture (a shared server only): upload one from this phone, or take the sign-in account's.
- *  The row's value says where the picture comes from ("From GitHub"), like the web's `pictureSource` and the iPhone. */
+/** Settings › Profile › Profile picture (a shared server only): upload one from this phone. The row's value says what
+ *  shows (your own picture or your initial), like the web's `pictureSource` and the iPhone. */
 @Composable
 internal fun ProfilePictureRow(load: (suspend () -> ProfilePicture)?, save: (suspend (Map<String, Any?>) -> ProfilePicture)?, offline: Boolean, onNote: (Note) -> Unit) {
     val ctx = LocalContext.current
@@ -223,19 +249,12 @@ internal fun ProfilePictureRow(load: (suspend () -> ProfilePicture)?, save: (sus
             tr(SettingsTree.Profile.PICTURE),
             value = when (pic?.mode) {
                 "upload" -> tr("Your own picture")
-                "sso" -> pic?.from?.let { tr("From {provider}", "provider" to it) } ?: tr("From your sign-in account")
                 else -> tr("Your initial")
             },
             enabled = pic != null && save != null && !busy && !offline, chevron = false,
         ) { open = true }
         DropdownMenu(open, onDismissRequest = { open = false }, modifier = Modifier.align(Alignment.TopEnd)) {
             DropdownMenuItem(text = { Text(tr("Choose a picture…")) }, onClick = { open = false; pick.launch("image/*") })
-            if (pic?.sso == true && pic?.mode != "sso") {
-                val from = pic?.from
-                val use = from?.let { tr("Use your {provider} picture", "provider" to it) } ?: tr("Use sign-in picture")
-                val done = from?.let { tr("Using your {provider} picture", "provider" to it) } ?: tr("Using the picture of your sign-in account")
-                DropdownMenuItem(text = { Text(use) }, onClick = { open = false; send(mapOf("mode" to "sso"), done) })
-            }
         }
     }
 }
@@ -382,7 +401,7 @@ internal fun TestDictationRow(test: (suspend (ByteArray) -> SpeechTestResult)?, 
  *  The row opens [LanguagesPage], which searches every language the speech engines know. */
 @Composable
 internal fun LanguagesRow(s: SpeechSettings, offline: Boolean, open: () -> Unit) {
-    val app = s.state?.appLanguage ?: if (I18n.lang == Lang.DE) "de" else "en"
+    val app = s.state?.appLanguage ?: I18n.lang.code
     val mine = s.prefs.languages.ifEmpty { listOf(app) }
     SettingsRow(tr(SettingsTree.Voice.LANGUAGES), value = mine.joinToString(", ") { LanguageAdd.nameOf(it) }, enabled = s.ready && !offline, chevron = true, onClick = open)
     SetFoot(
@@ -467,6 +486,6 @@ private fun RemovableRow(title: String, sub: String?, enabled: Boolean, onRemove
             Text(title, color = p.ink)
             if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
         }
-        IconButton(onClick = onRemove, enabled = enabled) { Icon(Icons.Filled.Close, tr("Remove {name}", "name" to title), tint = p.inkFaint, modifier = Modifier.size(20.dp)) }
+        IconButton(onClick = onRemove, enabled = enabled) { Icon(Icons.Filled.Close, tr("Remove {name}", "name" to title), tint = p.inkFaint, modifier = Modifier.size(IconSize.row)) }
     }
 }

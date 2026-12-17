@@ -3,7 +3,7 @@
 // open chat, ~13 ms per event with a long chat open and ~50 ms once it had drawn many rows. Now a component subscribes
 // to the chats it shows (`useChats`), and an event of another task draws nothing.
 import { useCallback, useRef, useSyncExternalStore } from "react";
-import type { ChatEvent } from "./api.ts";
+import type { ChatEvent, StackCard, StackSnapshot } from "./api.ts";
 
 const lists = new Map<string, ChatEvent[]>();
 const subs = new Map<string, Set<() => void>>();
@@ -91,6 +91,30 @@ export function liveEvent(taskId: string, ev: ChatEvent) {
     const start = partStart(taskId);
     if (start !== undefined && ev.at < start && !list.some((e) => e.id === ev.id)) return list;
     return withLiveEvent(list, ev);
+  });
+}
+
+/** Applies an authoritative stack or card snapshot returned by `stack-pick` / `stack-undo` / `stack-ask` / `stack-close`
+ *  directly into the loaded chat so there is zero gap between HTTP response and WebSocket delivery. */
+export function patchStackEvent(taskId: string, stackId: string, patch: { stack?: StackSnapshot; card?: StackCard }) {
+  if (!patch.stack && !patch.card) return;
+  updateChat(taskId, (list) => {
+    if (!list) return list;
+    const i = list.findIndex((e) => e.id === stackId && e.kind === "stack");
+    if (i < 0) return list;
+    const cur = list[i];
+    if (cur.kind !== "stack") return list;
+    const nextCards = patch.stack
+      ? patch.stack.cards
+      : patch.card
+        ? cur.cards.map((c) => (c.id === patch.card!.id ? patch.card! : c))
+        : cur.cards;
+    const nextClosed = patch.stack ? patch.stack.closed : cur.closed;
+    const nextTitle = patch.stack?.title ?? cur.title;
+    const nextEv: ChatEvent = { ...cur, title: nextTitle, cards: nextCards, ...(nextClosed ? { closed: nextClosed } : { closed: undefined }) };
+    const next = list.slice();
+    next[i] = nextEv;
+    return next;
   });
 }
 

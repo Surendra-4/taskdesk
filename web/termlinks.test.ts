@@ -99,3 +99,11 @@ test('repeated URLs have separate click ranges in terminal cells after wide and 
   assert.deepEqual(terminalLinks(term.buffer.active, term.cols, 2), [links[1]]);
   term.dispose();
 });
+
+test("linksIn keeps a link's balanced parentheses and leaves the ones around it", () => {
+  const wiki = "https://en.wikipedia.org/wiki/Mercury_(planet)";
+  assert.deepEqual(linksIn(`see ${wiki} for more`), [wiki]);
+  assert.deepEqual(linksIn(`(see ${wiki}).`), [wiki]);
+  assert.deepEqual(linksIn("[docs](https://example.com/a_(b))"), ["https://example.com/a_(b)"]);
+  assert.deepEqual(linksIn("Open (https://example.com/login)."), ["https://example.com/login"]);
+});

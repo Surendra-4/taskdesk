@@ -18,6 +18,10 @@ class NeedsYouSoundRulesTest {
         // Nothing saved, or a pick that is no longer a choice: the chime, as on the web.
         assertEquals("tasks-chime", NeedsYouSoundRules.channelId("tasks", true, null))
         assertEquals("tasks-chime", NeedsYouSoundRules.channelId("tasks", true, "s-abc123"))
+        // A cached shared sound gets its own channel id.
+        assertTrue(NeedsYouSoundRules.isShared("s-abc123"))
+        assertEquals("tasks-s-abc123", NeedsYouSoundRules.channelId("tasks", true, "s-abc123", sharedCached = true))
+        assertEquals("tasks-silent", NeedsYouSoundRules.channelId("tasks", false, "s-abc123", sharedCached = true))
     }
 
     @Test

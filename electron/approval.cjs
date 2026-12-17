@@ -9,7 +9,7 @@
 function isLocalHost(hostname) {
   const h = hostname.toLowerCase().replace(/\.$/, '');
   if (h === 'localhost' || h.endsWith('.localhost')) return true;
-  if (h === '0.0.0.0' || h.startsWith('127.')) return true;
+  if (h === '0.0.0.0' || /^127(\.\d{1,3}){3}$/.test(h)) return true;
   const ip6 = h.startsWith('[') && h.endsWith(']') ? h.slice(1, -1) : h;
   return ip6 === '::1' || ip6 === '::' || ip6 === '::ffff:0:0' || /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(ip6);
 }
@@ -70,17 +70,4 @@ function frontScript(url) {
 end tell`;
 }
 
-/**
- * Whether Chrome's Secure DNS (its Local State JSON) keeps it from finding this page: "secure" mode sends every name to
- * the public resolver with no fallback, and a tailnet name (*.ts.net) is not in public DNS, so the window stays empty.
- */
-function secureDnsBlocks(localState, url) {
-  try {
-    const mode = JSON.parse(localState)?.dns_over_https?.mode;
-    return mode === 'secure' && /\.ts\.net$/i.test(new URL(url).hostname);
-  } catch {
-    return false;
-  }
-}
-
-module.exports = { approvalUrl, openArgs, closeScript, frontScript, secureDnsBlocks };
+module.exports = { approvalUrl, openArgs, closeScript, frontScript };

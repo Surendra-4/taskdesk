@@ -9,7 +9,7 @@ import { cleanEnv } from './env.ts';
 import { agyBin } from './antigravity.ts';
 import { agentSpec } from './acpagents.ts';
 import { acpBin } from './acpprobe.ts';
-import { accountsOf, baseIdOf, orderedAccountsOf, shownProviders, needsKey, codexBin, engineOf, listProviders, providerStatus, readSharedKeyFor, type Provider } from './providers.ts';
+import { accountsOf, baseIdOf, headIdOf, orderedAccountsOf, shownProviders, needsKey, codexBin, engineOf, listProviders, providerStatus, readSharedKeyFor, type Provider } from './providers.ts';
 import { getSettings } from './settings.ts';
 import { isServer } from './mode.ts';
 import { isMultiplayer } from './people.ts';
@@ -88,36 +88,85 @@ export const hasApiKey = (p: Provider, person: string | null) => !!readSharedKey
 export const subscriptionOf = (p: Provider, person: string | null) => isSubscription(p, hasApiKey(p, person));
 
 /** May Taskdesk move a task to this provider by itself (the person's switch per account; default: subscriptions auto, the rest ask first)? */
-export const switchModeFor = (p: Provider, person: string | null): SwitchMode => switchModeOf(baseIdOf(p.id), subscriptionOf(p, person), getSettings(person).fallback);
-
-/** The same, for accounts: an account follows its agent's switch unless it has its own. */
-export const autoSwitchOf = (p: Provider, person: string | null): boolean => {
-  const own = getSettings(person).fallback.modes?.[p.id];
-  return (own ?? switchModeFor(p, person)) === 'auto';
+export const switchModeFor = (p: Provider, person: string | null, providers: Provider[] = listProviders()): SwitchMode => {
+  const fb = getSettings(person).fallback;
+  const head = headIdOf(p.id, providers);
+  const id = fb.modes?.[p.id] ? p.id : fb.modes?.[head] ? head : baseIdOf(p.id);
+  return switchModeOf(id, subscriptionOf(p, person), fb);
 };
 
-/** Every provider's effective switch mode (the person's setting, else the default: subscription auto, the rest ask first), for the lists. */
-export const switchModes = (person: string | null, providers: Provider[] = listProviders()): Record<string, SwitchMode> =>
-  Object.fromEntries(subscriptionsShown(person, providers).map((p) => [p.id, switchModeFor(p, person)]));
+/** The same, for accounts: an account follows its agent's switch unless it has its own. */
+export const autoSwitchOf = (p: Provider, person: string | null, providers: Provider[] = listProviders()): boolean => {
+  const own = getSettings(person).fallback.modes?.[p.id];
+  return (own ?? switchModeFor(p, person, providers)) === 'auto';
+};
+
+/** Every provider's effective switch mode (the person's setting, else the default: subscription auto, the rest ask first),
+ *  including individual accounts (`codex-2`, `antigravity-2`, and any `claude:<id>` overrides), for the lists. */
+export const switchModes = (person: string | null, providers: Provider[] = listProviders()): Record<string, SwitchMode> => {
+  const out: Record<string, SwitchMode> = {};
+  for (const p of providers) out[p.id] = autoSwitchOf(p, person, providers) ? 'auto' : 'ask';
+  const saved = getSettings(person).fallback.modes ?? {};
+  for (const [k, v] of Object.entries(saved)) if (k.startsWith('claude:') && (v === 'auto' || v === 'ask')) out[k] = v;
+  return out;
+};
+
+/** Normalize a saved order entry to its agent head id (`claude:<id>` -> `claude`, `codex` -> `headIdOf`). */
+const orderEntryToHead = (id: string, providers: Provider[]): string =>
+  id.startsWith('claude:') ? 'claude' : headIdOf(id, providers);
 
 /**
- * All the person's providers in their one order (Settings › AI providers: their own order, then Claude, OpenAI,
- * Google, Grok, the rest by name), accounts of an agent following it. Subscriptions and API keys alike; not checked for readiness.
+ * All the person's providers in their one order (Settings › AI providers: their own flat order across all accounts and
+ * providers, then Claude, OpenAI, Google, Grok, the rest by name). Legacy orders that name a base agent (`codex`,
+ * `antigravity`, `claude`) expand to that agent's accounts in account order; explicit account ids (`codex-3`,
+ * `antigravity-2`) keep their exact flat position so accounts can be interleaved across providers.
  */
 export function providersInOrder(person: string | null, providers: Provider[] = listProviders()): Provider[] {
-  return subscriptionsShown(person, providers).flatMap((p) => orderedAccountsOf(p.id, person, providers));
+  const saved = getSettings(person).fallback.order;
+  const byId = new Map(providers.map((p) => [p.id, p]));
+  // Track bases whose individual accounts appear explicitly in `saved`.
+  const explicitBases = new Set(saved.filter((id) => baseIdOf(id) !== id && byId.has(id)).map(baseIdOf));
+  const expanded: string[] = [];
+  const seen = new Set<string>();
+  const push = (id: string) => {
+    if (!seen.has(id) && byId.has(id)) {
+      seen.add(id);
+      expanded.push(id);
+    }
+  };
+  for (const raw of saved) {
+    if (raw === 'claude' || raw.startsWith('claude:')) {
+      push('claude');
+      continue;
+    }
+    if (byId.has(raw)) {
+      push(raw);
+      // Legacy base entry (e.g. `codex` or `antigravity`) with no explicit sibling accounts: expand its accounts here.
+      if (baseIdOf(raw) === raw && !explicitBases.has(raw)) {
+        for (const a of orderedAccountsOf(raw, person, providers)) push(a.id);
+      }
+      continue;
+    }
+    // Legacy base entry whose first provider (`codex` / `antigravity`) was removed: expand remaining accounts here.
+    if (/^(codex|antigravity)$/.test(raw) && !explicitBases.has(raw)) {
+      for (const a of orderedAccountsOf(raw, person, providers)) push(a.id);
+    }
+  }
+  const rest = subscriptionsShown(person, providers).flatMap((p) => orderedAccountsOf(p.id, person, providers));
+  for (const p of rest) push(p.id);
+  return expanded.map((id) => byId.get(id)!);
 }
 
 /** The providers Taskdesk may move a task to by itself (switch `auto`), in the person's order. Not checked for readiness. */
 export function subscriptionsFor(person: string | null, providers: Provider[] = listProviders()): Provider[] {
-  return providersInOrder(person, providers).filter((a) => autoSwitchOf(a, person));
+  return providersInOrder(person, providers).filter((a) => autoSwitchOf(a, person, providers));
 }
 
 /** The person's providers as the lists show them: one per agent (an agent's further accounts follow it in
  *  providersInOrder, in the person's account order), every kind, in the one order. Old orders that name an account count for its agent. */
 export function subscriptionsShown(person: string | null, providers: Provider[] = listProviders()): Provider[] {
   const s = getSettings(person);
-  return orderSubscriptions(shownProviders(providers), s.fallback.order.map(baseIdOf));
+  return orderSubscriptions(shownProviders(providers), s.fallback.order.map((id) => orderEntryToHead(id, providers)));
 }
 
 /** The account the person picked by hand ("Use for new chats") while it still exists and has what it needs to start. */

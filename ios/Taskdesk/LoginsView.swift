@@ -319,8 +319,10 @@ struct LoginsView: View {
                         Text(tr(e.about)).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    // How it signs in, as the connector rows' access column shows it (web ConnectorCatalog `HOW_ICON`).
+                    if let how = e.how { IconCell(symbol: Self.catalogIcon(how), tip: Self.catalogTip(how)) }
                     if e.connected != nil {
-                        Text(tr("Connected")).font(.caption).foregroundStyle(.green)
+                        Badge(tr("Connected"), tone: .ok, size: .sm)
                     } else if busy == "connect:\(e.id)" {
                         ShimmerMark()
                     } else {
@@ -361,7 +363,7 @@ struct LoginsView: View {
                         }
                         Spacer()
                         if page.connectors.contains(where: { $0.name == h.id }) {
-                            Text(tr("Added")).font(.caption).foregroundStyle(.green)
+                            Badge(tr("Added"), size: .sm)
                         } else if busy == "add:\(h.id)" {
                             ShimmerMark()
                         } else {
@@ -433,36 +435,51 @@ struct LoginsView: View {
         }
     }
 
+    /// A connector's row as on the web (web/Logins.tsx): the name with the account's email on the left (a broken one says
+    /// what broke in red instead), then one fixed column each for how it gets in, its state, extras and its level, as
+    /// icons whose words come up on a long press; the level's menu spells each level out. The one fix of a broken row
+    /// is its button; everything else (Sign in again, Replace key, Check, Remove) is in the menu (⋯).
     @ViewBuilder private func connectorRow(_ c: LoginConnector, _ page: LoginsPage) -> some View {
         let bad = !c.ok || page.broken.contains { $0.id == "connector:\(c.name)" } || keysOf(c, page).contains { stored($0, page)?.check?.ok == false }
-        HStack(spacing: 10) {
-            Dot(tone: bad ? .bad : .ok)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(c.name).font(.subheadline.weight(.medium))
-                Text(sub(c, page)).font(.caption).foregroundStyle(bad ? Color.red : Color.secondary).lineLimit(2)
-            }
-            Spacer()
+        HStack(spacing: 8) {
+            Dot(tone: c.levelNow == "never" ? .muted : bad ? .bad : .ok)
+            IconColWho(name: c.name, sub: bad ? sub(c, page) : c.email, bad: bad)
             if busy == c.name || busy == "check:\(c.name)" || busy == "level:\(c.name)" {
                 ShimmerMark()
             } else {
                 let keys = c.how == "key" ? keysOf(c, page) : []
-                // The one clear action as the button itself ("Sign in again" on a broken connector signs in on the
-                // first tap); everything else, Check and Level included, in the menu (⋯).
-                if c.codeLogin == true {
-                    Button(tr("Sign in again on the server")) { Task { await codeLogin(c.name) } }
-                        .font(.caption.weight(.semibold)).buttonStyle(.borderless).tint(bad ? .accentColor : .secondary).disabled(codeSignIn != nil)
-                } else if c.canLogin && (keys.isEmpty || bad) {
-                    Button(c.name == "github" && c.kind == "login" ? tr("Sign in to GitHub") : tr("Sign in again")) { Task { await signIn(c) } }
-                        .font(.caption.weight(.semibold)).buttonStyle(.borderless).tint(bad ? .accentColor : .secondary)
-                } else if !c.canLogin && keys.count == 1 {
-                    Button(tr("Replace key")) { value = ""; replacing = stored(keys[0], page) ?? missingSecret(keys[0]) }
-                        .font(.caption.weight(.semibold)).buttonStyle(.borderless).tint(bad ? .accentColor : .secondary)
+                // A broken row: its one fix as the button itself ("Sign in again" signs in on the first tap).
+                if bad {
+                    if c.codeLogin == true {
+                        Button(tr("Sign in again on the server")) { Task { await codeLogin(c.name) } }
+                            .font(.caption.weight(.semibold)).buttonStyle(.borderless).tint(.accentColor).disabled(codeSignIn != nil)
+                    } else if c.canLogin {
+                        Button(c.name == "github" && c.kind == "login" ? tr("Sign in to GitHub") : tr("Sign in again")) { Task { await signIn(c) } }
+                            .font(.caption.weight(.semibold)).buttonStyle(.borderless).tint(.accentColor)
+                    } else if keys.count == 1 {
+                        Button(tr("Replace key")) { value = ""; replacing = stored(keys[0], page) ?? missingSecret(keys[0]) }
+                            .font(.caption.weight(.semibold)).buttonStyle(.borderless).tint(.accentColor)
+                    }
+                }
+                HStack(spacing: 0) {
+                    IconCell(symbol: Self.accessIcon(c.how), tip: accessTip(c))
+                    let st = bad ? nil : status(c, page)
+                    IconCell(symbol: st?.symbol, tip: st?.tip, tone: st?.tone ?? .plain)
+                    let ex = extra(c, page)
+                    IconCell(symbol: ex?.symbol, tip: ex?.tip)
+                    LevelMenu(
+                        now: c.levelNow,
+                        choices: ConnectorLevels.order.map { l in
+                            let can = c.levelChoices.contains(l)
+                            return .init(id: l, label: tr(ConnectorLevels.text(l)), tip: can ? tr(ConnectorLevels.tip(l)) : tr(levelOff(c, l)), can: can)
+                        },
+                        busy: busy != nil
+                    ) { l in Task { await setLevel(c, l) } }
                 }
                 Menu {
-                    if c.canLogin && !(keys.isEmpty || bad) { Button(c.name == "github" && c.kind == "login" ? tr("Sign in to GitHub") : tr("Sign in again"), systemImage: "person.badge.key") { Task { await signIn(c) } } }
-                    if keys.count > 1 || (c.canLogin && !keys.isEmpty) { keyButtons(keys, page) }
+                    if c.canLogin && !bad { Button(c.name == "github" && c.kind == "login" ? tr("Sign in to GitHub") : tr("Sign in again"), systemImage: "person.badge.key") { Task { await signIn(c) } } }
+                    if !keys.isEmpty && !(bad && !c.canLogin && keys.count == 1) { keyButtons(keys, page) }
                     if c.group != "protected" { Button(tr("Check"), systemImage: "checkmark.seal") { Task { await check(c) } } }
-                    levelMenu(c)
                     if c.group != "protected" { Button(tr("Remove"), systemImage: "trash", role: .destructive) { removing = c.name } }
                 } label: { Image(systemName: "ellipsis.circle").font(.title3) }
                 .buttonStyle(.borderless).tint(.secondary)
@@ -471,16 +488,95 @@ struct LoginsView: View {
         }
     }
 
-    /// Level (the web's level form): Fills at once, Asks you, Never for agents, the levels the server offers for it.
-    @ViewBuilder private func levelMenu(_ c: LoginConnector) -> some View {
-        let now = c.levelNow
-        Menu {
-            ForEach(ConnectorLevels.order.filter { c.levelChoices.contains($0) }, id: \.self) { l in
-                Button { Task { await setLevel(c, l) } } label: {
-                    if l == now { Label(tr(ConnectorLevels.text(l)), systemImage: "checkmark") } else { Text(tr(ConnectorLevels.text(l))) }
-                }
+    /// How a catalog entry signs in (web/ConnectorCatalog.tsx `HOW_ICON`, `SHORT_HOW` and connectorCatalog.ts `HOW_TEXT`).
+    static func catalogIcon(_ how: String) -> String {
+        switch how {
+        case "login": return "globe"
+        case "key": return "key"
+        case "app": return "square.grid.2x2"
+        case "account": return "person.crop.circle"
+        default: return "nosign"
+        }
+    }
+    static func catalogTip(_ how: String) -> String {
+        let short: [String: String] = ["login": "Sign-in", "key": "API key", "app": "Own app", "account": "Account", "none": "No sign-in"] // i18n-ignore: tr() below
+        let long: [String: String] = ["login": "Sign in in a small window", "key": "A Taskdesk chat gets the API key for you", "app": "A Taskdesk chat sets up the sign-in for you", "account": "A Taskdesk chat signs in the account with you", "none": "No sign-in needed"] // i18n-ignore: tr() below
+        guard let s = short[how], let l = long[how] else { return "" }
+        return "\(tr(s)) · \(tr(l))"
+    }
+
+    /// How a connector gets in, as an icon (web `ACCESS_ICON`): a browser sign-in, a key, an account, the phone, the server.
+    static func accessIcon(_ how: String) -> String {
+        switch how {
+        case "login": return "globe"
+        case "key": return "key"
+        case "account": return "person.crop.circle"
+        case "protected": return "iphone"
+        default: return "server.rack"
+        }
+    }
+
+    private func accessTip(_ c: LoginConnector) -> String {
+        let keys = c.keys ?? []
+        if c.how == "key", !keys.isEmpty { return "\(tr("Key")) \(keys.map(keyName).joined(separator: ", "))" }
+        let about: [String: String] = [
+            "login": "You signed in once in the browser; the server renews the login by itself. When one breaks: Sign in again.", // i18n-ignore: tr() below
+            "key": "Sign in with a key you made at the service. When it expires or was revoked: Replace, with a new one from the service.", // i18n-ignore: tr() below
+            "account": "The connector keeps the account's sign-in on the server. When it runs out, an agent signs in again and sends you the link.", // i18n-ignore: tr() below
+            "protected": "A Google or Microsoft account an older Taskdesk signed in on your phone. It still works for now; sign it in again on the server: it keeps its name and stays at “Asks you”.", // i18n-ignore: tr() below
+            "server": "Run on the server and need no login.", // i18n-ignore: tr() below
+        ]
+        let name: [String: String] = ["login": "Sign-in", "key": "Key", "account": "Account sign-in", "protected": "Sign-in on your phone", "server": "No sign-in"] // i18n-ignore: tr() below
+        let how = about[c.how] == nil ? "server" : c.how
+        return "\(tr(name[how]!)) · \(tr(about[how]!))"
+    }
+
+    /// A working connector's state as one icon with its words (web `statusOf`): renews itself, key checked, sealed, …
+    private func status(_ c: LoginConnector, _ page: LoginsPage) -> (symbol: String, tip: String, tone: IconTone)? {
+        if c.unsealing == true { return ("clock", tr("Back to “Fills at once” once you approve on your phone or computer"), .plain) }
+        if c.sealed == true { return ("lock", tr("Its sign-in is sealed to your devices: the server cannot read it alone"), .plain) }
+        switch c.how {
+        case "login": return ("arrow.clockwise", c.refreshedAt.map { tr("Renews itself · renewed {when}", ["when": ago($0)]) } ?? tr("Logged in · renews itself"), .plain)
+        case "key":
+            let keys = keysOf(c, page)
+            if keys.isEmpty { return nil }
+            let states: [(ok: Bool?, text: String)] = keys.map { k in
+                let s = stored(k, page)
+                let ok: Bool? = s == nil ? false : s?.check?.ok
+                let text = s == nil ? tr("Key missing") : ok == nil ? tr("Not checked yet") : "\(ok! ? tr("Works") : tr("FAILED")) · \(tr("checked {when}", ["when": ago(s!.check!.at)]))"
+                return (ok, keys.count > 1 ? "\(keyName(k)): \(text)" : text)
             }
-        } label: { Label(tr("Level: {level}", ["level": tr(ConnectorLevels.text(now))]), systemImage: "slider.horizontal.3") }
+            let tip = states.map(\.text).joined(separator: " · ")
+            if states.contains(where: { $0.ok == false }) { return ("exclamationmark.triangle", tip, .bad) }
+            if states.allSatisfy({ $0.ok == true }) { return ("checkmark", tip, .ok) }
+            return ("clock", tip, .plain)
+        case "account":
+            guard let e = c.expiresAt, let d = Self.date(e) else { return nil }
+            let f = DateFormatter()
+            f.locale = L10n.shared.locale
+            f.setLocalizedDateFormatFromTemplate("dMMM")
+            return ("calendar", tr("signed in until {date}", ["date": f.string(from: d)]), .plain)
+        case "protected": return ("clock", sub(c, page), .plain)
+        default: return c.kind == "open" ? ("info.circle", tr("Works without a sign-in · Sign in is optional (menu)"), .plain) : nil
+        }
+    }
+
+    /// The extras column: a key at another level than usual (web `extraCell`; GitHub's repositories are their own row on
+    /// the phone, Sign-ins › GitHub App and repositories).
+    private func extra(_ c: LoginConnector, _ page: LoginsPage) -> (symbol: String, tip: String)? {
+        guard let odd = keysOf(c, page).compactMap({ stored($0, page)?.level }).first(where: { $0 != "free" }) else { return nil }
+        return (LevelIcon.of(odd), tr("Key: {level}", ["level": tr(ConnectorLevels.text(odd))]))
+    }
+
+    /// Why a level is not open to a connector today (web `levelOff`).
+    private func levelOff(_ c: LoginConnector, _ l: String) -> String {
+        l == "free" ? "Its sign-in stays on your phone, so a chat always asks you there first." : l == "approval" ? (c.levelWhy ?? "“Asks you” needs Taskdesk on a shared server: the approval goes to your phone.") : "" // i18n-ignore: tr() where shown
+    }
+
+    private static func date(_ iso: String) -> Date? {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
     }
 
     @ViewBuilder private func keyButtons(_ keys: [String], _ page: LoginsPage) -> some View {
@@ -495,13 +591,11 @@ struct LoginsView: View {
     @ViewBuilder private func secretRow(_ s: LoginSecret, _ page: LoginsPage) -> some View {
         let bad = page.broken.contains { $0.id == "secret:\(s.id)" }
         let gateway = s.service == "taskdesk" && s.name == "TASKDESK_KIT_GATEWAY_TOKEN"
-        HStack(spacing: 10) {
-            Dot(tone: bad ? .bad : s.check?.ok == true ? .ok : .muted)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(s.label).font(.footnote.monospaced())
-                Text(gateway ? tr("Taskdesk's own key to your connectors") : sub(s)).font(.caption).foregroundStyle(bad ? Color.red : Color.secondary).lineLimit(2)
-            }
-            Spacer()
+        // The key's name; under it only Taskdesk's own key's purpose or what is wrong (red). Its check as an icon.
+        HStack(spacing: 8) {
+            IconColWho(name: s.label, sub: gateway ? tr("Taskdesk's own key to your connectors") : bad ? sub(s) : nil, bad: bad, mono: true)
+            IconCell(symbol: s.check == nil ? (s.checkable == false ? "minus" : "clock") : s.check?.ok == true ? "checkmark" : s.check?.ok == false ? "exclamationmark.triangle" : "minus",
+                     tip: sub(s), tone: s.check?.ok == true ? .ok : s.check?.ok == false || bad ? .bad : .plain)
             if busy == s.id {
                 ShimmerMark()
             } else if !gateway {

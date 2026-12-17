@@ -84,6 +84,16 @@ test('across daylight saving time it stays 9:00 in Los Angeles', () => {
   assert.equal(iso(nextCron('0 9 * * *', at('2027-03-27T08:00:00Z'), 'Europe/Berlin')), '2027-03-28T07:00:00.000Z');
 });
 
+test('interval jobs run through the repeated hour while fixed times run once (#2476)', () => {
+  // Los Angeles falls back from 1:59 PDT to 1:00 PST at 09:00 UTC.
+  assert.equal(iso(nextCron('*/15 * * * *', at('2027-11-07T08:45:00Z'), LA)), '2027-11-07T09:00:00.000Z');
+  assert.equal(iso(nextCron('*/15 * * * *', at('2027-11-07T09:00:00Z'), LA)), '2027-11-07T09:15:00.000Z');
+  assert.equal(iso(nextCron('0 * * * *', at('2027-11-07T08:00:00Z'), LA)), '2027-11-07T09:00:00.000Z');
+  assert.equal(iso(nextCron('30 1 * * *', at('2027-11-07T09:10:00Z'), LA)), '2027-11-08T09:30:00.000Z');
+  // Lord Howe falls back only 30 minutes, from 1:59 to 1:30.
+  assert.equal(iso(nextCron('*/15 * * * *', at('2027-04-03T14:45:00Z'), 'Australia/Lord_Howe')), '2027-04-03T15:00:00.000Z');
+});
+
 test('a time the clock skipped still runs that day when its next run is planned after the jump (#2468)', () => {
   // 14 Mar 2027, 3:05 PDT: the clock went from 2:00 to 3:00 five minutes ago, and 2:30 runs at 3:30 (10:30 UTC).
   assert.equal(iso(nextCron('30 2 * * *', at('2027-03-14T10:05:00Z'), LA)), '2027-03-14T10:30:00.000Z');
@@ -220,4 +230,35 @@ test("an agent turn gets the person's zone as TZ (#2864); none without a known z
   assert.deepEqual(sessionZoneEnv({ owner: null, incognito: true }), {});
   saveSettings({ timeZone: null });
   assert.deepEqual(sessionZoneEnv({ owner: null }), {});
+});
+
+test("schedule tool: the same cron keeps the job's zone, and a job without one still follows the person", async () => {
+  const { taskdeskTools } = await import('./tools.ts');
+  const NY = 'America/New_York', BERLIN = 'Europe/Berlin', cron = '0 9 * * *';
+  const make = () => {
+    const { id } = store.createTask({ prompt: 'x', cwd: dir, model: 'opus' });
+    const tool = taskdeskTools(id, () => ({ ask: null, done: null }) as never).find((x) => x.name === 'schedule')!;
+    return { job: () => store.getTask(id)!.workflow!.jobs[0], set: (prompt: string) => tool.handler({ cron, prompt, title: 'R' }) };
+  };
+  const zone = async (timeZone: string) => assert.equal((await callApi(LOCAL_CTX, 'POST', '/api/settings', { timeZone })).status, 200);
+
+  // Made while the person's zone is not known: it has no zone of its own.
+  saveSettings({ timeZone: null });
+  const follows = make();
+  await follows.set('Report');
+  await zone(NY);
+  const own = make();
+  await own.set('Report');
+  const { id: ownId, nextRunAt: before } = own.job();
+
+  await zone(BERLIN);
+  await own.set('Report and weather');
+  await follows.set('Report and weather');
+  assert.equal(own.job().id, ownId);
+  assert.equal(own.job().prompt, 'Report and weather');
+  assert.deepEqual([own.job().tz, follows.job().tz], [NY, undefined]);
+  assert.equal(own.job().nextRunAt, before);
+  await zone(NY);
+  assert.equal(follows.job().nextRunAt, nextCron(cron, Date.now(), NY));
+  saveSettings({ timeZone: null });
 });

@@ -9,6 +9,7 @@
 .note-trigger:focus:not(:focus-visible) { outline: none; }
 .note-trigger .chev { display: inline-flex; align-items: center; height: 22px; flex: none; color: var(--ink-faint); }
 .note-row.danger .note-trigger .chev { color: currentColor; opacity: 0.7; }
+.note-row .note-trigger[data-state="closed"] .chev { transform: none; }
 .note-row.open .note-trigger .chev { transform: rotate(90deg); }
 .note-ico { display: inline-flex; flex: none; align-items: center; height: 22px; }
 .note-ico svg { width: 14px; height: 14px; }
@@ -28,3 +29,6 @@
 .act-row.open .chev { transform: rotate(90deg); }
 .act-row.open .act-text { white-space: normal; overflow-wrap: anywhere; }
 .phone .note-row { font-size: var(--fs-base); }
+
+.turn-fold .file-overlap-group > .tgroup-line[data-state="closed"] .chev { transform: none; }
+.file-overlap-group > .tgroup-line[data-state="open"] .chev { transform: rotate(90deg); }

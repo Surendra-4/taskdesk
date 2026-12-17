@@ -46,12 +46,34 @@ export function inUseOf(
   if (own) return own;
 
   // Walk the person's one order through usable `auto` accounts, stopping at the first usable `ask` account (#3865).
-  const ordered = subscriptions
-    .filter((id) => id !== fixed)
-    .flatMap((id) => {
-      const ag = byId.get(id);
-      return ag ? ag.accounts.filter((a) => a.ready && !a.limited).map((a) => ({ ag, a, pick: of(ag, a), mode: modeOf(ag, a) })) : [];
-    });
+  // `subscriptions` may list agent ids (`claude`, `codex`) or individual account ids (`codex-3`, `antigravity-2`, `claude:<id>`).
+  const accountById = new Map<string, { ag: InUseAgent; a: InUseAccount }>();
+  for (const ag of agents) for (const a of ag.accounts) accountById.set(a.id, { ag, a });
+  const subSet = new Set(subscriptions);
+  const flatAgent = (ag: InUseAgent) => ag.accounts.length > 1 && ag.accounts.some((a) => a.id !== ag.id && subSet.has(a.id));
+  const seenKey = new Set<string>();
+  const ordered: { ag: InUseAgent; a: InUseAccount; pick: InUse; mode: SwitchMode }[] = [];
+  for (const raw of subscriptions) {
+    const id = raw.startsWith('claude:') ? 'claude' : raw;
+    if (id === fixed) continue;
+    const direct = accountById.get(id);
+    if (direct && (!byId.has(id) || direct.ag.accounts.length === 1 || flatAgent(direct.ag))) {
+      const k = `${direct.ag.id}/${direct.a.id}`;
+      if (!seenKey.has(k) && direct.a.ready && !direct.a.limited) {
+        seenKey.add(k);
+        ordered.push({ ag: direct.ag, a: direct.a, pick: of(direct.ag, direct.a), mode: modeOf(direct.ag, direct.a) });
+      }
+      continue;
+    }
+    const ag = byId.get(id);
+    if (!ag) continue;
+    for (const a of ag.accounts) {
+      const k = `${ag.id}/${a.id}`;
+      if (seenKey.has(k) || !a.ready || a.limited) continue;
+      seenKey.add(k);
+      ordered.push({ ag, a, pick: of(ag, a), mode: modeOf(ag, a) });
+    }
+  }
   const stop = ordered.findIndex((c) => c.mode === 'ask');
   const autoFree = stop < 0 ? ordered : ordered.slice(0, stop);
   if (by === 'room' && autoFree.length > 1) {

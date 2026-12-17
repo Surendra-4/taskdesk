@@ -23,6 +23,7 @@ const bin = path.join(root, 'fake-claude');
 fs.writeFileSync(
   bin,
   `#!${process.execPath}
+if (process.argv[2] === 'auth' && process.argv[3] === 'status' && process.env.FAKE_AUTH_OUT) { process.stdout.write(process.env.FAKE_AUTH_OUT); process.exit(0); }
 if (process.argv[2] !== 'setup-token') process.exit(9);
 process.stdout.write('Use the url below\\r\\nhttps://claude.ai/oauth/authorize?client_id=x&state=s\\r\\nPaste code here if prompted > ');
 process.stdin.setRawMode?.(true);
@@ -41,6 +42,7 @@ process.env.TASKDESK_CLAUDE = bin;
 
 const accounts = await import('./accounts.ts');
 const providers = await import('./providers.ts');
+const { invalidateClaudeLogin } = await import('./modelready.ts');
 const { allowed } = await import('./mobile.ts');
 
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -149,4 +151,31 @@ test('a provider key typed in the app goes where readKey reads it; empty removes
 test('the phone may set a provider key on a single computer', () => {
   assert.equal(allowed('POST', ['api', 'providers', 'openrouter', 'key']), true);
   assert.equal(allowed('POST', ['api', 'accounts', 'login']), false);
+});
+
+test('a stale CLI login stays visible but is expired and not ready', async () => {
+  const file = path.join(process.env.HOME!, '.claude.json');
+  fs.writeFileSync(file, JSON.stringify({ oauthAccount: { emailAddress: 'stale@example.com' } }));
+  process.env.FAKE_AUTH_OUT = '{"loggedIn":false}';
+  invalidateClaudeLogin();
+  try {
+    assert.equal((await accounts.listAccounts()).find((a) => a.email === 'stale@example.com')?.expired, true);
+    const status = await providers.providerStatus(providers.getProvider('claude'));
+    assert.equal(status.ready, false);
+    assert.match(status.status, /Login expired/);
+  } finally {
+    delete process.env.FAKE_AUTH_OUT;
+    invalidateClaudeLogin();
+    fs.rmSync(file);
+  }
+});
+
+test('a stale active CLI login is expired also when the kit has saved logins', async () => {
+  const index = path.join(process.env.HOME!, '.config/taskdesk/accounts.json');
+  fs.mkdirSync(path.dirname(index), { recursive: true });
+  fs.writeFileSync(index, JSON.stringify({ active: 'stale@example.com', accounts: [{ email: 'stale@example.com' }] }));
+  fs.rmSync(path.join(process.env.TASKDESK_DATA!, 'claude-tokens.json'), { force: true });
+  process.env.FAKE_AUTH_OUT = '{"loggedIn":false}';
+  invalidateClaudeLogin();
+  assert.equal((await accounts.listAccounts()).find((a) => a.email === 'stale@example.com')?.expired, true);
 });

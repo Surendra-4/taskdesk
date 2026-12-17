@@ -55,6 +55,11 @@ import dev.taskdesk.mobile.tr
     /** Its level (free, approval, never) and the levels it can have today (server/logins.ts `levelOf`). */
     val level: String? = null,
     val levels: List<String>? = null,
+    /** At "Asks you" with its sign-in sealed to the person's devices; on its way back to "Fills at once"; why "Asks you"
+     *  is not open to it (no device yet). server/connseal.ts, web/Logins.tsx. */
+    val sealed: Boolean? = null,
+    val unsealing: Boolean? = null,
+    val levelWhy: String? = null,
 ) {
     val ok: Boolean get() = state == "ok"
     val levelNow: String get() = level ?: if (group == "protected") "approval" else "free"
@@ -64,7 +69,7 @@ import dev.taskdesk.mobile.tr
 /** `GET /api/logins/device/<id>` (server/msdevice.ts): a Microsoft sign-in's code and Microsoft's page, then done. */
 @Serializable data class CodeSignIn(val code: String? = null, val url: String = "", val done: Boolean = false, val ok: Boolean = false, val error: String? = null)
 
-@Serializable data class LoginSecret(val service: String = "", val name: String = "", val updatedAt: String? = null, val check: Check? = null, val checkable: Boolean? = null) {
+@Serializable data class LoginSecret(val service: String = "", val name: String = "", val updatedAt: String? = null, val check: Check? = null, val checkable: Boolean? = null, val level: String? = null) {
     @Serializable data class Check(val ok: Boolean? = null, val at: String = "", val detail: String? = null)
     val id: String get() = "$service/$name"
     val label: String get() = if (service == "taskdesk") name else "$service / $name"

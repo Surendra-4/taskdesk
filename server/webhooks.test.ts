@@ -147,6 +147,20 @@ describe('payload parsing & untrusted framing', () => {
     assert.equal(webhooks.parseWebhookPayload('{"text":"ok"}', 'application/xml').ok, false);
   });
 
+  test('takes a form with the same fields as the JSON body', () => {
+    const form = new URLSearchParams({ title: 'New  signup', text: 'Ann <ann@example.com> wants a demo & a call', folder: '~/code/app', source: 'site form' });
+    const r = webhooks.parseWebhookPayload(form.toString(), 'application/x-www-form-urlencoded; charset=UTF-8');
+    assert.deepEqual(r, {
+      ok: true,
+      payload: { text: 'Ann <ann@example.com> wants a demo & a call', title: 'New signup', cwd: '~/code/app', source: 'site form' },
+    });
+    const reply = webhooks.parseWebhookPayload('taskId=t1&text=Retry+%232+logs', 'application/x-www-form-urlencoded');
+    assert.deepEqual(reply, { ok: true, payload: { text: 'Retry #2 logs', taskId: 't1' } });
+    const noText = webhooks.parseWebhookPayload('title=Only+a+title', 'application/x-www-form-urlencoded');
+    assert.deepEqual(noText, { ok: false, error: 'Field "text" is required and must be a non-empty string.' });
+    assert.equal(webhooks.parseWebhookPayload('', 'application/x-www-form-urlencoded').ok, false);
+  });
+
   test('takes GitHub, Sentry and Linear deliveries as they are sent', () => {
     const gh = webhooks.webhookEvent({ 'x-github-event': 'workflow_run', 'x-github-delivery': '72d3162e-cc78-11e3-81ab-4c9367dc0958' });
     assert.deepEqual(gh, { sender: 'GitHub', event: 'workflow_run', delivery: '72d3162e-cc78-11e3-81ab-4c9367dc0958' });
@@ -169,7 +183,7 @@ describe('payload parsing & untrusted framing', () => {
     // GitHub's default content type: the same JSON in the form field `payload`.
     const form = webhooks.parseWebhookPayload(`payload=${encodeURIComponent(JSON.stringify(run))}`, 'application/x-www-form-urlencoded', gh);
     assert.equal(form.ok && form.payload.title, 'GitHub workflow_run completed: CI');
-    // A form post without a sender's header is still refused.
+    // Without a sender's header a form's `payload` field is no delivery: the form needs `text` like a JSON body.
     assert.equal(webhooks.parseWebhookPayload('payload=%7B%7D', 'application/x-www-form-urlencoded').ok, false);
 
     const sentry = webhooks.parseWebhookPayload(JSON.stringify({ action: 'created', data: { issue: { title: 'TypeError: x is undefined' } } }), 'application/json', { sender: 'Sentry', event: 'issue' });
@@ -484,13 +498,13 @@ describe('HTTP trigger & management routes', () => {
   });
 });
 
-test('webhook base: a tailnet or Taskdesk network name is never offered as public', () => {
+test('webhook base: a Taskdesk network name is never offered as public', () => {
   const pick = routes.pickWebhookBase;
   const mesh = { name: 'taskdesk.mesh.internal', control: 'https://192-0-2-7.sslip.io' };
   // A real public name (a reverse proxy) wins over private ones.
-  assert.deepEqual(pick({ server: true, publicHosts: ['srv.tailxxxx.ts.net', 'taskdesk.example.com'], requestHost: 'srv.tailxxxx.ts.net', rawHost: null, mesh }), { url: 'https://taskdesk.example.com', public: true });
-  // Only a tailnet name: shown, but marked private.
-  assert.deepEqual(pick({ server: true, publicHosts: ['srv.tailxxxx.ts.net'], requestHost: 'srv.tailxxxx.ts.net', rawHost: null }), { url: 'https://srv.tailxxxx.ts.net', public: false });
+  assert.deepEqual(pick({ server: true, publicHosts: ['taskdesk.mesh.internal', 'taskdesk.example.com'], requestHost: 'taskdesk.mesh.internal', rawHost: null, mesh }), { url: 'https://taskdesk.example.com', public: true });
+  // Only a private address: shown, but marked private.
+  assert.deepEqual(pick({ server: true, publicHosts: ['100.64.0.9'], requestHost: '100.64.0.9', rawHost: null }), { url: 'https://100.64.0.9', public: false });
   // The Taskdesk network: its name and its control host (Headscale holds 443) are private.
   assert.equal(pick({ server: true, publicHosts: ['taskdesk.mesh.internal', '192-0-2-7.sslip.io'], requestHost: 'taskdesk.mesh.internal', rawHost: null, mesh }).public, false);
   assert.equal(pick({ server: true, publicHosts: [], requestHost: '100.64.0.5', rawHost: null }).public, false);

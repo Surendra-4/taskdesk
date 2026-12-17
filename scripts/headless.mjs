@@ -70,6 +70,7 @@ export async function newPage(browser, { width = 1280, height = 900, scale = 1, 
   const s = (m, p) => browser.send(m, p, sessionId)
   await s('Page.enable')
   await s('Runtime.enable')
+  await s('DOM.enable')
   const errors = []
   browser.on(msg => {
     if (msg.sessionId !== sessionId) return
@@ -102,6 +103,13 @@ export async function newPage(browser, { width = 1280, height = 900, scale = 1, 
     },
     /** Types text into the focused element. */
     async type(text) { await s('Input.insertText', { text }) },
+    /** Sets local files on a file <input> element matching `selector` (triggers real browser upload). */
+    async setFiles(selector, files) {
+      const { root } = await s('DOM.getDocument', { depth: -1 })
+      const { nodeId } = await s('DOM.querySelector', { nodeId: root.nodeId, selector })
+      if (!nodeId) throw new Error(`No file input matching ${selector}`)
+      await s('DOM.setFileInputFiles', { nodeId, files })
+    },
     async addScript(source) { await s('Runtime.evaluate', { expression: source }) },
     async screenshot(file, { full = false } = {}) {
       let clip

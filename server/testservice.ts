@@ -1,5 +1,5 @@
 // A real service for tests (server/index.ts in a child process): its own data folder with Ann (admin) and Bob in
-// people.json, a few tasks, a fake sudo and run-as wrapper, the unix socket of `tailscale serve`, the admin socket and
+// people.json, a few tasks, a fake sudo and run-as wrapper, the unix socket of the network node's serve, the admin socket and
 // the TCP port. Used by authz.test.ts and isolation.test.ts. Imports nothing of Taskdesk: the service runs in its own
 // process with its own TASKDESK_DATA.
 import assert from 'node:assert/strict';
@@ -15,7 +15,6 @@ import { until } from './testuntil.ts';
 export const person = (id: string, name: string, admin: boolean) => ({
   id,
   name,
-  logins: [`${id}@example.com`],
   linuxUser: `td-${id}`,
   admin,
   git: { name, email: `${id}@example.com` },

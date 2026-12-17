@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEventHandler } from "react";
 import { api, type Bot, type Task } from "./api.ts";
 import { charts, metrics, type Chart } from "../server/goaltypes.ts";
 import { I } from "./icons.tsx";
@@ -11,6 +11,7 @@ import { Textarea } from "./components/ui/textarea.tsx";
 import { isMine } from "./team.ts";
 import { uiLocale, useT } from "./i18n.ts";
 import { JobButtons } from "./jobs.tsx";
+import { BentoBigChart, BentoSparkline, formatGoalTarget, formatGoalValue, goalLatest, goalOnTarget } from "./BentoCharts.tsx";
 
 type Goal = NonNullable<Bot["goal"]>;
 const chartInk = {
@@ -278,22 +279,92 @@ export function useChatGraph(task: Task) {
   return { available, goal, hidden, choose, toggle, setVisible, showGoal };
 }
 
-export function ChatGraph({ graph }: { graph: ReturnType<typeof useChatGraph> }) {
+export function isGoalTrackingActive(task: Task, goal: Goal): boolean {
+  if (!goal.tracking) return false;
+  const job = task.workflow?.jobs.find((j) => j.id === goal.id);
+  return job ? !job.paused : !goal.paused;
+}
+
+export function GoalTile({ task, goal, onOpen, expanded, controls }: {
+  task: Task;
+  goal: Goal;
+  onOpen: MouseEventHandler<HTMLButtonElement>;
+  expanded?: boolean;
+  controls?: string;
+}) {
+  const tr = useT();
+  const latest = goalLatest(goal);
+  const status = goalOnTarget(goal) ? "ok" : "off";
+  const active = isGoalTrackingActive(task, goal);
+  const showUnit = goal.unit && goal.unit !== "%" && goal.unit !== "$";
+  return (
+    <Button
+      variant="ghost"
+      className={`bento-tile bento-nav bento-goal ${status}${active ? "" : " is-paused"}`}
+      data-bento-key={`goal:${goal.id}`}
+      aria-label={`${goal.metric}: ${latest == null ? tr("No reading") : formatGoalValue(latest, goal.unit)}, ${tr("target")} ${formatGoalTarget(goal)}`}
+      aria-expanded={expanded}
+      aria-controls={controls}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.currentTarget.click();
+        }
+      }}
+      onClick={onOpen}
+    >
+      <span className="bento-go" aria-hidden="true">
+        <span className="bento-go-c">{expanded ? <I.chevronDown /> : <I.chevron />}</span>
+        <span className="bento-go-a">{expanded ? <I.chevronDown /> : <I.arrowUpRight />}</span>
+      </span>
+      <span className="bento-g-name">{goal.metric}</span>
+      <span className="bento-g-row">
+        <span className="bento-big bento-g-val">
+          {latest == null ? "—" : formatGoalValue(latest, goal.unit, true)}
+          {latest != null && showUnit && <small>{goal.unit}</small>}
+        </span>
+        <span className="bento-g-badges">
+          {!active && (
+            <span className="bento-badge sm bento-paused-pill" title={tr("Tracking paused")}>
+              <I.pause />
+            </span>
+          )}
+          <span className={`bento-badge sm ${status}`}>
+            {status === "ok" ? <I.check /> : <I.target />}
+            {formatGoalTarget(goal, true)}
+          </span>
+        </span>
+      </span>
+      <BentoSparkline goal={goal} />
+    </Button>
+  );
+}
+
+export function GoalDetailChart({ goal }: { goal: Goal }) {
+  const kind = goal.chartOverride ?? goal.chart ?? "area";
+  return kind === "line" || kind === "area" || !hasGoalReadings(goal)
+    ? <BentoBigChart goal={goal} />
+    : <div className="goal-head"><Trend goal={goal} /></div>;
+}
+
+export function ChatGraph({ task, graph, onOpen }: { task: Task; graph: ReturnType<typeof useChatGraph>; onOpen?: (goalId: string) => void }) {
   const tr = useT();
   const { available, goal, hidden, choose, toggle } = graph;
   if (!goal || hidden) return null;
   return (
-    <Card className="bot-chat-graph">
-      <CardHeader className="bot-detail-heading">
-        {available.length > 1 ? (
-          <Select ariaLabel={tr("Metric")} value={goal.id} onChange={choose}
+    <div className="bot-chat-graph">
+      <div className="bot-chat-graph-inner">
+        {available.length > 1 && (
+          <Select className="bot-chat-graph-select" ariaLabel={tr("Metric")} value={goal.id} onChange={choose}
             options={available.map((item) => ({ value: item.id, label: item.metric }))} />
-        ) : <CardTitle>{goal.metric}</CardTitle>}
-        <IconButton size="sm" label={tr("Hide graph")} tip={tr("Hide graph · Restore from More actions")}
-          onClick={toggle}><I.close /></IconButton>
-      </CardHeader>
-      <div className="goal-head"><Trend goal={goal} compact /></div>
-    </Card>
+        )}
+        <div className="bot-chat-graph-tile">
+          <GoalTile task={task} goal={goal} onOpen={() => onOpen?.(goal.id)} />
+          <IconButton className="bot-chat-graph-hide" size="sm" label={tr("Hide graph")} tip={tr("Hide graph · Restore from More actions")}
+            onClick={toggle}><I.close /></IconButton>
+        </div>
+      </div>
+    </div>
   );
 }
 

@@ -10,7 +10,7 @@ const post = (e, body, ip = '192.0.2.1') =>
 const tally = (e, token = 'tally-secret') => worker.fetch(new Request('https://example.com/v1/tally', { headers: token ? { authorization: `Bearer ${token}` } : {} }), e);
 const report = (more = {}) => ({ schema: SCHEMA, site: 'example.com', how: 'cloudflare', exit: 'server', listed: false, version: '0.9.0', server: 'a'.repeat(32), ...more });
 
-test('reports count per site and different server; a home-IP block counts on its own', async () => {
+test('reports count per site and different server; a residential IP block counts on its own', async () => {
   const e = env(fakeD1());
   assert.equal((await post(e, report())).status, 200);
   assert.equal((await post(e, report())).status, 200); // the same server again: still one server

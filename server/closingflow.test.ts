@@ -45,7 +45,7 @@ const closing = await import('./closing.ts');
 const { callApi } = await import('./tools.ts');
 const { asPerson, saveSettings } = await import('./settings.ts');
 
-mc.setWhois(async () => ({ node: { id: 'nMac', name: 'anns-mac' }, os: 'macOS', login: 'ann@example.com' }));
+mc.setWhois(async () => ({ node: { id: 'nMac', name: 'anns-mac' }, os: 'macOS', login: 'ann@taskdesk.invalid' }));
 const { markSocketConn } = await import('./routes/router.ts');
 const server = http.createServer((_q, r) => r.end());
 server.on('connection', markSocketConn);
@@ -247,6 +247,8 @@ test('a working agent hears it, is stopped when it does not end in time, and goe
   assert.ok(texts(t.id).some((x) => /moved to .*did not end within a minute and was stopped.*goes on here now/.test(x)));
   assert.ok(!evs.some((e) => e.kind === 'activity' && e.text === 'Stopped'), 'no plain "Stopped" row');
   await until('the continue note', () => store.getEvents(t.id).some((e) => e.kind === 'user' && e.by === 'system' && /closed the computer, so this chat moved to/.test(e.text)));
+  const continued = store.getEvents(t.id).find((e) => e.kind === 'user' && e.by === 'system' && /closed the computer, so this chat moved to/.test(e.text));
+  assert.ok(continued && continued.kind === 'user' && continued.resume === true, 'the close continuation is marked as a resume');
   assert.equal(store.getTask(t.id)?.place, undefined, 'goes on on the server');
   runner.stop(t.id);
 });

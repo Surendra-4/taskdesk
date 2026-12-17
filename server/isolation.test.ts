@@ -48,7 +48,7 @@ dns.lookup = function (host, ...rest) {
 
 let svc: Service;
 const as = (who: string, method: string, p: string, body?: unknown): Promise<Res> =>
-  req({ socketPath: svc.sock }, method, p, { 'x-forwarded-host': 'td.example.com', 'x-taskdesk': '1', 'Tailscale-User-Login': `${who}@example.com`, 'X-Forwarded-For': '100.64.0.79' }, body, 10_000);
+  req({ socketPath: svc.sock }, method, p, { 'x-forwarded-host': 'td.example.com', 'x-taskdesk': '1', 'Tailscale-User-Login': `${who}@taskdesk.invalid`, 'X-Forwarded-For': '100.64.0.79' }, body, 10_000);
 const runasLen = () => (fs.existsSync(svc.runasLog) ? fs.statSync(svc.runasLog).size : 0);
 
 // --- Ann's things ------------------------------------------------------------------------------------------------------

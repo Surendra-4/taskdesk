@@ -22,6 +22,16 @@ test('siteOf: the registrable site of a host', () => {
   assert.equal(siteOf('127.0.0.1'), '127.0.0.1');
 });
 
+test('siteOf: two apps on a shared host are two sites', () => {
+  for (const suffix of ['europe-west1.run.app', 'a.run.app', 'gitlab.io', 'up.railway.app', 'hf.space']) {
+    const site = `alice.${suffix}`;
+    assert.equal(siteOf(`www.${site}`), site);
+    assert.equal(siteOf(site), site);
+    const jar = [site, `bob.${suffix}`].map((domain) => ({ name: 'sid', value: 'x', domain }));
+    assert.deepEqual(cookiesForSite(jar, normSite(site)!).map((c) => c.domain), [site]);
+  }
+});
+
 test('normSite: what the person types', () => {
   assert.equal(normSite('https://Dashboard.Stripe.com/login?x=1'), 'stripe.com');
   assert.equal(normSite('stripe.com'), 'stripe.com');
@@ -29,6 +39,9 @@ test('normSite: what the person types', () => {
   assert.equal(normSite(''), null);
   assert.equal(normSite('no spaces.com x'), null);
   assert.equal(normSite('localhost'), null);
+  for (const suffix of ['github.io', 'github.io..', 'https://github.io/alice', 'a.run.app', 'co.uk']) assert.equal(normSite(suffix), null, suffix);
+  assert.equal(normSite('alice.github.io'), 'alice.github.io');
+  assert.equal(normSite('127.0.0.1'), '127.0.0.1');
 });
 
 test('onSite: the site and its subdomains, nothing that only ends the same', () => {

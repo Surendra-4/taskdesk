@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CardQuestion } from "./api.ts";
 import { Textarea } from "./components/ui/textarea.tsx";
+import { Button } from "./ui.tsx";
 import { Md } from "./md.tsx";
 import { MediaList } from "./Chat.tsx";
 import { useT } from "./i18n.ts";
@@ -40,17 +41,26 @@ export function QuestionThread({ qa, option }: { qa?: CardQuestion[]; option: nu
 }
 
 /** The field to ask a question on an option or a card. ↵ sends (empty text: the default "Explain" question when
- *  `emptyOk`), ⇧↵ a new line, esc closes. */
-export function AskField({ onSend, onClose, placeholder, emptyOk = true }: { onSend: (text: string) => void; onClose: () => void; placeholder?: string; emptyOk?: boolean }) {
+ *  `emptyOk`), ⇧↵ a new line, esc closes. Preserves the draft when sending fails. */
+export function AskField({ onSend, onClose, placeholder, emptyOk = true }: { onSend: (text: string) => Promise<boolean> | boolean | void; onClose: () => void; placeholder?: string; emptyOk?: boolean }) {
   const tr = useT();
   const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => ref.current?.focus(), []);
-  const send = () => {
+  const send = async () => {
+    if (sending) return;
     if (!text.trim() && !emptyOk) return;
-    onSend(text.trim());
-    setText("");
-    onClose();
+    setSending(true);
+    try {
+      const ok = await onSend(text.trim());
+      if (ok !== false) {
+        setText("");
+        onClose();
+      }
+    } finally {
+      setSending(false);
+    }
   };
   return (
     <div className="card-ask">
@@ -59,21 +69,29 @@ export function AskField({ onSend, onClose, placeholder, emptyOk = true }: { onS
         rows={2}
         className="card-ask-field"
         value={text}
+        readOnly={sending}
         placeholder={placeholder ?? tr("Your question on this option. ↵ sends, empty ↵ asks for an explanation")}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             e.stopPropagation();
-            send();
+            void send();
           } else if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
             onClose();
           }
         }}
-        onBlur={() => !text.trim() && onClose()}
       />
+      <div className="card-ask-bar">
+        <Button size="sm" kbd="↵" disabled={sending || (!emptyOk && !text.trim())} onClick={() => void send()}>
+          {text.trim() ? tr("Ask") : tr("Explain")}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={sending} onClick={onClose}>
+          {tr("Cancel")}
+        </Button>
+      </div>
     </div>
   );
 }

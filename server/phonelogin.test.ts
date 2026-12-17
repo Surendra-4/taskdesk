@@ -19,7 +19,7 @@ fs.mkdirSync(process.env.TASKDESK_DATA, { recursive: true });
 const person = (id: string, name: string) => ({
   id,
   name,
-  logins: [`${id}@example.com`],
+ 
   linuxUser: `td-${id}`,
   admin: id === 'ann',
   git: { name, email: `${id}@example.com` },
@@ -54,13 +54,13 @@ before(async () => {
   annToken = mobileTokenFor('ann');
   const router = new Router();
   browserRoutes.register(router);
-  server = http.createServer(mobileHandler((ctx, req, res, url) => router.handle(ctx, req, res, url), (_req, res) => res.end(), async () => undefined));
+  server = http.createServer(mobileHandler((ctx, req, res, url) => router.handle(ctx, req, res, url), (_req, res) => res.end()));
   server.on(
     'upgrade',
     mobileUpgrade((_req, socket, _head, url, ctx) => {
       liveViews.push({ path: url.pathname + url.search, person: ctx.person });
       socket.end('HTTP/1.1 418 Teapot\r\ncontent-length: 0\r\n\r\n');
-    }, async () => undefined),
+    }),
   );
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;

@@ -60,10 +60,16 @@ export function cleanSnippet(raw: unknown, id: string, now = Date.now()): { snip
   return { snippet: out };
 }
 
-/** Titles before a name, with or without the dot. */
-const TITLES = /^(?:(?:dr|prof|mr|mrs|ms|herr|frau)(?:\.\s*|\s+))+/i;
+/** Titles before a name, with or without the dot: English and German, and the unambiguous Portuguese, Spanish,
+ *  French and Italian ones ("Sr.", "Dra.", "Prof.ª", "Mme", "Dott.ssa"). "Eng.", "Ing." and "Sig." count only with
+ *  the dot ("Eng Lee", "Ing Berg", "Sig Hansen" are names). */
+const TITLES =
+  /^(?:(?:dra?|profa?|mrs?|ms|herr|frau|sra?|srta|dott|mme|mlle|doña|dña)(?:(?:\.(?:ª|º|ra|ssa)|ª|º)(?:\.\s*|\s+|$)|\.\s*|\s+)|(?:eng|ing|sig)\.(?:(?:ª|º|ra|ssa)(?:\.\s*|\s+|$)|\s*))+/iu;
+/** A faculty or subject after Dr./Prof. ("Dr. med.", "Dr. rer. nat.", "Dr. h.c."), always with its dot so names like "Dr. Phil" stay intact. */
+const ACADEMIC = /^(?:(?:med|dent|jur|iur|phil|habil|ing)\.(?:\s*|$)|rer\.\s*(?:nat|soc|pol|hum)\.(?:\s*|$)|h\.\s*c\.(?:\s*|$))/i;
+
 /** A degree or suffix, which may follow a name after a comma. */
-const SUFFIX = /^(?:ph\.?d|mba|md|m\.?sc|b\.?sc|jr|sr)\.?$/i;
+const SUFFIX = /^(?:ph\.?d|mba|md|m\.?sc|b\.?sc|m\.d|d\.d\.s|d\.v\.m|j\.d|m\.b\.a|m\.eng|b\.eng|ll\.m|m\.a|m\.s|b\.a|b\.s|jr|sr)\.?$/i;
 
 /** A name without the comma parts that are only degrees, so "Doe, Jane" stays and "Jane Doe, PhD" loses ", PhD". */
 function dropSuffixes(name: string): string {
@@ -71,6 +77,28 @@ function dropSuffixes(name: string): string {
     .split(",")
     .filter((part, i) => i === 0 || !part.trim().split(/\s+/).every((w) => SUFFIX.test(w)))
     .join(",");
+}
+
+/** "Dr. med. Hans Weber" → "Hans Weber": strip titles and the faculty after Dr./Prof. */
+function stripTitles(part: string): string {
+  let s = part.trim();
+  let titled = false;
+  for (;;) {
+    const m = TITLES.exec(s);
+    if (m) {
+      s = s.slice(m[0].length);
+      titled = true;
+      continue;
+    }
+    if (titled) {
+      const a = ACADEMIC.exec(s);
+      if (a) {
+        s = s.slice(a[0].length);
+        continue;
+      }
+    }
+    return s;
+  }
 }
 
 /** The first name of a person from how a mail names them: "Jane Doe <jane@example.com>", "Doe, Jane", "jane.doe@…". */
@@ -82,7 +110,7 @@ export function firstNameOf(who: string): string {
   if (name.includes("@")) name = "";
   name = dropSuffixes(name)
     .split(",")
-    .map((part) => part.trim().replace(TITLES, ""))
+    .map(stripTitles)
     .join(",");
   if (name.includes(",")) name = name.split(",").slice(1).join(",").trim() || name.split(",")[0];
   let first = name.split(/\s+/).find((w) => /\p{L}/u.test(w)) ?? "";

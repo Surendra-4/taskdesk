@@ -18,9 +18,9 @@ class PreviewsTest {
     @Test
     fun kindsAndAddresses() {
         assertEquals(Kind.TASK_FILE, Previews.kindOf("/preview/abc123/report/index.html"))
-        // Tailscale and the Taskdesk network alike: a task's files load on the preview's own origin, answered through the app's connection.
+        // A task's files load on the preview's own origin, answered through the app's connection (the Taskdesk network's node).
         assertEquals("${Previews.ORIGIN}/preview/abc123/report/index.html", Previews.resolve("/preview/abc123/report/index.html"))
-        assertEquals(Kind.WEB, Previews.kindOf("https://box.tailXXXX.ts.net:8443/versions.html"))
+        assertEquals(Kind.WEB, Previews.kindOf("https://box.example.com:8443/versions.html"))
         assertEquals(Kind.WEB, Previews.kindOf("https://claude.ai/public/artifacts/1234"))
         assertEquals(Kind.WEB, Previews.kindOf("https://abc.claude.site/artifacts/x"))
         assertEquals("https://claude.ai/public/artifacts/1234", Previews.resolve("https://claude.ai/public/artifacts/1234"))
@@ -67,10 +67,10 @@ class PreviewsTest {
     fun namesWhereAndAgo() {
         assertEquals("index.html", Previews.whereOf("/preview/abc123/report/index.html?x=1"))
         assertEquals("page.html", Previews.whereOf("${Previews.ORIGIN}/preview/abc123/sub/page.html"))
-        assertEquals("box.tailXXXX.ts.net:8443", Previews.whereOf("https://box.tailXXXX.ts.net:8443/versions.html"))
+        assertEquals("box.example.com:8443", Previews.whereOf("https://box.example.com:8443/versions.html"))
         assertEquals("claude.ai", Previews.whereOf("https://claude.ai/public/artifacts/1"))
         assertEquals("Checkout", Previews.nameOf("https://x.example/a", "  Checkout "))
-        assertEquals("box:8443/versions.html", Previews.nameOf("https://box.tailXXXX.ts.net:8443/versions.html", ""))
+        assertEquals("box:8443/versions.html", Previews.nameOf("https://box.example.com:8443/versions.html", ""))
         assertEquals("report.pdf", Previews.nameOf("/preview/t/report.pdf", ""))
         val now = 1_800_000_000_000.0
         assertEquals("now", Previews.ago(now - 10_000, now))
@@ -95,7 +95,7 @@ class PreviewsTest {
     @Test
     fun unseenIsTheNewestPageUntilOpened() {
         val a = TaskItem.PreviewRef("/preview/t/a.html", "A", 200.0)
-        val b = TaskItem.PreviewRef("https://box.tailXXXX.ts.net/", "B", 100.0)
+        val b = TaskItem.PreviewRef("https://box.example.com/", "B", 100.0)
         assertEquals(a, PreviewSeen.unseen(listOf(a, b), seen = null, since = 50.0))
         assertEquals(a, PreviewSeen.unseen(listOf(a, b), seen = 100.0, since = 50.0))
         assertNull(PreviewSeen.unseen(listOf(a, b), seen = 200.0, since = 50.0))
@@ -118,7 +118,7 @@ class PreviewsTest {
         val site = TaskItem.PreviewRef("/preview/tok1/index.html", "Pricing", 300.0, "/home/td-alice/work/site/index.html")
         val folder = TaskItem.PreviewRef("/preview/tok2/", "docs", 200.0, "/home/td-alice/work/docs")
         val old = TaskItem.PreviewRef("/preview/tok3/My%20Plan.md", "My Plan.md", 100.0)
-        val web = TaskItem.PreviewRef("https://box.tailXXXX.ts.net:8443/", "App", 50.0)
+        val web = TaskItem.PreviewRef("https://box.example.com:8443/", "App", 50.0)
         val all = listOf(site, folder, old, web)
         assertEquals(PreviewTap.Result.Open(site), PreviewTap.of("/home/td-alice/work/site/index.html", all))
         assertEquals(PreviewTap.Result.Open(site), PreviewTap.of("file:///home/td-alice/work/site/index.html", all))

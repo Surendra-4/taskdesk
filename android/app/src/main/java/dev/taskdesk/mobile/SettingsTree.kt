@@ -426,17 +426,16 @@ object SettingsTree {
     /** Settings › Agent browser (AgentBrowserPage): a server's browser, and your own Chrome on your computer. */
     object Browser {
         const val LIVE_VIEW = "Live view"
-        const val HOME_IP = "Home IP"
-        const val EXITS = "Network exit per site"
+        const val RESIDENTIAL_IP = "Residential IP"
         const val SIGN_OUT = "Sign out after each chat"
-        // On the child pages Network exit per site and Sign out after each task (not in the spec).
+        // On the child pages Residential IP and Sign out after each task (not in the spec).
         const val ADD_SITE = "Add a site"
         const val YOUR_CHROME = "Your Chrome"
         const val RETRY_ON_COMPUTER = "Retry failed browser steps on my computer"
-        // On the child page Network exit per site (not in the spec, like the web's `browser-sites`).
+        // On the child page Residential IP (not in the spec, like the web's `residential-ip`).
         const val ALL_OTHER = "All other sites"
         val groups = listOf(
-            Group("", listOf(LIVE_VIEW, HOME_IP, EXITS, SIGN_OUT)),
+            Group("", listOf(LIVE_VIEW, RESIDENTIAL_IP, SIGN_OUT)),
             Group(YOUR_CHROME, listOf(YOUR_CHROME, RETRY_ON_COMPUTER)),
         )
     }

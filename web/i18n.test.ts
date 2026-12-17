@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DE, DE_CORE } from './i18n/de.ts';
+import { FR, FR_CORE } from './i18n/fr.ts';
 import { PARTS } from './i18n/de/index.ts';
 import { langOf, serverText, translate } from './i18n.ts';
 // @ts-ignore: plain .mjs script
@@ -58,10 +59,42 @@ test('a context after ## picks the German but shows the plain English', () => {
   assert.equal(translate('de', 'Unknown##ctx'), 'Unknown');
 });
 
-test('langOf: only en and de', () => {
+test('langOf: only en, de, es and fr', () => {
   assert.equal(langOf('de'), 'de');
-  assert.equal(langOf('fr'), 'en');
+  assert.equal(langOf('es'), 'es');
+  assert.equal(langOf('fr'), 'fr');
+  assert.equal(langOf('ja'), 'en');
   assert.equal(langOf(undefined), 'en');
+});
+
+test('French keeps every placeholder of its English key', () => {
+  const marks = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort().join(',');
+  for (const [en, fr] of Object.entries(FR)) assert.equal(marks(fr), marks(en), en);
+});
+
+test('French only translates keys German knows, so no key is a typo of an English text', () => {
+  for (const key of Object.keys(FR)) assert.ok(Object.hasOwn(DE, key), key);
+});
+
+test('French core covers every German core key', () => {
+  assert.deepEqual(Object.keys(DE_CORE).filter((k) => !Object.hasOwn(FR_CORE, k)), []);
+});
+
+test('French typography: a no-break space before : and a narrow one before ; ? ! and inside « »', () => {
+  const bad: string[] = [];
+  for (const [en, fr] of Object.entries(FR)) {
+    if (/ [:;?!»]|« /.test(fr)) bad.push(en);
+  }
+  assert.deepEqual(bad, []);
+  assert.equal(translate('fr', 'Custom: {cron}', { cron: '0 9 * * 1' }), 'Personnalisé\u00a0: 0 9 * * 1');
+});
+
+test('translate: French text, English fallback, placeholders filled', () => {
+  assert.equal(translate('fr', 'Settings'), 'Paramètres');
+  assert.equal(translate('fr', 'Next run {when}', { when: 'demain' }), 'Prochaine exécution demain');
+  assert.equal(translate('fr', 'Archive##verb'), 'Archiver');
+  // A key French has not reached yet shows the English, never the German.
+  assert.equal(translate('fr', 'Not in the list'), 'Not in the list');
 });
 
 test('every UI text in web/ goes through t() (node scripts/i18n-scan.mjs lists the rest)', () => {
@@ -69,7 +102,10 @@ test('every UI text in web/ goes through t() (node scripts/i18n-scan.mjs lists t
   assert.deepEqual(hits.map((h) => `${h.file}:${h.line} ${h.text}`), []);
 });
 
-test('every key passed to t() has German', () => {
-  const missing = (keysUsed() as { file: string; key: string }[]).filter((k) => !(k.key in DE)).map((k) => `${k.file}: ${k.key}`);
-  assert.deepEqual(missing, []);
+test('every key passed to t() has German and French', () => {
+  const missingDe = (keysUsed() as { file: string; key: string }[]).filter((k) => !(k.key in DE)).map((k) => `${k.file}: ${k.key}`);
+  assert.deepEqual(missingDe, []);
+  const missingFr = (keysUsed() as { file: string; key: string }[]).filter((k) => !(k.key in FR)).map((k) => `${k.file}: ${k.key}`);
+  assert.deepEqual(missingFr, []);
+  assert.deepEqual(Object.keys(DE).filter((k) => !(k in FR)), []);
 });

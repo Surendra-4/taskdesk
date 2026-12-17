@@ -25,11 +25,16 @@ final class Store: ObservableObject {
     private var badgeDue = true
     /// The archive comes in pages as the person scrolls (GET /api/tasks/archive); the list leaves it out.
     @Published private(set) var archiveMore = true
-    /// How many tasks the whole archive holds, from its first page (nil: not loaded, or an older server).
-    @Published private(set) var archiveTotal: Int?
     private var archiveCursor: String?
     private var archiveStarted = false
     private var archiveLoading = false
+    /// Server-side search of archived chats (GET /api/tasks/archive?q=).
+    @Published private(set) var archiveSearchResults: [TaskItem] = []
+    @Published private(set) var archiveSearchMore = false
+    @Published private(set) var archiveSearchLoading = false
+    private var archiveSearchQuery = ""
+    private var archiveSearchCursor: String?
+    private var archiveSearchGen = 0
     private struct Local { var patch: TaskPatch; var at: Date; var seq: Int }
     private var local: [String: Local] = [:]
     /// Tasks this phone just started whose POST /api/tasks is still in flight: kept across list polls so a refresh
@@ -161,10 +166,56 @@ final class Store: ObservableObject {
     /// The issue tracker (server/issues.ts), loaded with the task list; nil while the server has none (an older
     /// server answers 404 or the phone listener refuses): then the Issues tab hides.
     @Published var issueList: IssueList?
+    /// Groups made with + since the app was opened: Mine shows them while they are still empty (web/Issues.tsx `madeGroups`).
+    @Published var madeIssueGroups: [String] = []
     /// The person's projects (Projects.swift, GET /api/projects), loaded with the to-dos at most every 20 s; nil while
     /// the server has none (an older server answers 404): then the list shows no projects, as before.
     @Published var projects: ProjectsInfo?
     private var projectsAt: Date?
+    /// Server health (GET /api/system): disk, memory and CPU warning notice on top of the list.
+    @Published var system: SystemStatus?
+    @Published var fixingSystem = false
+    @Published private var systemHiddenDay: String = ""
+    private var systemAt: Date?
+
+    nonisolated static func localDay(_ date: Date = Date()) -> String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    private func sysHideKey(for p: Pairing? = nil) -> String {
+        "sysNoticeHiddenDay.\((p ?? pairing)?.id ?? "")"
+    }
+
+    /// The system notice to show above the list, or nil when healthy or hidden until tomorrow ("Disk full" never hides).
+    var shownSystem: SystemStatus? {
+        guard let s = system, s.hasProblem else { return nil }
+        if !s.canHide { return s }
+        let hidden = systemHiddenDay.isEmpty ? (UserDefaults.standard.string(forKey: sysHideKey()) ?? "") : systemHiddenDay
+        return hidden == Self.localDay() ? nil : s
+    }
+
+    func hideSystemNotice() {
+        let day = Self.localDay()
+        systemHiddenDay = day
+        UserDefaults.standard.set(day, forKey: sysHideKey())
+    }
+
+    /// Starts or opens the agent chat that frees up disk, memory or CPU (POST /api/system/fix).
+    func fixSystem() async -> TaskItem? {
+        guard let api, !fixingSystem else { return nil }
+        fixingSystem = true
+        defer { fixingSystem = false }
+        do {
+            let t = try await api.fixSystem()
+            server = Store.mergeSome(server, [t])
+            publish()
+            return t
+        } catch {
+            notice = error.localizedDescription
+            return nil
+        }
+    }
     /// A background call that failed after the screen already showed it (a new task that did not start).
     @Published var failure: String?
     /// Dictated text that came while New task was closed: the New task sheet opens with it.
@@ -321,11 +372,9 @@ final class Store: ObservableObject {
         if error != nil { error = nil }
         ApprovalCenter.shared.reset()
         if p.isDemo { ApprovalCenter.shared.stop() } else if timer != nil { ApprovalCenter.shared.start() }
-        // AutoFill's own saves go to the current server (a Tailscale one; the Taskdesk network needs the app's node).
         // The vaults AutoFill shows are the old server's: they go until the new server's come in (saves made from them
-        // wait for their own server, PwShared.queue).
+        // wait for their own server, PwShared.queue, and the app sends them).
         if !p.isDemo { PwShared.switchPage(to: p.id) }
-        PwShared.setServer(p.mesh == nil && !p.isDemo ? p.baseURL.map { PwShared.Server(base: $0.absoluteString, token: p.token, sid: p.id) } : nil)
         if !p.isDemo, let api { Task { await PwShared.sendSaves(api) } }
         // The push stream reads the new server (LiveStream.swift).
         if timer != nil { stream.restart(api) }
@@ -340,8 +389,12 @@ final class Store: ObservableObject {
         if !ownTodos.isEmpty { ownTodos = [] }
         if !todoGroups.isEmpty { todoGroups = [] }
         if issueList != nil { issueList = nil }
+        if !madeIssueGroups.isEmpty { madeIssueGroups = [] }
         if projects != nil { projects = nil }
         projectsAt = nil
+        if system != nil { system = nil }
+        systemAt = nil
+        systemHiddenDay = UserDefaults.standard.string(forKey: sysHideKey()) ?? ""
         if !places.isEmpty { places = [] }
         if brokenLogins != 0 { brokenLogins = 0 }
         if serverBrowser { serverBrowser = false }
@@ -517,9 +570,6 @@ final class Store: ObservableObject {
         stream.onList = { [weak self] in Task { @MainActor in await self?.refresh(full: false) } }
         stream.start(api, front: true)
         if !quick {
-            // Tailscale: connections kept alive from before may be dead now. The Taskdesk network needs no reset (its
-            // connections go to the node on 127.0.0.1); cancelling them only turned requests under way into errors.
-            if pairing?.mesh == nil { API.resetConnections() }
             // What the app knew before it went away is old: sends wait for the connection (API.perform) instead of
             // being refused as view only, until a list load that waited and failed says the server is really away.
             if offline { offline = false }
@@ -682,13 +732,19 @@ final class Store: ObservableObject {
         // The projects change only on the computer (no ETag there): read again at most every 20 s, and after a pull.
         let wantsProjects = projectsAt.map { Date().timeIntervalSince($0) > 20 } ?? true
         async let projectsR = Store.projectsPoll(api, on: wantsProjects)
-        let (t, i, b, p) = await (todosR, issuesR, botsR, projectsR)
+        let wantsSystem = !api.pairing.isDemo && (systemAt.map { Date().timeIntervalSince($0) > 30 } ?? true)
+        async let systemR = Store.systemPoll(api, on: wantsSystem)
+        let (t, i, b, p, sys) = await (todosR, issuesR, botsR, projectsR, systemR)
         guard pairing == api.pairing else { return }
         // An agent's text for the clipboard that waits for this phone (clipboard_set, AgentClipboard.swift).
         await AgentClipboard.takePending(api)
         if case .success(let info)? = p {
             projectsAt = Date()
             if info != projects { withAnimation(.snappy) { projects = info } }
+        }
+        if case .success(let s)? = sys {
+            systemAt = Date()
+            if s != system { withAnimation(.snappy) { system = s } }
         }
         if case .success(let r) = t {
             todosEtag = r.etag
@@ -703,6 +759,7 @@ final class Store: ObservableObject {
             if let e = e as? APIError, case .http(let code, _) = e, code == 404 || code == 403 {
                 issuesEtag = nil
                 if issueList != nil { issueList = nil }
+                if !madeIssueGroups.isEmpty { madeIssueGroups = [] }
             }
         }
         if case .success(let r)? = b {
@@ -719,6 +776,12 @@ final class Store: ObservableObject {
     nonisolated private static func projectsPoll(_ api: API, on: Bool) async -> Result<ProjectsInfo?, Error>? {
         guard on else { return nil }
         return await attempt { try await api.projects() }
+    }
+
+    /// Server health (nil result: not asked this time).
+    nonisolated private static func systemPoll(_ api: API, on: Bool) async -> Result<SystemStatus, Error>? {
+        guard on else { return nil }
+        return await attempt { try await api.system() }
     }
 
     /// The list's filter menu: one list ("list") or by projects ("folders"), the person's own setting on the server (the
@@ -738,6 +801,60 @@ final class Store: ObservableObject {
 
     /// The person pulled the list: the projects come along now, not after their 20 s.
     func projectsDue() { projectsAt = nil }
+
+    /// Create a new project (POST /api/projects/change). Returns the new project's id.
+    func createProject(name: String, cwd: String = "", instructions: String = "", icon: String? = nil, color: String? = nil) async throws -> String? {
+        guard let api else { throw APIError.http(0, tr("Offline · view only")) }
+        var body: [String: Any] = ["action": "create", "name": name, "cwd": cwd, "instructions": instructions]
+        if let icon { body["icon"] = icon }
+        if let color { body["color"] = color }
+        let res = try await api.changeProject(body)
+        projectsAt = Date()
+        withAnimation(.snappy) { projects = res.sidebar }
+        return res.id
+    }
+
+    /// Update an existing project's folder, instructions, icon or color (POST /api/projects/change).
+    func editProject(id: String, cwd: String, instructions: String, icon: String?, color: String?) async throws {
+        guard let api else { throw APIError.http(0, tr("Offline · view only")) }
+        var body: [String: Any] = ["action": "edit", "id": id, "cwd": cwd, "instructions": instructions]
+        if let icon { body["icon"] = icon }
+        if let color { body["color"] = color }
+        let res = try await api.changeProject(body)
+        projectsAt = Date()
+        withAnimation(.snappy) { projects = res.sidebar }
+    }
+
+    /// Remove a project; its chats remain in the main list (POST /api/projects/change).
+    func removeProject(id: String) async throws {
+        guard let api else { throw APIError.http(0, tr("Offline · view only")) }
+        let res = try await api.changeProject(["action": "remove", "id": id])
+        projectsAt = Date()
+        withAnimation(.snappy) { projects = res.sidebar }
+    }
+
+    /// Move a chat into a project (or out of projects when `projectId` is nil).
+    func moveTask(_ taskId: String, toProject projectId: String?) async {
+        guard let api, var info = projects else { return }
+        let was = info
+        if let projectId { info.taskProjects[taskId] = projectId }
+        else { info.taskProjects.removeValue(forKey: taskId) }
+        withAnimation(.snappy) { projects = info }
+        do {
+            let body: [String: Any] = ["action": "move", "task": taskId, "id": projectId ?? NSNull()]
+            let res = try await api.changeProject(body)
+            projectsAt = Date()
+            withAnimation(.snappy) { projects = res.sidebar }
+            if let projectId, let name = res.sidebar.project(projectId)?.name {
+                show(tr("Moved to {project}", ["project": name]))
+            } else {
+                show(tr("Removed from project"))
+            }
+        } catch {
+            withAnimation(.snappy) { projects = was }
+            show(error.localizedDescription)
+        }
+    }
 
     /// The Bots (only while Bots are on for the person, `caps.bots`; nil otherwise).
     nonisolated private static func botsPoll(_ api: API, etag: String?, on: Bool) async -> Result<(value: [BotStats]?, etag: String?), Error>? {
@@ -790,8 +907,44 @@ final class Store: ObservableObject {
         server = Store.mergeSome(server, page.tasks)
         archiveCursor = page.next
         archiveMore = page.next != nil
-        if let total = page.total { archiveTotal = total }
         withAnimation(.snappy) { publish() }
+    }
+
+    /// Search archived chats on the server (GET /api/tasks/archive?q=).
+    func searchArchive(_ query: String, first: Bool = true) async {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty {
+            archiveSearchGen += 1
+            archiveSearchQuery = ""
+            archiveSearchCursor = nil
+            archiveSearchResults = []
+            archiveSearchMore = false
+            archiveSearchLoading = false
+            return
+        }
+        guard let api else { return }
+        if !first && (archiveSearchLoading || !archiveSearchMore || archiveSearchQuery != q) { return }
+        if first {
+            archiveSearchGen += 1
+            archiveSearchQuery = q
+            archiveSearchCursor = nil
+            archiveSearchResults = []
+            archiveSearchMore = false
+        }
+        let gen = archiveSearchGen
+        archiveSearchLoading = true
+        defer { if archiveSearchGen == gen { archiveSearchLoading = false } }
+        guard let page = try? await api.archive(before: first ? nil : archiveSearchCursor, query: q) else { return }
+        guard archiveSearchGen == gen else { return }
+        if first {
+            archiveSearchResults = page.tasks
+        } else {
+            archiveSearchResults = Store.mergeSome(archiveSearchResults, page.tasks)
+        }
+        archiveSearchCursor = page.next
+        archiveSearchMore = page.next != nil
+        // Also merge into server cache so tapping a search result opens immediately.
+        server = Store.mergeSome(server, page.tasks)
     }
 
     /// Loads a single task (e.g. an archived agent chat opened from a to-do) so its title and controls appear.
@@ -811,7 +964,12 @@ final class Store: ObservableObject {
         archiveCursor = nil
         archiveStarted = false
         archiveMore = true
-        archiveTotal = nil
+        archiveSearchGen += 1
+        archiveSearchQuery = ""
+        archiveSearchCursor = nil
+        archiveSearchResults = []
+        archiveSearchMore = false
+        archiveSearchLoading = false
     }
 
     /// The lists the views read, worked out once per change instead of on every read (a list redraw read them about

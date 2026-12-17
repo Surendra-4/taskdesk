@@ -28,7 +28,7 @@ How it works
 • The toolbar button shows which Taskdesk you are connected to, how many tabs are visible and which chats use a tab. Disconnect with one click.
 
 Privacy
-• The extension talks only to the Taskdesk server you connect it to, over an encrypted WebSocket (wss://).
+• The extension talks only to the Taskdesk server you connect it to, through the Taskdesk desktop app on your computer and the server's own encrypted network.
 • No analytics, no ads, no tracking, no remote code. Nothing is sent to the publisher.
 • The source code is public: https://github.com/taskdeskdev/taskdesk/tree/master/chrome-extension
 

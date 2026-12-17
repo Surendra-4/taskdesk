@@ -62,6 +62,11 @@ export const slugOf = (s) =>
 /** A letter of a script other than Latin (Bengali, Japanese, Cyrillic, …): the slug drops it. */
 const OTHER_SCRIPT = /(?!\p{Script=Latin})\p{L}/u
 
+/** A short hash of a text with case, Unicode form and spaces folded. */
+const textHash = (s) => sha1(String(s ?? '').trim().normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')).slice(0, 8)
+/** What is left of the text's slug, or `note`, and its hash (at most 60 characters). */
+const hashedName = (s) => `${slugOf(s).slice(0, 51).replace(/-+$/, '') || 'note'}-${textHash(s)}`
+
 /** A note's name. Text in Latin letters and digits is its slug. Text with letters of another script loses them in
  *  the slug, so two different notes could get one name ("会議は毎週10時から" and "締め切りは毎月10日" are both
  *  `10`) and the second would replace the first. It gets what is left of the slug, or `note`, and a short hash of
@@ -70,8 +75,7 @@ const noteName = (s) => {
   const t = String(s ?? '').trim()
   const slug = slugOf(t)
   if (!t || (slug && !OTHER_SCRIPT.test(t))) return slug
-  const hash = crypto.createHash('sha1').update(t.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')).digest('hex').slice(0, 8)
-  return `${slug.slice(0, 51).replace(/-+$/, '') || 'note'}-${hash}`
+  return hashedName(t)
 }
 
 // ---------- one note ----------
@@ -315,8 +319,15 @@ export class Store {
     // the import renames a clash to `<name>--<project>`, and the slug of such a name is another note (a second copy,
     // or a near-duplicate refusal that names the note it cannot reach). Only a new note's name is made from the text.
     const given = typeof input.name === 'string' ? input.name.trim().replace(/\.md$/, '') : ''
-    const name = given && all.some((n) => n.name === given) ? given : noteName(from)
+    let name = given && all.some((n) => n.name === given) ? given : noteName(from)
     if (!name) throw new Error('name is required')
+    // The slug is cut at 60 characters, so a name made from the description can be another note's: this one gets the
+    // hashed name then (and keeps it), instead of replacing that note.
+    if (!input.name) {
+      const hashed = hashedName(description)
+      const taken = all.find((n) => n.name === name)
+      if (all.some((n) => n.name === hashed) || (taken && textHash(taken.description) !== textHash(description))) name = hashed
+    }
     const existing = this.get(name)
     if (!existing) {
       if (!input.new) {
@@ -334,15 +345,18 @@ export class Store {
       project: input.project === undefined ? (existing?.project ?? null) : input.project || null,
     }
     writeAtomic(this.file(name), renderNote(meta, text))
-    // The index: the note's line (a title given now wins, else the line it had).
+    // The index: the note's line with its description now (a title given now wins, else the title the line had), so the
+    // index agents get never keeps a description the note no longer has.
     const lines = this.indexLines()
     const f = `${name}.md`
-    if (input.title || !lines.has(f)) {
+    const had = lines.get(f)
+    const kept = !input.title && had ? /^\s*[-*]\s*\[(.+?)\]\([^)\s]+\.md\)/.exec(had)?.[1] : undefined
+    if (input.title || !had || kept) {
       // A hashed name says little: the index line keeps the words it came from.
-      const line = indexLine({ ...meta, file: f, title: input.title || (name === given || name === slugOf(from) ? undefined : [...oneLine(from)].slice(0, 80).join('')) })
+      const line = indexLine({ ...meta, file: f, title: input.title || kept || (name === given || name === slugOf(from) ? undefined : [...oneLine(from)].slice(0, 80).join('')) })
       const idx = this.indexText()
-      const next = lines.has(f) ? idx.replace(lines.get(f), () => line) : `${idx.replace(/\n*$/, idx ? '\n' : '')}${line}\n`
-      writeAtomic(path.join(this.dir, INDEX), next)
+      const next = had ? idx.replace(had, () => line) : `${idx.replace(/\n*$/, idx ? '\n' : '')}${line}\n`
+      if (next !== idx) writeAtomic(path.join(this.dir, INDEX), next)
     }
     const stones = this.tombstones()
     if (stones[f]) {

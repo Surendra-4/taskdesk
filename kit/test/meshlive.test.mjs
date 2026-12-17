@@ -1,6 +1,6 @@
 // The Taskdesk network on this computer for the kit (lib/meshlive.mjs): the desktop app's live file, ssh through its
-// forward with the server's host keys pinned, the gateway over Tailscale when it reaches the server, else through the
-// app's proxy. Tailscale hosts and the person's own ssh config stay as they were. Run: node --test test/*.test.mjs
+// forward with the server's host keys pinned, the gateway through the app's proxy. Other hosts and the person's own ssh
+// config stay as they were. Run: node --test test/*.test.mjs
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -15,7 +15,6 @@ const { appDir, liveFiles, readLive, sshDest, sshConfigOf, pinHostKeys, proxyHea
 const { gatewayUrl } = await import('../lib/export.mjs')
 const { gatewayHeaders } = await import('../lib/connectors.mjs')
 const { sshRemote } = await import('../lib/memsync.mjs')
-const { hasTailscale } = await import('../lib/gateway.mjs')
 const appMesh = createRequire(import.meta.url)('../../electron/mesh.cjs')
 
 const SECRET = 'ab'.repeat(32)
@@ -71,7 +70,7 @@ test('ssh goes through the app\'s forward only for the server\'s network name, w
   assert.equal(fs.statSync(KNOWN).mode & 0o777, 0o600)
   assert.ok(!sshDest('Taskdesk.Mesh.Internal', live, { config: plain, pin }).includes('StrictHostKeyChecking=accept-new'), 'never trust on first use')
   assert.deepEqual(sshDest('taskdesk.mesh.internal', { ...live, hostKeys: [] }, { config: plain, pin: () => assert.fail('nothing to pin') }), ['-o', 'HostName=127.0.0.1', '-o', 'Port=31022', '-o', 'HostKeyAlias=taskdesk.mesh.internal', 'taskdesk.mesh.internal'], 'an older server: the person\'s own known_hosts and checking decide')
-  assert.deepEqual(sshDest('root@myserver', live, { config: () => assert.fail('not asked') }), ['root@myserver'], 'Tailscale: as before')
+  assert.deepEqual(sshDest('root@myserver', live, { config: () => assert.fail('not asked') }), ['root@myserver'], 'another host: as before')
   assert.deepEqual(sshDest('taskdesk.mesh.internal', null), ['taskdesk.mesh.internal'], 'the app not running')
   assert.deepEqual(sshDest('taskdesk.mesh.internal', { ...live, ssh: '' }), ['taskdesk.mesh.internal'])
   assert.equal(onMesh('x@taskdesk.mesh.internal', live), true)
@@ -98,30 +97,18 @@ test('a Host block of the person\'s own for that name wins: ssh as they configur
   assert.equal(sshConfigOf('x', () => ({ status: 255 })), null)
 })
 
-test('the gateway: Tailscale when it reaches the server (works with the app closed), else the app\'s proxy', () => {
-  const remote = { Self: { DNSName: 'myserver.tailxxxx.ts.net.' } }
-  const calls = []
-  const runWith = here => (cmd, a) => (calls.push([cmd, a]), { status: 0, stdout: JSON.stringify(cmd === 'ssh' ? remote : here) })
-  const peer = { BackendState: 'Running', Peer: { n: { DNSName: 'myserver.tailxxxx.ts.net.' } } }
-  assert.equal(gatewayUrl('td-alice@taskdesk.mesh.internal', 7391, { live, run: runWith(peer), config: plain }), 'http://myserver.tailxxxx.ts.net:7391', 'Tailscale here too')
-  assert.equal(calls[0][1].at(-1), 'tailscale status --json')
-  assert.ok(calls[0][1].includes('HostKeyAlias=taskdesk.mesh.internal'), 'through the forward')
-  assert.equal(gatewayUrl('td-alice@taskdesk.mesh.internal', 7391, { live, run: runWith({ BackendState: 'Stopped' }), config: plain }), 'http://127.0.0.1:31000/gateway', 'no Tailscale here')
-  assert.equal(gatewayUrl('td-alice@taskdesk.mesh.internal', 7391, { live, run: runWith({ BackendState: 'Running', Peer: {} }), config: plain }), 'http://127.0.0.1:31000/gateway', 'the server not on this tailnet')
-  assert.equal(gatewayUrl('td-alice@taskdesk.mesh.internal', 7391, { live, run: () => ({ status: 1 }), config: plain }), 'http://127.0.0.1:31000/gateway', 'no Tailscale on the server')
+test('the gateway: the app\'s proxy for the server\'s network name, nothing else', () => {
+  assert.equal(gatewayUrl('td-alice@taskdesk.mesh.internal', { live }), 'http://127.0.0.1:31000/gateway')
   assert.equal(meshGatewayBase(live), 'http://127.0.0.1:31000/gateway')
-  let args = null
-  const run = (cmd, a) => ((args = a), { status: 0, stdout: JSON.stringify(remote) })
-  assert.equal(gatewayUrl('root@myserver', 7392, { live, run }), 'http://myserver.tailxxxx.ts.net:7392')
-  assert.deepEqual(args, ['-o', 'ConnectTimeout=15', 'root@myserver', 'tailscale status --json'])
-  assert.throws(() => gatewayUrl('root@myserver', 7391, { live: null, run: () => ({ status: 255 }) }), /Taskdesk network/)
+  assert.throws(() => gatewayUrl('td-alice@taskdesk.mesh.internal', { live: null }), /desktop app/, 'the app not running')
+  assert.throws(() => gatewayUrl('root@myserver', { live }), /Taskdesk network/, 'not the server\'s network name')
   assert.equal(gatewayUrl('http://127.0.0.1:31000/gateway/u/alice/'), 'http://127.0.0.1:31000/gateway/u/alice')
 })
 
 test('the gateway key goes to the app\'s proxy address only while the app that owns it runs', () => {
   assert.deepEqual(gatewayHeaders('k', { url: 'http://127.0.0.1:31000/gateway/u/alice', live }), { Authorization: 'Bearer k', 'X-Taskdesk-Net': SECRET })
-  assert.deepEqual(gatewayHeaders('k', { url: 'http://myserver.tailxxxx.ts.net:7391/u/alice', live }), { Authorization: 'Bearer k' })
-  assert.deepEqual(gatewayHeaders('k', { url: 'http://myserver.tailxxxx.ts.net:7391/u/alice', live: null }), { Authorization: 'Bearer k' })
+  assert.deepEqual(gatewayHeaders('k', { url: 'http://192.0.2.10:7391/u/alice', live }), { Authorization: 'Bearer k' })
+  assert.deepEqual(gatewayHeaders('k', { url: 'http://192.0.2.10:7391/u/alice', live: null }), { Authorization: 'Bearer k' })
   assert.throws(() => gatewayHeaders('k', { url: 'http://127.0.0.1:31000/gateway/u/alice', live: null }), /open the desktop app/, 'app closed: no key to that port')
   assert.throws(() => gatewayHeaders('k', { url: 'http://127.0.0.1:39999/gateway/u/alice', live }), /open the desktop app/, 'another port than the running app\'s')
   assert.equal(mayCall('http://127.0.0.1:31000/gateway/u/alice', live), true)
@@ -137,9 +124,4 @@ test('memory sync reaches the server through the forward, read at every call', (
   assert.equal(calls[0][10], 'td-alice@taskdesk.mesh.internal')
   sshRemote('myserver', null, { live, run, config: plain })('list', '~/.taskdesk/memory')
   assert.equal(calls[1][4], 'myserver')
-})
-
-test('the gateway waits for a Tailscale address only where Tailscale is', () => {
-  assert.equal(hasTailscale(() => false), false)
-  assert.equal(hasTailscale(f => f === '/usr/bin/tailscale'), true)
 })

@@ -202,10 +202,11 @@ object IssueRules {
 
     /** The group chips under the filter (web/issues.ts mineGroupIds, web/issues.cases.json "mineGroups"): with several
      *  people Mine offers only the groups with a to-do of mine on screen (open, or done within the window; "none" for
-     *  one without a group), so a group only someone else's to-dos use never shows; Everyone, or alone, every group (null). */
-    fun mineGroupIds(items: List<Issue>, who: Who, me: String, team: Boolean, simple: Boolean, now: Double = System.currentTimeMillis().toDouble(), windowMs: Double): Set<String>? =
+     *  one without a group), plus groups just made with + in this session (`made`), so a group only someone else's
+     *  to-dos use never shows; Everyone, or alone, every group (null). */
+    fun mineGroupIds(items: List<Issue>, who: Who, me: String, team: Boolean, simple: Boolean, now: Double = System.currentTimeMillis().toDouble(), windowMs: Double, made: List<String> = emptyList()): Set<String>? =
         if (!team || who != Who.MINE) null
-        else items.filter { shownFor(it, who, me, team, simple) && recentEnough(it, now, windowMs) }.map { it.group?.takeIf { g -> g.isNotEmpty() } ?: "none" }.toSet()
+        else made.toSet() + items.filter { shownFor(it, who, me, team, simple) && recentEnough(it, now, windowMs) }.map { it.group?.takeIf { g -> g.isNotEmpty() } ?: "none" }.toSet()
 
     /** Done within the window (the Done lane without "Show older"). */
     fun recentDone(i: Issue, now: Double = System.currentTimeMillis().toDouble(), windowMs: Double = RECENT_MS) = now - (i.doneAt ?: i.updatedAt) < windowMs

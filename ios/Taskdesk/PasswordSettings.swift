@@ -91,15 +91,7 @@ struct OwnVaultsSection: View {
             if let page = s.page {
                 if page.vaults.isEmpty { Text(tr("No vault yet")).foregroundStyle(.secondary) }
                 ForEach(page.vaults) { v in
-                    NavigationLink { PwVaultView(s: s, slug: v.slug) } label: {
-                        HStack {
-                            Image(systemName: PwLevel.icon(v.level)).frame(width: 24).foregroundStyle(v.level == "free" ? Color.secondary : Color.green)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(v.name).font(.subheadline.weight(.medium))
-                                Text("\(PwLevel.name(v.level)) · " + tr("{n} items", ["n": v.items.filter { !$0.archived }.count]) + (v.from?.sync == true ? " · " + tr("synced") : "")).font(.caption).foregroundStyle(.secondary) // i18n-ignore
-                            }
-                        }
-                    }
+                    NavigationLink { PwVaultView(s: s, slug: v.slug) } label: { vaultRow(v) }
                 }
                 if !page.vaults.isEmpty {
                     if s.unlocked {
@@ -121,6 +113,30 @@ struct OwnVaultsSection: View {
             Text(s.unlocked ? tr("Open until you leave this page.") : tr("To fill passwords in Safari and other apps: iOS Settings › General › AutoFill & Passwords › turn on Taskdesk."))
         }
         .sheet(isPresented: $making) { NewVaultSheet(done: { Task { await reload() } }).environmentObject(store) }
+    }
+
+    /// A vault's row (web PasswordVaults.tsx `VaultList`): its name (and what broke in its sync, red) on the left; on the
+    /// right its counts with their icons (logins, cards, passkeys, notes), its sync and its level, their words on a
+    /// long press. The row opens the vault.
+    private func vaultRow(_ v: PwVault) -> some View {
+        let items = v.items.filter { !$0.archived }
+        func count(_ k: String) -> Int { items.filter { $0.kind == k }.count }
+        let from = v.from.flatMap { f in overview?.connected?.first { $0.slug == f.vault }?.name ?? f.vault } ?? ""
+        return HStack(spacing: 4) {
+            IconColWho(name: v.name, sub: v.from?.error, bad: true)
+            HStack(spacing: 0) {
+                NumCell(n: count("login"), symbol: "key", tip: tr("{n} logins", ["n": count("login")]), width: 30)
+                NumCell(n: count("card"), symbol: "creditcard", tip: tr("{n} cards", ["n": count("card")]), width: 28)
+                NumCell(n: count("passkey"), symbol: "person.badge.key", tip: tr("{n} passkeys", ["n": count("passkey")]), width: 28)
+                NumCell(n: count("note"), symbol: "note.text", tip: tr("{n} notes", ["n": count("note")]), width: 28)
+                if v.from?.sync == true {
+                    let failed = v.from?.error != nil
+                    IconCell(symbol: failed ? "exclamationmark.triangle" : "arrow.clockwise",
+                             tip: failed ? tr("Kept in sync with {name} · the last copy failed", ["name": from]) : tr("Kept in sync with {name}", ["name": from]), tone: failed ? .bad : .plain, width: 22)
+                } else { IconCell(symbol: nil, width: 22) }
+                IconCell(symbol: PwLevel.icon(v.level), tip: "\(PwLevel.name(v.level)) · \(PwLevel.detail(v.level))", width: 22)
+            }
+        }
     }
 }
 
@@ -353,7 +369,12 @@ struct PwDevicesSection: View {
         Section {
             if let note { ResultLabel(text: note.text, ok: note.ok) }
             if let overview {
-                LabeledContent(tr(P.phone), value: overview.phone == true ? tr("Ready") : tr("Not set up"))
+                // The phone first, then each computer (web PasswordVaults.tsx `DeviceRow`): the platform's icon, the name,
+                // under it only what is missing; on the right linked · online · how it keeps its key, as icons.
+                deviceRow(icon: "iphone", kind: tr("Phone"), name: tr(P.phone), sub: overview.phone == true ? nil : tr("Not set up: open Passwords in the phone app")) {
+                    IconCell(symbol: nil); IconCell(symbol: nil)
+                    IconCell(symbol: overview.phone == true ? "touchid" : nil, tip: tr("Set up: opens your vaults with Face ID and approves"))
+                }
                 let computers = overview.computers ?? []
                 let toSetUp = overview.toSetUp ?? []
                 ForEach(computers) { c in computerRow(c) }
@@ -373,48 +394,54 @@ struct PwDevicesSection: View {
         }
     }
 
-    private func computerRow(_ c: PwOverview.Computer) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(c.shown).font(.subheadline.weight(.medium))
-            Text([c.online ? tr("Online") : tr("Offline"), c.linked ? tr("Linked with your phone") : tr("Not linked with your phone"), c.toShare > 0 ? tr("{n} vaults only there", ["n": c.toShare]) : ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) // i18n-ignore
-            HStack(spacing: 16) {
-                if c.linked && c.toShare > 0 {
-                    Button { Task { await share(c) } } label: {
-                        if busy == "share-" + c.publicKey {
-                            Text(tr("Waiting for {host}…", ["host": c.shown])).shimmer()
-                        } else { Text(tr("Give phone {n} vaults", ["n": c.toShare])) }
-                    }
-                    .disabled(busy != nil || !c.online)
-                }
-                Button(tr("Remove"), role: .destructive) { removing = c }.disabled(busy != nil)
+    /// One device's row: its platform's icon and name on the left (text under it only when something is missing), its
+    /// buttons under the name, then the icon columns (their words on a long press) and Remove.
+    private func deviceRow<Cells: View>(icon: String, kind: String, name: String, sub: String? = nil, warn: Bool = false,
+                                        actions: AnyView? = nil, @ViewBuilder cells: () -> Cells,
+                                        end: AnyView? = nil) -> some View {
+        HStack(spacing: 8) {
+            IconCell(symbol: icon, tip: kind)
+            VStack(alignment: .leading, spacing: 4) {
+                IconColWho(name: name, sub: sub, bad: warn)
+                if let actions { HStack(spacing: 14) { actions }.font(.caption.weight(.semibold)).buttonStyle(.borderless) }
             }
-            .font(.caption.weight(.semibold))
-            .buttonStyle(.borderless)
-            if c.linked && c.toShare > 0 && !c.online {
-                Text(tr("{host} is offline: open Taskdesk there to give your phone its vaults.", ["host": c.shown])).font(.caption).foregroundStyle(.orange)
-            }
-            // The one-time switch to the bound key runs on that computer (Touch ID there); the phone only says so.
-            if c.switchKey == true {
-                Label(tr("{host} needs a one-time security switch; open Taskdesk on it", ["host": c.shown]), systemImage: "lock.shield").font(.caption).foregroundStyle(.orange)
-            }
+            HStack(spacing: 0) { cells() }
+            if let end { end } else { Color.clear.frame(width: 28, height: 1) }
         }
+    }
+
+    private func computerRow(_ c: PwOverview.Computer) -> some View {
+        let sub: String? = c.switchKey == true ? tr("{host} needs a one-time security switch; open Taskdesk on it", ["host": c.shown])
+            : c.linked && c.toShare > 0 && !c.online ? tr("{host} is offline: open Taskdesk there to give your phone its vaults.", ["host": c.shown]) : nil
+        return deviceRow(icon: PlatformIcon.of(c.platform), kind: ComputerCheck.word(c.platform ?? "mac"), name: c.shown, sub: sub, warn: true, actions: !(c.linked && c.toShare > 0) ? nil : AnyView(Group {
+                Button { Task { await share(c) } } label: {
+                    if busy == "share-" + c.publicKey {
+                        Text(tr("Waiting for {host}…", ["host": c.shown])).shimmer()
+                    } else { Text(tr("Give phone {n} vaults", ["n": c.toShare])) }
+                }
+                .disabled(busy != nil || !c.online)
+        }), cells: {
+            IconCell(symbol: c.linked ? "link" : "link.badge.plus", tip: c.linked ? tr("Linked with your phone") : tr("On its own: link it on the phone (Settings › Your computer)"), tone: c.linked ? .plain : .warn)
+            Dot(tone: c.online ? .ok : .muted).frame(width: IconCol.side, height: IconCol.side).tipOnHold(c.online ? tr("Online") : tr("Offline now"))
+            IconCell(symbol: c.platform == "windows" || c.platform == "linux" ? "lock.shield" : "touchid", tip: setUpSub(c.platform), tone: c.switchKey == true ? .warn : .plain)
+        }, end: AnyView(
+            Button(role: .destructive) { removing = c } label: { Image(systemName: "trash").font(.system(size: 14)).frame(width: 28, height: 28) }
+                .buttonStyle(.borderless).disabled(busy != nil)
+                .accessibilityLabel(tr("Remove {host}", ["host": c.shown]))
+        ))
     }
 
     /// A connected computer not set up yet: Set up starts it there (the web's "Set up" in Your devices).
     private func setUpRow(_ t: PwOverview.ToSetUp) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(t.name).font(.subheadline.weight(.medium))
-                Text(setUpSub(t.platform)).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
+        deviceRow(icon: PlatformIcon.of(t.platform), kind: ComputerCheck.word(t.platform ?? "mac"), name: t.name, actions: AnyView(
             Button { Task { await setUp(t) } } label: {
                 if busy == "setup-" + t.mac { Text(tr("Setting up…")).shimmer() } else { Text(tr("Set up")) }
             }
-            .font(.caption.weight(.semibold))
-            .buttonStyle(.borderless)
             .disabled(busy != nil)
-        }
+        ), cells: {
+            IconCell(symbol: nil); IconCell(symbol: nil)
+            IconCell(symbol: t.platform == "windows" || t.platform == "linux" ? "lock.shield" : "touchid", tip: setUpSub(t.platform))
+        })
     }
 
     /// How that computer keeps its key and asks (the web's setUpSub).

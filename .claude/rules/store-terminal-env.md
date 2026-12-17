@@ -4,6 +4,7 @@ paths:
   - "server/terminal.ts"
   - "server/linear.ts"
   - "server/env.ts"
+  - "server/kitcmd.ts"
   - "server/taskfile.ts"
   - "web/i18n/de/settings.ts"
 ---
@@ -14,6 +15,10 @@ Each task appends to its own event file. A failed append waits for retry in orde
 
 The session environment's PATH (`cleanEnv` in `env.ts`): on a server it puts `~/.local/bin` first, then the folder of the Node that runs the service when that is not `/usr/local/bin`, `/usr/bin` or `/bin` (`serviceNodeDir`), then those three. Taskdesk's own `#!/usr/bin/env node` launchers (`codexas.ts`, `codexlocal.ts`) thus run on the service's Node, not on an older `/usr/bin/node` or one without TypeScript support, which failed every Codex turn with `ERR_UNKNOWN_FILE_EXTENSION` (#3429). A server set up with `install-server.sh` runs `/usr/bin/node`, so its PATH is unchanged. Tests: `env.test.ts`, `mode.test.ts`.
 
+An event file of 4 MB or more that is mostly patch lines (each change of a card stack writes all its cards again) is written again as its events alone when it is read, with every patch in them (`compactEvents`: tmp file, fsync, rename; only when patch lines are at least half the file, the result is under half the size and no lines of the task wait to be written; a failed try removes its tmp file and is not repeated until a restart). It reads the same afterwards (`server/storeevents.test.ts`).
+
 When an event file ends without a newline after a restart, the next event or patch starts on its own line. A complete last record survives, and the reader skips a partial one (`server/storeevents.test.ts`).
+
+Windows (`server/terminal.ts`, `server/env.ts`, `server/kitcmd.ts`): a terminal runs cmd.exe (`terminalShell`, `ComSpec`, no `/bin/zsh`) with one command line instead of shell arguments (`shellArgs`, `/d /s /c`; node-pty passes a string through verbatim and escapes an array, which would break cmd.exe's inner quotes — and `/s` strips the first and last quote of what follows, so a command that starts quoted is wrapped once more). `cleanEnv` keeps the machine's own `;`-separated PATH, one entry under the name the code reads (`PATH`, the `Path` Windows hands out renamed), with Taskdesk's own tools in front of it. What a terminal runs of Taskdesk's own kit goes through `kitCommandLine`/`kitDir` (kitcmd.ts): the script itself on POSIX, `node <kit>/bin/taskdesk` on Windows, which has no shebang. node-pty stops a ConPTY's worker thread only when the pty is killed, never when its process ended by itself, so `releasePty` disposes it on exit — without it every finished sign-in or shell leaves a thread behind and the service (or `node --test`) never exits.
 
 See also (notes that name the same files; read them before you change shared rules): `http-server-routes`, `merge-split-proposals`, `github-star`, `whatsapp`, `first-start-tour`, `settings`, `model-routing`.

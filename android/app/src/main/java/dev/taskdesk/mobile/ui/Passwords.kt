@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -65,6 +66,13 @@ import dev.taskdesk.mobile.vault.Totp
 import dev.taskdesk.mobile.vault.VaultModel
 import kotlinx.coroutines.delay
 
+/** A vault level's one line (web PasswordVaults.tsx LEVEL). */
+internal fun vaultLevelTip(l: String): String = when (l) {
+    "free" -> tr("Agents use these logins without asking you. The key is on this server.")
+    "approval" -> tr("A chat asks you first, on your phone or computer (face or fingerprint)")
+    else -> tr("Only you, on your own devices")
+}
+
 /** What a vault holds, in one line. */
 internal fun counts(v: PwVault): String = listOfNotNull(
     if (v.logins == 1) tr("1 login") else tr("{n} logins", "n" to v.logins),
@@ -82,13 +90,19 @@ internal fun LazyListScope.passwordsSection(list: PwList?, onOpen: (String) -> U
     if (list.vaults.isEmpty()) item { Foot(tr("No Taskdesk vaults yet. Make one in Settings › Passwords and keys.")) }
     list.vaults.forEach { v ->
         item(key = "pw-" + v.slug) {
-            val p = LocalPalette.current
-            Row(Modifier.fillMaxWidth().clickable { onOpen(v.slug) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(v.name)
-                    Text("${PwLevel.label(v.level)} · ${counts(v)}" + (if (v.keep == null) " · " + tr("not on this phone") else ""), style = MaterialTheme.typography.bodySmall, color = if (v.keep == null) p.danger else p.inkFaint)
-                }
-                Text("›", color = p.inkFaint)
+            // A vault's row (web PasswordVaults.tsx VaultList): its name, then its counts, sync and level as icon columns
+            // (the words on a long press); the whole row opens it. Text under the name only when it is not on this phone.
+            CellRow(v.name, Modifier.clickable { onOpen(v.slug) }.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                sub = if (v.keep == null) tr("not on this phone") else v.from?.error, bad = v.keep == null || v.from?.error != null) {
+                NumCell(v.logins.takeIf { it > 0 }?.toString(), tr("{n} logins", "n" to v.logins), LineIcons.Key)
+                NumCell(v.cards.takeIf { it > 0 }?.toString(), tr("{n} cards", "n" to v.cards), LineIcons.Card)
+                NumCell(v.notes.takeIf { it > 0 }?.toString(), tr("{n} notes", "n" to v.notes), LineIcons.Note)
+                val f = v.from
+                if (f?.sync == true) IconCell(if (f.error != null) tr("Kept in sync with {name} · the last copy failed", "name" to f.vault) else tr("Kept in sync with {name}", "name" to f.vault),
+                    if (f.error != null) LineIcons.Warn else LineIcons.Refresh, if (f.error != null) CellTone.BAD else CellTone.NONE)
+                else IconCell(null, null)
+                LevelCell(v.level, PwLevel.label(v.level) + " · " + vaultLevelTip(v.level))
+                Icon(LineIcons.Chevron, null, Modifier.size(14.dp), tint = LocalPalette.current.inkFaint)
             }
         }
     }

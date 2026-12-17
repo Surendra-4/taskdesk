@@ -64,6 +64,10 @@ struct EnvDevice: Decodable, Equatable, Identifiable {
     var ssh: String? = nil
     var host: String? = nil
     var lastSeen: String? = nil
+    /// Free memory there in MB (a place that answered), for the row's number column.
+    var memMb: Double? = nil
+    /// Why a place cannot be reached: the red line under its name.
+    var error: String? = nil
 
     init(id: String, kind: Kind, name: String) {
         self.id = id
@@ -131,6 +135,8 @@ enum EnvMap {
     private static func placeState(_ p: PlaceItem) -> EnvDevice.State {
         p.status?.ok == false ? .offline : (p.tasks ?? 0) > 0 ? .working : .online
     }
+    private static func placeMem(_ p: PlaceItem?) -> Double? { p?.status?.ok == false ? nil : p?.status?.memAvailableMb }
+    private static func placeError(_ p: PlaceItem?) -> String? { p?.status?.ok == false ? (p?.status?.error ?? "") : nil }
 
     /// Every machine once, in the list's order: servers, computers, phones, SSH environments; this device first in its group.
     static func envDevices(_ input: EnvInput) -> [EnvDevice] {
@@ -147,6 +153,8 @@ enum EnvMap {
         hub.isDefault = hubPlace?.default ?? false
         hub.state = hubPlace.map(placeState) ?? .online
         hub.tasks = hubPlace?.tasks ?? 0
+        hub.memMb = placeMem(hubPlace)
+        hub.error = placeError(hubPlace)
         hub.me = input.hub == "me"
         if input.hub == "server", let current {
             hub.server = current.id
@@ -159,6 +167,8 @@ enum EnvMap {
             d.isDefault = p.default
             d.state = placeState(p)
             d.tasks = p.tasks ?? 0
+            d.memMb = placeMem(p)
+            d.error = placeError(p)
             out.append(d)
         }
 
@@ -178,6 +188,8 @@ enum EnvMap {
                 d.linked = p.mac == true
                 d.isDefault = p.default
                 d.tasks = p.tasks ?? 0
+                d.memMb = placeMem(p)
+                d.error = placeError(p)
             }
             d.state = !m.online ? .offline : (p.map { ($0.tasks ?? 0) > 0 } ?? false) ? .working : .online
             out.append(d)
@@ -191,6 +203,8 @@ enum EnvMap {
             d.isDefault = p.default
             d.state = placeState(p)
             d.tasks = p.tasks ?? 0
+            d.memMb = placeMem(p)
+            d.error = placeError(p)
             d.ssh = p.ssh
             d.zone = ssh ? .ssh : .net
             out.append(d)

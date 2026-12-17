@@ -398,9 +398,9 @@ function connect(server: string) {
   let stats: NodeJS.Timeout | null = null;
   let progress: NodeJS.Timeout | null = null;
   let lastFeed = '';
-  // Heartbeat: a server restart behind `tailscale serve` can leave this socket open with nobody behind it, and no
+  // Heartbeat: a server restart behind the network node's serve can leave this socket open with nobody behind it, and no
   // close ever comes. Nothing from the server within 30 s ends it, so the reconnect below runs. Anything counts: a
-  // WebSocket pong, or any message (the server sends its own `ping` message every 25 s). `tailscale serve` does not
+  // WebSocket pong, or any message (the server sends its own `ping` message every 25 s). The node's serve does not
   // always pass WebSocket pongs on; counting only them dropped the channel after every 60 s (02.12.2026).
   let alive = true;
   let beat: NodeJS.Timeout | null = null;
@@ -594,11 +594,13 @@ export type RunResult = { exitCode: number | null; output: string; ms: number; e
 const CHROME_EXT_FILES = ['manifest.json', 'background.js', 'config.js'] as const;
 const CHROME_EXT_SRC = path.join(REPO, 'chrome-extension', 'extension');
 
-/** The two values the server may set in config.js: a wss URL ending in /chromebridge and a hex pairing token. Anything
- *  else in the server's config.js is ignored: this computer writes config.js itself from these two values. */
+/** The two values the server may set in config.js: a loopback address (the desktop app's relay
+ *  ws://127.0.0.1:<port>/chromebridge/v2, or a service on this machine at ws://127.0.0.1/chromebridge; never a remote
+ *  one) and a hex pairing token. Anything else in the server's config.js is ignored: this computer writes config.js
+ *  itself from these two values. */
 export function chromeConfigFrom(cfg: unknown): { server: string; token: string } {
   const text = typeof cfg === 'string' ? cfg : '';
-  const server = /server:\s*"(wss:\/\/[A-Za-z0-9.:\-\[\]]+\/chromebridge|ws:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/chromebridge)"/.exec(text)?.[1];
+  const server = /server:\s*"(ws:\/\/127\.0\.0\.1:\d{4,5}\/chromebridge\/v2|ws:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/chromebridge)"/.exec(text)?.[1];
   if (!server) throw new Error('config.js must point to a /chromebridge endpoint');
   const token = /token:\s*"([A-Za-z0-9_-]{32,128})"/.exec(text)?.[1];
   if (!token) throw new Error('config.js has no valid pairing token');

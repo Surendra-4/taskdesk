@@ -107,12 +107,12 @@ test('signinResultPage: says how a server-browser sign-in went, in the title too
 
 test('a connector sign-in never comes back to the mesh name the system browser cannot resolve', () => {
   const mesh = 'taskdesk.mesh.internal';
-  const hosts = ['taskdesk.tailxxxx.ts.net', mesh];
-  // The desktop app on the mesh: the redirect goes to the public/tailnet name instead.
-  assert.equal(signinHost('TASKDESK.mesh.internal', hosts, mesh), 'taskdesk.tailxxxx.ts.net');
+  const hosts = ['taskdesk.example.com', mesh];
+  // The desktop app on the mesh: the redirect goes to the public name instead.
+  assert.equal(signinHost('TASKDESK.mesh.internal', hosts, mesh), 'taskdesk.example.com');
   assert.equal(signinHost(mesh, [mesh, 'td.example.com'], mesh), 'td.example.com');
   // A browser on a public name keeps its own name.
-  assert.equal(signinHost('taskdesk.tailxxxx.ts.net', hosts, mesh), 'taskdesk.tailxxxx.ts.net');
+  assert.equal(signinHost('taskdesk.example.com', hosts, mesh), 'taskdesk.example.com');
   // Only the mesh name: no address a browser can open, so no sign-in (instead of a dead link).
   assert.equal(signinHost(mesh, [mesh], mesh), null);
   // No mesh: unchanged.

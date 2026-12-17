@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import zlib from 'node:zlib';
-import { ARCHIVED_TEXT, archivePage, matches, parseCursor, slimTask } from './tasklist.ts';
+import { parseBriefTitle } from './firsttitle.ts';
+import { nowOf } from './now.ts';
+import { ARCHIVED_TEXT, PHONE_FULL_PROMPT, archiveCounts, archivePage, matches, parseCursor, phoneTask, slimTask } from './tasklist.ts';
 import { CACHED_BODY_MS, jsonCached, jsonCachedBy } from './routes/router.ts';
 
 const task = (id: string, extra: Record<string, unknown> = {}) => ({ id, title: `Task ${id}`, prompt: 'p', cwd: '/w', status: 'input' as const, updatedAt: 1, createdAt: 1, ...extra });
@@ -21,6 +23,45 @@ test('slimTask: an archived task keeps only the start of a long prompt and brief
   assert.equal((slimTask(task('a', { status: 'archived', prompt: long, brief: long })).prompt as string).length, ARCHIVED_TEXT);
   assert.equal((slimTask(task('a', { status: 'archived', prompt: long, brief: long })) as unknown as { brief: string }).brief.length, ARCHIVED_TEXT);
   assert.equal(slimTask(task('a', { prompt: long })).prompt.length, long.length);
+});
+
+test('a text cut for the list never ends in half an emoji (the iPhone refuses the whole list)', () => {
+  const at = (max: number) => `${'a'.repeat(max - 1)}😀 and more`;
+  const old = slimTask(task('a', { status: 'archived', prompt: at(600), brief: at(600) })) as { prompt: string; brief?: string };
+  const cuts: [string, string | undefined, string][] = [
+    ['archived prompt', old.prompt, 'a'.repeat(599)],
+    ['archived brief', old.brief, 'a'.repeat(599)],
+    ['phone prompt', phoneTask(task('a', { prompt: at(600), createdAt: 0 }), 10 * PHONE_FULL_PROMPT).prompt, 'a'.repeat(599)],
+    ['summary', parseBriefTitle(at(300)).brief, 'a'.repeat(299)],
+    ['plan step', nowOf([{ id: '1', content: at(120), status: 'in_progress' }], null)?.text, 'a'.repeat(119)],
+  ];
+  for (const [what, text, want] of cuts) assert.equal(text, want, what);
+});
+
+test('phoneTask: leaves out what the phone never reads, keeps what its rows and chat use', () => {
+  const t = task('a', { sessionId: 's', lastUuid: 'u', account: 'acc', prs: [1], commands: [], workflow: { jobs: [] }, now: { text: 'x' }, busy: true });
+  const s = phoneTask(t) as Record<string, unknown>;
+  for (const k of ['sessionId', 'lastUuid', 'account', 'prs', 'commands']) assert.equal(k in s, false, k);
+  assert.deepEqual(s.workflow, { jobs: [] });
+  assert.deepEqual(s.now, { text: 'x' });
+  assert.equal(s.busy, true);
+  assert.ok('sessionId' in t, 'the stored task is not changed');
+});
+
+test('phoneTask: a new task keeps its whole prompt, an older one only its start', () => {
+  const long = 'x'.repeat(ARCHIVED_TEXT * 3);
+  const now = 10 * PHONE_FULL_PROMPT;
+  assert.equal(phoneTask(task('a', { prompt: long, createdAt: now - 60_000 }), now).prompt.length, long.length);
+  assert.equal(phoneTask(task('a', { prompt: long, createdAt: now - 2 * PHONE_FULL_PROMPT }), now).prompt.length, ARCHIVED_TEXT);
+});
+
+test('archive totals follow Mine and Everyone across pages and separate ended Bots from chats', () => {
+  const archived = (id: string, extra = {}) => task(id, { status: 'archived', ...extra });
+  const list = [archived('a', { owner: 'a' }), archived('b', { owner: 'b' }), archived('c'),
+    archived('bot', { owner: 'a', bot: {} }), archived('job', { workflow: { jobs: [{}] } }), task('open')];
+  const count = (admin: boolean) => archiveCounts(list as unknown as Parameters<typeof archiveCounts>[0], 'a', admin);
+  assert.deepEqual(count(false), { total: 4, mine: 2, chats: 3, myChats: 1 });
+  assert.deepEqual(count(true), { total: 4, mine: 3, chats: 3, myChats: 2 });
 });
 
 test('archivePage: newest archived first, pages by a cursor without gaps or repeats', () => {

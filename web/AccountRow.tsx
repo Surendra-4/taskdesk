@@ -12,13 +12,15 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioG
 
 export const DOCS_URL = 'https://taskdesk.dev/docs/';
 
-export function AccountRow({ person, name, admin, connected, lang, onLanguage, onSettings, onModels, onShortcuts, onTour, onReport, onSignOut }: {
+export function AccountRow({ person, name, admin, connected, lang, cloudUrl, onLanguage, onSettings, onModels, onShortcuts, onTour, onReport, onSignOut }: {
   /** The person's id on a shared server; null for a single person (then the avatar shows the name's initial). */
   person: string | null;
   name: string;
   admin: boolean;
   connected: boolean;
   lang: Lang;
+  /** Managed Taskdesk Cloud account URL (e.g. https://app.taskdesk.dev) when running on a managed server. */
+  cloudUrl?: string;
   onLanguage: (lang: Lang) => void;
   onSettings: () => void;
   /** Opens the AI providers dialog (⇧A). */
@@ -67,6 +69,13 @@ export function AccountRow({ person, name, admin, connected, lang, onLanguage, o
         <DropdownMenuContent side="top" align="start" className="acct-menu" aria-label={t('Account menu')}>
           {item(<I.gear />, t('Settings'), onSettings, '⌘,')}
           {item(<I.sparkle />, t('AI providers'), onModels, '⇧A')}
+          {cloudUrl && (
+            <DropdownMenuItem onSelect={() => window.open(cloudUrl, '_blank', 'noopener')}>
+              <span className="acct-menu-icon"><I.user /></span>
+              <span className="acct-menu-label">{t('Account & billing')}</span>
+              <span className="acct-menu-more"><I.external /></span>
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onSelect={onShortcuts} data-hint="help" aria-keyshortcuts={ariaKeys("?")}>
             <span className="acct-menu-icon">
               <I.keyboard />

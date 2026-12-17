@@ -127,17 +127,38 @@ export function stateBefore(before: State): State {
  * answer into the card's context, or only re-asked the card a side question closed (seen 2026-12-10: "What is in the
  * CLAUDE.md?" got the same card again). True when no agent text came after the person's message and after the
  * agent's last tool call; `askedIds` are the events of the person's message that started the turn.
+ *
+ * A message of the person that comes in later in the same turn closes the window: an answer written before it counts
+ * (seen 2026-12-16: the agent answered "What are you sending?", the person then wrote "something seems broken" without a
+ * question, the agent checked the server and asked a card, and the card was refused for the first question). Such a
+ * message that asks something itself is the question to answer from then on. Messages Taskdesk sends (system, the
+ * orchestrator: a decision stack's picks) neither answer nor close it.
  */
 export function cardBeforeAnswer(events: ChatEvent[], askedIds: string[]): boolean {
-  const from = events.findLastIndex((e) => askedIds.includes(e.id));
+  let from = events.findLastIndex((e) => askedIds.includes(e.id));
   if (from < 0) return false;
-  for (let i = events.length - 1; i > from; i--) {
+  for (let i = from + 1; i < events.length; i++) {
+    const e = events[i];
+    if (e.hidden || !fromPerson(e)) continue;
+    if (e.kind === 'user' && asksQuestion(e.text)) from = i;
+    // An answered question closed by a later non-question message is done; keep scanning for a newer question.
+    else if (from >= 0 && answeredIn(events, from, i)) from = -1;
+  }
+  return from >= 0 && !answeredIn(events, from, events.length);
+}
+
+const fromPerson = (e: ChatEvent) => e.kind === 'user' && e.by !== 'system' && e.by !== 'orchestrator';
+
+/** The agent's last word between two events (exclusive) is text: after its last tool call, card or the person's message. */
+function answeredIn(events: ChatEvent[], from: number, to: number): boolean {
+  for (let i = to - 1; i > from; i--) {
     const e = events[i];
     if (e.hidden) continue;
-    if (e.kind === 'assistant') return !e.text.trim();
-    if (e.kind === 'tool' || e.kind === 'ask' || e.kind === 'user') return true;
+    if (e.kind === 'user' && !fromPerson(e)) continue;
+    if (e.kind === 'assistant') return !!e.text.trim();
+    if (e.kind === 'tool' || e.kind === 'ask' || e.kind === 'user') return false;
   }
-  return true;
+  return false;
 }
 
 /**

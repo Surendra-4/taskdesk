@@ -1,0 +1,6 @@
+/* The × on the sidebar's red system notice (App.tsx SystemLine): a third column next to Fix it. */
+.disk-warn.can-hide { grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 4px; }
+.disk-warn.can-hide .disk-warn-fix { margin-right: 2px; }
+.disk-warn-x { grid-column: 3; grid-row: 1 / span 2; }
+.icon-btn.close-x.disk-warn-x { color: inherit; opacity: 0.75; }
+.icon-btn.close-x.disk-warn-x:hover { opacity: 1; background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }

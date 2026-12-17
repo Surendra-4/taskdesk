@@ -34,6 +34,15 @@ test("computerLabel: the name people see, never the raw hostname", () => {
   assert.equal(computerLabel({ label: " ", host: "Alices-MacBook-Pro-2.fritz.box" }), "Alices MacBook Pro");
   assert.equal(computerLabel({ name: "alices-macbook-pro-2" }), "alices-macbook-pro-2");
   assert.equal(prettyHost("ip-10-0-131-212"), "ip-10-0-131-212");
+  // Only a Mac's name loses the "-2" a name clash added; Ubuntu's <user>-<model> keeps the model's number.
+  for (const [host, name] of [
+    ["alice-Latitude-5420", "alice Latitude 5420"],
+    ["alice-XPS-13-9310", "alice XPS 13 9310"],
+    ["sam-HP-Pavilion-Laptop-15", "sam HP Pavilion Laptop 15"],
+    ["Bobs-iMac-3.local", "Bobs iMac"],
+    ["Janes-Mac-mini-2", "Janes Mac mini"],
+    ["Alices-MacBook-Air-12.fritz.box", "Alices MacBook Air"],
+  ]) assert.equal(prettyHost(host), name, host);
   assert.equal(cleanLabel("Alice's\nMacBook  Pro "), "Alice's MacBook Pro");
   assert.equal(cleanLabel(""), undefined);
   assert.equal(cleanLabel(3), undefined);

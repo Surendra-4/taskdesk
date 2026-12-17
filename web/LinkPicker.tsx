@@ -37,7 +37,7 @@ export function LinkPicker({ links, onClose }: { links: Link[]; onClose: () => v
   const rows = useRef<(HTMLButtonElement | null)[]>([]);
   const open = (l: Link | undefined, ask = false) => {
     if (!l) return;
-    if (!ask && previewLink(l)) return onClose(); // desktop app: a tailnet or localhost page opens next to the chat
+    if (!ask && previewLink(l)) return onClose(); // desktop app: a share link or localhost page opens next to the chat
     if (server && (ask || !linkChoice())) {
       const i = links.indexOf(l);
       const el = rows.current[i];

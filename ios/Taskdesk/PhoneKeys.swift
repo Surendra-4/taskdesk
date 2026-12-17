@@ -215,10 +215,67 @@ struct KeyHintPill: View {
     }
 }
 
-/// Settings › Keybindings: Shortcut hints (this device) and the keys of this app. Listed in Settings while a keyboard
-/// is connected (the web's page; changing keys is the web's, docs in web/settings.actions.json).
+struct KeybindingAction: Codable, Identifiable, Equatable {
+    let id: String
+    let group: String
+    let label: String
+    let note: String?
+    let `default`: [String]
+    let keys: [String]
+    let changed: Bool
+    let fixed: String?
+    let clashes: [String]?
+}
+
+struct KeybindingList: Codable, Equatable {
+    let keybindings: [String: String]
+    let actions: [KeybindingAction]
+}
+
+/// Settings › Keybindings: Shortcut hints (this device), search, and the person's own keys synced across every device.
 struct KeybindingsView: View {
+    @EnvironmentObject private var store: Store
     @AppStorage(KeyHints.offKey) private var hintsOn = true
+    @State private var query = ""
+    @State private var actions: [KeybindingAction] = []
+    @State private var loaded = false
+    @State private var error: String? = nil
+    @State private var editing: KeybindingAction? = nil
+    @State private var draft = ""
+    @State private var saving = false
+
+    private var hasChanged: Bool { actions.contains(where: \.changed) }
+
+    private var filtered: [KeybindingAction] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return actions }
+        return actions.filter { a in
+            tr(a.label).lowercased().contains(q)
+                || a.label.lowercased().contains(q)
+                || tr(a.group).lowercased().contains(q)
+                || (a.note.map { tr($0).lowercased().contains(q) } ?? false)
+                || a.keys.joined(separator: " ").lowercased().contains(q)
+                || (a.fixed?.lowercased().contains(q) ?? false)
+        }
+    }
+
+    private var grouped: [(String, [KeybindingAction])] {
+        var order: [String] = []
+        var map: [String: [KeybindingAction]] = [:]
+        for a in filtered {
+            if map[a.group] == nil { order.append(a.group) }
+            map[a.group, default: []].append(a)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+
+    private var fallbackRows: [PhoneKeys.Key] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return PhoneKeys.all }
+        return PhoneKeys.all.filter { k in
+            tr(k.label).lowercased().contains(q) || k.label.lowercased().contains(q) || k.keys.joined(separator: " ").lowercased().contains(q)
+        }
+    }
 
     var body: some View {
         Form {
@@ -227,14 +284,159 @@ struct KeybindingsView: View {
             } footer: {
                 Text(tr("After a tap on a main action (Archive, Later, New chat, …) with a keyboard connected, its key shows for a moment; rarely, and no more once you use the key; this device"))
             }
-            Section {
-                ForEach(PhoneKeys.all, id: \.id) { k in
-                    LabeledContent(tr(k.label), value: k.id == "cards.pick" ? "1 – 9" : k.keys.joined(separator: "  ")) // i18n-ignore: keys
+            if let error {
+                Section {
+                    Text(error).font(.footnote).foregroundStyle(Palette.danger)
                 }
-            } footer: {
-                Text(tr("A key without ⌘ does nothing while you type in a text field. On an iPad, hold ⌘ to see the keys of the screen you are on."))
+            }
+            if loaded && !actions.isEmpty {
+                if grouped.isEmpty {
+                    Section {
+                        Text(tr("No matching keys")).foregroundStyle(Palette.inkMuted)
+                    }
+                } else {
+                    ForEach(grouped, id: \.0) { group, rows in
+                        Section(tr(group)) {
+                            ForEach(rows) { a in
+                                keybindingRow(a)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Section {
+                    ForEach(fallbackRows, id: \.id) { k in
+                        LabeledContent(tr(k.label), value: k.id == "cards.pick" ? "1 – 9" : k.keys.joined(separator: "  ")) // i18n-ignore: keys
+                    }
+                } footer: {
+                    Text(tr("A key without ⌘ does nothing while you type in a text field. On an iPad, hold ⌘ to see the keys of the screen you are on."))
+                }
             }
         }
+        .searchable(text: $query, prompt: Text(tr("Search keys")))
         .navigationTitle(tr(SettingsTree.entry("keybindings").key))
+        .toolbar {
+            if hasChanged && !store.offline {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(tr("Reset all")) {
+                        Task { await resetAll() }
+                    }
+                    .disabled(saving)
+                }
+            }
+        }
+        .task { await load() }
+        .sheet(item: $editing) { a in
+            NavigationStack {
+                Form {
+                    Section {
+                        TextField(tr("Key shortcut (e.g. ⇧⌘J or G X)"), text: $draft)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                    } header: {
+                        Text(tr(a.label))
+                    } footer: {
+                        Text(tr("Write keys with ⌃ ⌥ ⇧ ⌘ and one key, or two letters like G X. Leave empty for no key."))
+                    }
+                    Section {
+                        Button(tr("No key")) {
+                            Task { await save(id: a.id, keys: "") }
+                        }
+                        .disabled(saving)
+                        if a.changed {
+                            Button(tr("Back to default")) {
+                                Task { await save(id: a.id, keys: nil) }
+                            }
+                            .disabled(saving)
+                        }
+                    }
+                }
+                .navigationTitle(tr("Change the key"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(tr("Cancel")) { editing = nil }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(tr("Save")) {
+                            let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            Task { await save(id: a.id, keys: trimmed) }
+                        }
+                        .disabled(saving)
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+        }
+    }
+
+    @ViewBuilder
+    private func keybindingRow(_ a: KeybindingAction) -> some View {
+        let value = a.fixed ?? (a.keys.isEmpty ? tr("No key") : a.keys.joined(separator: "  "))
+        let content = HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tr(a.label)).foregroundStyle(Palette.ink)
+                if let note = a.note, !note.isEmpty {
+                    Text(tr(note)).font(.caption).foregroundStyle(Palette.inkMuted)
+                }
+            }
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.subheadline.monospaced())
+                .fontWeight(a.changed ? .semibold : .regular)
+                .foregroundStyle(a.changed ? Palette.ink : Palette.inkMuted)
+        }
+        if a.fixed == nil && !store.offline {
+            Button {
+                draft = a.keys.first ?? ""
+                error = nil
+                editing = a
+            } label: { content }
+            .buttonStyle(.plain)
+        } else {
+            content
+        }
+    }
+
+    @MainActor private func load() async {
+        guard let api = store.api, store.pairing?.isDemo != true else { return }
+        do {
+            let resp = try await api.keybindings()
+            actions = resp.actions
+            loaded = true
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    @MainActor private func save(id: String, keys: String?) async {
+        guard let api = store.api else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            let resp = try await api.setKeybinding(id: id, keys: keys)
+            actions = resp.actions
+            loaded = true
+            error = nil
+            editing = nil
+        } catch {
+            self.error = error.localizedDescription
+            editing = nil
+        }
+    }
+
+    @MainActor private func resetAll() async {
+        guard let api = store.api else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            let resp = try await api.resetKeybindings()
+            actions = resp.actions
+            loaded = true
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 }

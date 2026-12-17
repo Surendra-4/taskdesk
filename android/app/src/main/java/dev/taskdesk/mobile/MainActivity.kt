@@ -15,6 +15,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,6 +51,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import dev.taskdesk.mobile.api.Api
 import dev.taskdesk.mobile.ui.MediaLoader
+import dev.taskdesk.mobile.ui.IconSize
 import dev.taskdesk.mobile.ui.LocalMedia
 import dev.taskdesk.mobile.ui.ReplyActions
 import dev.taskdesk.mobile.ui.SettingsActions
@@ -239,7 +241,13 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(newTask) { if (!newTask) newTaskProject = null }
                 var projectPage by rememberSaveable { mutableStateOf<String?>(null) }
                 val projectsInfo by store.projects.collectAsState()
+                val systemStatus by store.system.collectAsState()
+                val systemHiddenDay by store.systemHiddenDay.collectAsState()
+                val fixingSystem by store.fixingSystem.collectAsState()
                 val foldedProjects by store.foldedProjects.collectAsState()
+                val archiveSearchResults by store.archiveSearchResults.collectAsState()
+                val archiveSearchMore by store.archiveSearchMore.collectAsState()
+                val archiveSearchLoading by store.archiveSearchLoading.collectAsState()
                 // A page of a task's preview: beside the chat when the window has room (a foldable, two screens, a
                 // tablet: ui/Beside.kt), else full screen over the chat.
                 // Kept across folding and unfolding (the activity starts again), so the page stays open.
@@ -256,7 +264,7 @@ class MainActivity : ComponentActivity() {
                 // Something shared from another app: "Share to…" first (below), then New task opens with it when picked.
                 LaunchedEffect(shared) { if (shared != null && pairing != null) { store.loadNewTask(); newTask = true } }
                 LaunchedEffect(sharePick) { if (sharePick != null && pairing != null) store.setTab(Store.Tab.TASKS) }
-                // A pairing or invite link from outside: connect only after the person says so (Pairing.offer).
+                // An invite link from outside: connect only after the person says so (Pairing.offer).
                 // Keep each AlertDialog in its own unconditionally-called composable: Kotlin 2.1's Compose
                 // compiler omits the replace group around one-armed conditional AlertDialog calls, so
                 // rememberComposableLambda reads the next sibling's slot (ClassCastException on recomposition).
@@ -267,8 +275,7 @@ class MainActivity : ComponentActivity() {
                     onConnect = { link ->
                         linkOffer.value = null
                         // An invite link shows its progress and error in the pairing screen (Store.join).
-                        val ok = store.pair(link)
-                        if (link.startsWith("taskdesk://pair")) Toast.makeText(this@MainActivity, if (ok) tr("Connected.") else tr("Not a Taskdesk connection link."), Toast.LENGTH_LONG).show()
+                        store.pair(link)
                     },
                 )
                 // A new task that did not start (like the iPhone): its text and files go back into New task on a tap.
@@ -303,6 +310,16 @@ class MainActivity : ComponentActivity() {
                 val listMe = me ?: savedMe
                 val listTasks = remember(listMe, tasks) { if (listMe == null) emptyList() else ChatHistory.rollUp(tasks) }
                 val listLoaded = loaded && listMe != null
+                // The tile needs the whole archive count, even when none of its pages have been opened.
+                val archiveKey = remember(listTasks) { listTasks.filter { it.status == "archived" }.associate { it.id to it.owner } }
+                var counts by remember(pairing, archiveKey, offline) { mutableStateOf<dev.taskdesk.mobile.api.ArchiveCounts?>(null) }
+                LaunchedEffect(pairing, listLoaded, archiveKey, offline) {
+                    val p = pairing ?: return@LaunchedEffect
+                    if (!listLoaded || offline || p.isDemo) return@LaunchedEffect
+                    counts = try { Api(p).archiveCounts() }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { dev.taskdesk.mobile.api.ArchiveCounts() }
+                }
                 val needs = TeamRule.needsMe(listTasks, Viewer.of(listMe)).size
                 // To-dos: the board (IssuesScreen) when this Taskdesk has it for the phone (GET /api/issues answers), else the plain list.
                 val todosTab = if (issues != null) Store.Tab.ISSUES else Store.Tab.TODOS
@@ -323,9 +340,9 @@ class MainActivity : ComponentActivity() {
                 // Chats · Bots · To-dos · Settings (the desktop sidebar's). The server browser is no tab: the Chats
                 // screen's globe, a card's sign-in button and Settings open its live view over everything (`liveUrl`).
                 val navTabs = listOfNotNull(
-                    NavTab(tr("Chats"), dev.taskdesk.mobile.ui.Glyphs.ChatTab, tab == Store.Tab.TASKS, needs) { store.setTab(Store.Tab.TASKS) },
+                    NavTab(tr("Chats"), dev.taskdesk.mobile.ui.Glyphs.ChatTab, tab == Store.Tab.TASKS, needs, size = IconSize.chat) { store.setTab(Store.Tab.TASKS) },
                     if (showBotsTab) NavTab(tr("Bots"), dev.taskdesk.mobile.ui.Glyphs.BotTab, tab == Store.Tab.BOTS,
-                        bots.count { it.needsYou && it.channel == null }) { store.setTab(Store.Tab.BOTS) } else null,
+                        bots.count { it.needsYou && it.channel == null }, size = IconSize.chat) { store.setTab(Store.Tab.BOTS) } else null,
                     // The plain list counts its open to-dos (the iPhone's badge); the board has none.
                     if (showTodosTab) NavTab(tr("To-dos"), dev.taskdesk.mobile.ui.Glyphs.TodosTab, tab == Store.Tab.TODOS || tab == Store.Tab.ISSUES,
                         if (issues != null) 0 else TodoRules.entries(todos.todos, tasks, me?.person).size) { store.setTab(todosTab) } else null,
@@ -383,28 +400,47 @@ class MainActivity : ComponentActivity() {
                     onPhoneKey = { id, n -> onPhone(id, n).also { if (it) KeyHints.used(this@MainActivity, id) } }
                     onDispose { onPhoneKey = null }
                 }
+                var newTaskRepeat by remember { mutableStateOf(false) }
                 // The task list; with a `pick` it is "Share to…" (a row or Bot takes the share, New task on top).
                 val taskListFor: @Composable (dev.taskdesk.mobile.ui.ListPick?) -> Unit = { pick ->
                     TaskListScreen(
                         listTasks, listLoaded, error, segment, store::setSegment,
                         onOpen = { id -> newTask = false; if (pick != null) store.shareInto(id) else store.open(id) },
-                        onNew = { if (pick != null) store.shareToNew() else { KeyHints.tapped(this@MainActivity, "new"); store.loadNewTask(); newTask = true } },
+                        onNew = { if (pick != null) store.shareToNew() else { KeyHints.tapped(this@MainActivity, "new"); store.loadNewTask(); newTaskRepeat = false; newTask = true } },
                         workingChip = me?.workingChip == true, offline = offline, bots = bots,
                         viewer = Viewer.of(listMe), who = who, onWho = store::setWho, people = people,
                         whoShown = personal.whoShown(Viewer.of(listMe).shared), smartOrder = personal.smartOrder, botsOn = botsOn,
                         hidden = hiddenRows, updating = updating, refreshing = refreshing,
                         onRefresh = store::pullRefresh, onRowAction = store::listAction, onPin = store::setPin, onSeen = store::markSeen,
-                        archiveMore = archiveMore, onArchiveMore = store::loadArchive,
+                        archiveMore = archiveMore,
+                        archiveLoading = counts == null && pairing?.isDemo == false,
+                        archiveTotal = if (pairing?.isDemo == true) archiveKey.size else counts?.total,
+                        archiveMine = if (pairing?.isDemo == true) archiveKey.size else counts?.mine,
+                        onArchiveMore = store::loadArchive,
+                        archiveSearchResults = archiveSearchResults, archiveSearchMore = archiveSearchMore, archiveSearchLoading = archiveSearchLoading,
+                        onArchiveSearch = store::searchArchive,
+                        onRename = store::renameRow,
+                        onMoveProject = { t, pid -> store.moveTaskToProject(t.id, pid) },
+                        onRemindAt = store::remindRow,
                         pick = pick,
-                        tailscaleNotice = ServerInfo.tailscaleNotice(pairing?.overTailscale == true),
+                        systemNotice = systemStatus?.takeIf { it.hasProblem && (!it.canHide || systemHiddenDay != Store.localDay()) },
+                        fixingSystem = fixingSystem,
+                        onFixSystem = if (!Viewer.of(listMe).shared || me?.admin == true) store::fixSystem else null,
+                        onHideSystem = store::hideSystemNotice,
                         // Two servers or more: the current one's name in the top bar, with the others to switch to.
                         servers = if (pick == null && servers.size >= 2) dev.taskdesk.mobile.ui.ServerChoice.of(servers, serverKey, onSwitch = { store.switchServer(it) }, onAdd = { store.addingServer.value = true }) else null,
                         projects = projectsInfo, foldedProjects = foldedProjects, onFoldProject = store::toggleProject, onSort = store::setListSort,
                         onOpenProject = { pid -> newTask = false; store.open(null); projectPage = pid },
-                        onNewInProject = { pid -> store.loadNewTask(pid); newTaskProject = pid; newTask = true },
+                        onNewInProject = { pid -> store.loadNewTask(pid); newTaskProject = pid; newTaskRepeat = false; newTask = true },
+                        onCreateProject = store::createProject,
+                        onEditProject = store::editProject,
+                        onRemoveProject = store::removeProject,
+                        folders = folders,
                         onBrowser = if (pick == null && hasBrowser) ({ liveUrl = "" }) else null,
                         showLater = showLaterTile,
                         showScheduled = showScheduledTile,
+                        onNewScheduled = if (pick == null) ({ store.loadNewTask(); newTaskProject = null; newTaskRepeat = true; newTask = true }) else null,
+                        onScheduleAction = if (pick == null) ({ tid, act, body -> store.act(tid, act, body) {} }) else null,
                     )
                 }
                 val taskList: @Composable () -> Unit = { taskListFor(null) }
@@ -507,6 +543,9 @@ class MainActivity : ComponentActivity() {
                                 vault = if (pairing!!.isDemo) null else store.vault,
                                 onGithub = if (pairing!!.isDemo) null else ({ subpage.value = null; dev.taskdesk.mobile.ui.SettingsNav.page = "connector-github" }),
                             ) { subpage.value = null }
+                            else if (sub == "keys") dev.taskdesk.mobile.ui.SecretsPage(
+                                { path, method, body -> Api(pairing!!).call(path, method, body) }, offline,
+                            ) { subpage.value = null }
                             else dev.taskdesk.mobile.ui.ProtectedScreen(store.vault, isServer = macPage?.side == "server" || me?.multiplayer == true, offline = offline) { subpage.value = null }
                         }
                         // "Share to…": what another app shared, for New task or any session I may write into (like
@@ -517,7 +556,7 @@ class MainActivity : ComponentActivity() {
                         }
                         // On a wide window the new task and the chat take the right column, beside the list (Tasks only).
                         newTask && (!frame || tab == Store.Tab.TASKS) -> {
-                            val close = { newTask = false; store.shared.value = null }
+                            val close = { newTask = false; newTaskRepeat = false; store.shared.value = null }
                             BackHandler { close() }
                             NewTaskScreen(
                                 folders, places, models, providers, favorites, store::toggleFavorite, sending, error, offline, voiceOn, shared,
@@ -526,12 +565,16 @@ class MainActivity : ComponentActivity() {
                                 onBack = close,
                                 onDictate = store::dictate,
                                 hireApi = if (me?.caps?.bots == true && pairing != null && !pairing!!.isDemo) dev.taskdesk.mobile.api.Api(pairing!!) else null, bots = bots,
-                                onStart = { n -> store.newTask(n.prompt, n.cwd, n.place, n.provider, n.modelId, n.files, n.voice, n.incognito, n.traits, n.projectId) { newTask = false } },
+                                onStart = { n -> store.newTask(n.prompt, n.cwd, n.place, n.provider, n.modelId, n.files, n.voice, n.incognito, n.traits, n.projectId, n.repeatCron, n.tz) { newTask = false; newTaskRepeat = false } },
                                 onOpenTask = { tid -> close(); store.refresh(); store.open(tid) },
                                 project = (newTaskProject ?: shared?.projectId)?.let { pid -> projectsInfo?.projects?.firstOrNull { it.id == pid } },
+                                projects = projectsInfo?.projects.orEmpty(),
+                                onCreateProject = store::createProject,
                                 moreWaiting = waitingDrafts.isNotEmpty(),
                                 loading = newTaskLoading,
                                 modelsLoaded = modelsLoaded,
+                                startRepeat = newTaskRepeat,
+                                api = pairing?.takeUnless { it.isDemo }?.let { Api(it) },
                             )
                         }
                         open != null && (!frame || tab == Store.Tab.TASKS) -> {
@@ -654,6 +697,12 @@ class MainActivity : ComponentActivity() {
                             dev.taskdesk.mobile.ui.ProjectScreen(
                                 projectsInfo!!.projects.first { it.id == pid },
                                 load = { api.projectTasks(pid) },
+                                loadFiles = { api.projectFiles(pid) },
+                                onAddFile = { name, text -> api.addProjectFile(pid, name, text) },
+                                onRemoveFile = { fileId -> api.removeProjectFile(pid, fileId) },
+                                onEdit = { cwd, instructions, icon, color -> store.editProject(pid, cwd, instructions, icon, color) },
+                                onRemove = { store.removeProject(pid) },
+                                folders = folders,
                                 offline = offline,
                                 person = Viewer.of(me).person ?: "",
                                 onBack = { projectPage = null },
@@ -900,7 +949,7 @@ class MainActivity : ComponentActivity() {
             store.pick(card, indices) {
                 store.open(null)
                 store.setTab(Store.Tab.SETTINGS)
-                dev.taskdesk.mobile.ui.SettingsNav.page = "home-ip"
+                dev.taskdesk.mobile.ui.SettingsNav.page = "residential-ip"
             }
         },
         openApproval = { card -> openApproval(id, card) },
@@ -914,9 +963,10 @@ class MainActivity : ComponentActivity() {
         openUrl = { url -> LinkOpening.open(this, url) },
         openBrowser = openBrowser,
         answer = store::answer,
-        stackPick = { st, c, k, note, skip, failed -> store.stackPick(id, st, c, k, note, skip, failed) },
-        stackUndo = { st, c -> store.stackUndo(id, st, c) },
+        stackPick = { st, c, k, note, skip, done -> store.stackPick(id, st, c, k, note, skip, done) },
+        stackUndo = { st, c, done -> store.stackUndo(id, st, c, done) },
         stackAsk = { st, c, text, i, done -> store.stackAsk(id, st, c, text, i, done) },
+        stackFlush = { st, done -> store.stackFlush(id, st, done) },
         stackClose = { st -> store.stackClose(id, st) },
         tick = { card, on -> store.cardTick(id, card, on) },
     )
@@ -1006,11 +1056,14 @@ class MainActivity : ComponentActivity() {
             }
         }
         val data = intent?.dataString
-        // A pairing or invite link from outside (a web page, another app, a preview) never pairs by itself: "Connect to
-        // this Taskdesk?" names the server first (like the iPhone), so a link cannot switch the phone to another server.
-        if (data != null && (data.startsWith("taskdesk://pair") || data.startsWith("taskdesk://join"))) {
+        // An old pairing link (taskdesk://pair, a pairing over Tailscale): says how to get a phone code instead.
+        if (data != null && Pairing.isOldCode(data)) {
+            if (store.pairing.value == null) store.joinError.value = Pairing.OLD_CODE
+            else store.toast.value = Store.Toast(Pairing.OLD_CODE)
+        } else if (data != null && data.startsWith("taskdesk://join")) {
+            // An invite link from outside (a web page, another app, a preview) never pairs by itself: "Connect to
+            // this Taskdesk?" names the server first (like the iPhone), so a link cannot switch the phone to another server.
             if (Pairing.offer(data) != null) linkOffer.value = data
-            else if (data.startsWith("taskdesk://pair")) Toast.makeText(this, tr("Not a Taskdesk connection link."), Toast.LENGTH_LONG).show()
             else {
                 // Show the error in the pairing screen (or in-app ToastBar when already paired) instead of a system Toast,
                 // which Android truncates after two lines (#1358).
@@ -1020,6 +1073,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         // `am start … --ez demo true --es open devices` (CI screenshots): the in-app demo, straight to Settings › Environments.
+        if (intent?.getBooleanExtra("demoLists", false) == true) Demo.lists = true
         if (intent?.getBooleanExtra("demo", false) == true && store.pairing.value == null) store.tryDemo()
         // A connector's sign-in page is done (server googlesignin.ts / oauthcallback: taskdesk://logins?connectorLogin=…&ok=1
         // or &error=…): bringing the app back closed the in-app tab; the Connectors page says how it went.
@@ -1055,6 +1109,9 @@ class MainActivity : ComponentActivity() {
             "clipboard" -> intent?.getStringExtra(EXTRA_CLIP)?.let { store.copyClip(it) }
             // Settings › Connectors (with Connect a service), e.g. for screenshots: `am start … --es open connectors`.
             "connectors" -> { store.setTab(Store.Tab.SETTINGS); subpage.value = "connectors" }
+            "keys" -> { store.setTab(Store.Tab.SETTINGS); subpage.value = "keys" }
+            "computer" -> { store.setTab(Store.Tab.SETTINGS); subpage.value = "mac" }
+            "passwords" -> { store.setTab(Store.Tab.SETTINGS); subpage.value = "vault" }
             // Settings › Environments (the map; for screenshots too). The old pages Network, Updates and system and the
             // phone app's page land here too (their blocks are on Environments now).
             "devices", "places", "network", "general", "server", "phone" -> { store.setTab(Store.Tab.SETTINGS); subpage.value = "devices" }
@@ -1092,8 +1149,8 @@ class MainActivity : ComponentActivity() {
 }
 
 /** A tab of the bottom bar (narrow) or the rail (wide); `badge`: the count of tasks that need me. */
-private class NavTab(val label: String, val icon: ImageVector, val selected: Boolean, val badge: Int = 0, val alert: Boolean = false, val go: () -> Unit) {
-    @Composable fun Icon() = BadgedBox(badge = { if (alert) Badge { Text("!") } else if (badge > 0) Badge { Text("$badge") } }) { Icon(icon, null) }
+private class NavTab(val label: String, val icon: ImageVector, val selected: Boolean, val badge: Int = 0, val alert: Boolean = false, val size: androidx.compose.ui.unit.Dp = IconSize.bar, val go: () -> Unit) {
+    @Composable fun Icon() = BadgedBox(badge = { if (alert) Badge { Text("!") } else if (badge > 0) Badge { Text("$badge") } }) { Icon(icon, null, modifier = Modifier.size(size)) }
 }
 
 /** Keep the editor in place while the person decides. Only a successful visit can dismiss it. */

@@ -13,6 +13,42 @@ test('a title in another script keeps its letters in the download name', () => {
   assert.equal(decodeURIComponent(/filename\*=UTF-8''(.+)$/.exec(header)![1]), 'исправить-вход.md');
 });
 
+test('an interrupted code block does not swallow later turns in the Markdown export', () => {
+  const task = { title: 'Example', cwd: '', incognito: false };
+  const events = [
+    ev({ kind: 'assistant', text: 'Example:\n````md\n```js\nconst a = 1;\n```' }),
+    ev({ kind: 'user', by: 'person', mode: 'continue', text: 'Continue' }),
+    ev({ kind: 'assistant', text: '  ~~~ts\nconst b = 2;' }),
+    ev({ kind: 'done', summary: 'Finished' }),
+  ];
+  const md = eventsToMarkdown(task, events);
+  assert.ok(md.includes('const a = 1;\n```\n````\n\n## You\n\nContinue'));
+  assert.ok(md.includes('const b = 2;\n~~~\n\n## Done'));
+});
+
+test('an attachment stays outside an unfinished code block in a user message', () => {
+  const text = '~~~js\nconst a = 1;\n\nAttached files (open them with the Read tool):\n- /tmp/shot.png (image #1)';
+  const md = eventsToMarkdown({ title: 'Example', cwd: '', incognito: false }, [
+    ev({ kind: 'user', by: 'person', mode: 'continue', text }),
+  ]);
+  assert.ok(md.includes('const a = 1;\n~~~\n\nAttached: `/tmp/shot.png`'));
+});
+
+test('closed code blocks and inline backticks stay as written', () => {
+  const text = 'Example:\n```ts\nconst s = "```";\n````\n\nTry ```a``` or\n```inline```';
+  const md = eventsToMarkdown({ title: 'Example', cwd: '', incognito: false }, [ev({ kind: 'assistant', text })]);
+  assert.equal(md, '# Example\n\n## Agent\n\n' + text + '\n');
+});
+
+test('a fence nested in a list stays inside that list', () => {
+  const text = '- ~~~js\n  const x = 1;\n  ~~~';
+  const md = eventsToMarkdown({ title: 'Example', cwd: '', incognito: false }, [
+    ev({ kind: 'assistant', text }),
+    ev({ kind: 'user', by: 'person', mode: 'continue', text: 'Looks good' }),
+  ]);
+  assert.equal(md, '# Example\n\n## Agent\n\n- ~~~js\n  const x = 1;\n  ~~~\n\n## You\n\nLooks good\n');
+});
+
 test('the chat as Markdown: what the chat shows, without tools, rewound events or pick messages', () => {
   assert.equal(exportFileName('  Über: API / v2!  '), 'über-api-v2.md');
   assert.equal(exportFileName('...'), 'chat.md');

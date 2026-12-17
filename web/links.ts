@@ -67,7 +67,7 @@ export const plainClick = (e: Pick<MouseEvent, 'button' | 'metaKey' | 'ctrlKey' 
 
 /**
  * The pages the desktop app's preview next to the chat may load: claude.ai, pages on this computer (localhost,
- * 127.0.0.1), on the tailnet (*.ts.net) and the Taskdesk network's share links on the app's own proxy
+ * 127.0.0.1), an old chat's *.ts.net page and the Taskdesk network's share links on the app's own proxy
  * (`http://<id>.share.localhost:<port>`, server/meshshare.ts). The same rule as WEBVIEW_OK in electron/main.cjs, which
  * blocks every other page.
  */
@@ -81,7 +81,7 @@ export function localhostIsMac(server: boolean, task: Pick<Task, 'place'> | null
   return server ? task.place === MAC_PLACE : !task.place || task.place === 'mac';
 }
 
-/** A link a click opens in the local browser next to the chat: a tailnet or claude.ai page, a share link of the Taskdesk
+/** A link a click opens in the local browser next to the chat: a claude.ai page (or an old chat's *.ts.net one), a share link of the Taskdesk
  *  network, or localhost when it is the computer's. */
 export function previewable(url: string, macLocalhost: boolean): boolean {
   return PREVIEW_OK.test(url) && (macLocalhost || !LOCAL.test(url));

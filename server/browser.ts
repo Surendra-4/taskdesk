@@ -27,7 +27,9 @@ import { isMultiplayer, listPeople, type Person, type PersonId } from './people.
 import type { Ctx } from './ctx.ts';
 import { LiveVideo, NotCapturable, liveVideoArgs } from './livevideo.ts';
 import { ChallengeWatcher, isCloudflareCookie } from './cfsolve.ts';
+import { pinBox, pinValue } from '../web/pin.ts';
 import { blankTab, tabForUrl } from '../web/tabpick.ts';
+import { numberLike } from '../web/omnibox.ts';
 import { keepTabs, maxTabs, openerTask, TabActivity, TAB_SWEEP_MS, type TabTaskKind, taskKindOf, watchTabs } from './browsertabs.ts';
 import { getTask, onChange, openSignInCards } from './store.ts';
 import { openApprovalTaskIds } from './taskapprovals.ts';
@@ -388,7 +390,10 @@ export class ServerBrowser {
       });
     };
     sock.on('data', onHead);
-    sock.on('connect', () => {
+    sock.on('connect', async () => {
+      // A host that started again by itself has no local proxy: it gets the settings first, so Chrome gets the new port.
+      // No answer: this start fails and comes again.
+      if (localProxyPort()) await applyProxyConfig().catch((e: Error) => sock.destroy(e));
       sock.write(JSON.stringify({ op: 'ensure', name: o.name, bin: o.bin, dir: o.dir, args: this.args(), env, xvfb: o.xvfb ?? null }) + '\n');
     });
   }
@@ -719,7 +724,7 @@ type Viewer = {
   acks?: boolean;
   inflight?: number;
 };
-/** Frames on their way to a viewer that confirms them: the link's buffers (tailscale, TCP) never fill with old pictures. */
+/** Frames on their way to a viewer that confirms them: the link's buffers (the Taskdesk network, TCP) never fill with old pictures. */
 const FRAMES_IN_FLIGHT = 2;
 /** A viewer gets the next frame only when less than this is still on its way (one frame in flight, little lag). */
 const FRAME_BUFFER = 48_000;
@@ -762,8 +767,11 @@ const PINS_JS = `function (pins) {
       const box = document.createElement('div');
       box.style.cssText = 'position:absolute;box-sizing:border-box;border:2px dashed #7c3aed;border-radius:3px;left:' + (r.x - 2) + 'px;top:' + (r.y - 2) + 'px;width:' + (r.w + 4) + 'px;height:' + (r.h + 4) + 'px';
       const pin = document.createElement('div');
-      pin.textContent = p.n;
-      pin.style.cssText = 'position:absolute;left:' + (r.x - 11) + 'px;top:' + (r.y - 11) + 'px;width:22px;height:22px;border-radius:11px 11px 11px 2px;background:#7c3aed;color:#fff;font:600 12px/22px system-ui,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.35)';
+      const value = document.createElement('span');
+      value.style.cssText = '${pinValue}';
+      value.textContent = p.n;
+      pin.append(value);
+      pin.style.cssText = '${pinBox};border-bottom-left-radius:2px;background:#7c3aed;left:' + r.x + 'px;top:' + r.y + 'px';
       root.append(box, pin);
     }
   };
@@ -966,7 +974,9 @@ export function navUrl(input: string): string | null {
   if (!s) return null;
   if (s === 'about:blank' || /^https?:\/\//i.test(s)) return webUrl(s);
   if (/^[a-z][a-z0-9+.-]*:/i.test(s) && !/^[a-z0-9.-]+:\d+/i.test(s)) return null;
-  if (/\s/.test(s) || !/^[^/]+\.[^/]+|^(localhost|\[::1\])(:\d+)?(\/|$)/i.test(s)) return null;
+  if (/\s/.test(s) || !/^[^/]+\.[^/]+|^(localhost|\[::1\])(:\d+)?(\/|$|\?|#)/i.test(s)) return null;
+  // A number or a version ("3.14", "1.2.3") is words: the URL parser would read it as an IPv4 address.
+  if (numberLike(s)) return null;
   try {
     return new URL(`${/^localhost|^127\.|^\[::1\]/i.test(s) ? 'http' : 'https'}://${s}`).href;
   } catch {
@@ -2521,7 +2531,7 @@ function tabTask(profile: string, targetId: string): { task?: string; at?: numbe
   return t ? { task: t.task, at: t.at } : {};
 }
 
-/** The hint card of hardsites.ts for the task of the tab an agent navigates (no home IP yet, a site on the list). */
+/** The hint card of hardsites.ts for the task of the tab an agent navigates (no residential IP yet, a site on the list). */
 function hardSiteSeen(profile: string, target: string, url: string) {
   try {
     const task = tabTask(profile, target).task;
@@ -2731,11 +2741,11 @@ export async function startBrowsers() {
   // The local proxy (browserproxy.ts) before the first Chrome: its flags point at it.
   localProxyHost = host;
   await applyProxyConfig().catch((e) => console.error(`[browser] local proxy: ${(e as Error).message}; the routes go into a PAC script (a route change then needs a browser restart)`));
-  // A home IP (homeip.ts) gets the recommended sites of hardsites.ts once per list version.
+  // A residential IP (homeip.ts) gets the recommended sites of hardsites.ts once per list version.
   try {
     if (seedHomeIp().length) await applyBrowserNetwork();
   } catch (e) {
-    console.error(`[browser] home IP list: ${(e as Error).message}`);
+    console.error(`[browser] residential IP list: ${(e as Error).message}`);
   }
   for (const name of names) {
     if (profiles.has(name)) continue;
@@ -2766,7 +2776,7 @@ export async function startBrowsers() {
     const checks = new ChallengeWatcher({ profile: name, bin, userAgent: browser.version ? desktopUA(browser.version) : null, sandbox, env: browserEnv(), extraArgs: () => browserNetworkArgs(),
       persona: personaOf,
       toCareful: async (site, target) => {
-        // A task's tab gets the blocked-site card instead (siteblock.ts): the person tries the home IP or keeps it.
+        // A task's tab gets the blocked-site card instead (siteblock.ts): the person tries the residential IP or keeps it.
         if (target && tabTask(name, target).task) return false;
         if (!browserExits().careful || careful.sites().includes(site)) return false;
         saveSiteRoute(site, 'careful');
@@ -2787,7 +2797,7 @@ export async function startBrowsers() {
       if (realInput) m.realInput = realInput.handle;
       // Careful mode (careful.ts): agents act like a person on the careful sites (the "careful" exit, browsernet.ts).
       m.pace = (target, method, params) => {
-        // An agent opens a site that bans or blocks servers while there is no home IP: one hint card per task.
+        // An agent opens a site that bans or blocks servers while there is no residential IP: one hint card per task.
         if (method === 'Page.navigate' && typeof params.url === 'string') hardSiteSeen(name, target, params.url);
         if (!pacedMethod(method)) return 0;
         const url = method === 'Page.navigate' && typeof params.url === 'string' ? params.url : p.view.urlOf(target);
@@ -2896,12 +2906,12 @@ export async function startBrowsers() {
   setInterval(() => {
     for (const name of profiles.keys()) void wipeSensitive(name, 'timer');
   }, SENSITIVE_TICK_MS).unref();
-  // "Try it through the home IP" (siteblock.ts) ends after 2 hours: the site goes back to its old exit.
+  // "Try it through the residential IP" (siteblock.ts) ends after 2 hours: the site goes back to its old exit.
   setInterval(() => {
     try {
       if (endTrials().length) void applyBrowserNetwork();
     } catch (e) {
-      console.error(`[browser] home IP trials: ${(e as Error).message}`);
+      console.error(`[browser] residential IP trials: ${(e as Error).message}`);
     }
   }, 60_000).unref();
 }
@@ -3110,7 +3120,7 @@ export function browserRoutes(_ctx?: Ctx) {
  */
 export async function setBrowserRoute(ctx: Ctx | undefined, site: string, exit: string | null) {
   const routes = saveSiteRoute(site, exit);
-  // A recommended site taken off the home IP stays off when the list is put on again (homeip.ts).
+  // A recommended site taken off the residential IP stays off when the list is put on again (homeip.ts).
   noteRouteChoice(site, exit);
   careful.cache = null;
   let closed = 0;
@@ -3135,13 +3145,13 @@ export async function setBrowserRoute(ctx: Ctx | undefined, site: string, exit: 
 let localProxyHost: string | null = null;
 let ownProxy: SiteProxy | null = null;
 
-/** After the home IP changed (homeip.ts): the careful sites again and the local proxy's new settings. */
+/** After the residential IP changed (homeip.ts): the careful sites again and the local proxy's new settings. */
 export async function applyBrowserNetwork(): Promise<boolean> {
   careful.cache = null;
   const before = localProxyPort();
   try {
     const r = await applyProxyConfig();
-    // The first exit of this server (a home IP set up on a server without any): the running Chromes started without
+    // The first exit of this server (a residential IP set up on a server without any): the running Chromes started without
     // the local proxy, so they start again once with it (their tabs come back, browsertabs.ts).
     if (r && before === null) for (const p of profiles.values()) void p.browser.restartChrome();
     return r !== null;
@@ -3155,7 +3165,11 @@ export async function applyBrowserNetwork(): Promise<boolean> {
 async function applyProxyConfig(): Promise<{ port: number; closed: number } | null> {
   const config = proxyConfig();
   if (!config) {
+    const running = localProxyPort() !== null;
     setLocalProxyPort(null);
+    // The last exit went (Home IP › Remove): the running Chromes keep the local proxy they started with, so it goes direct.
+    const direct = { fallback: null, routes: [], exits: {} };
+    if (running) await (localProxyHost ? hostCall(localProxyHost, { op: 'proxy', config: direct }) : ownProxy?.configure(direct));
     return null;
   }
   if (localProxyHost) {

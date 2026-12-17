@@ -1,13 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { accelOf, accelText } from './accel.ts';
+import { accelKeys, accelOf } from './accel.ts';
 
 const k = (code: string, m: Partial<Record<'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey', boolean>> = {}) => ({ code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...m });
 
-test('accelerator text in the app notation, modifiers in the Mac order', () => {
-  assert.equal(accelText('Control+Alt+D'), '⌃⌥D');
-  assert.equal(accelText('Command+Shift+Space'), '⇧⌘Space');
-  assert.equal(accelText('Alt+Control+F5'), '⌃⌥F5');
+test('accelerator key caps, modifiers in the Mac order', () => {
+  assert.deepEqual(accelKeys('Control+Alt+D', true), ['⌃', '⌥', 'D']);
+  assert.deepEqual(accelKeys('Command+Shift+Space', true), ['⇧', '⌘', 'Space']);
+  assert.deepEqual(accelKeys('Alt+Control+F5', false), ['Ctrl', 'Alt', 'F5']);
+});
+
+test('Super is Win on Windows and Super on Linux, never Ctrl', () => {
+  assert.deepEqual(accelKeys('Control+Super+5', false, true), ['Ctrl', 'Win', '5']);
+  assert.deepEqual(accelKeys('Super+5', false), ['Super', '5']);
 });
 
 test('a key press becomes an accelerator only with a modifier and a usable key', () => {

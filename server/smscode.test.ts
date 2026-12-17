@@ -203,3 +203,16 @@ test('a task that ends while a fill runs does not get its code back', async () =
   assert.equal(sms.approvedSms('t1', 'tk.de'), undefined);
   assert.deepEqual(sms.heldCodes(), []);
 });
+
+test('smsView keeps open requests ahead of 20 newer ended ones', () => {
+  const t0 = Date.now();
+  const { req: open } = sms.requestSms({ ...ctx, taskId: 'open-task', reason: 'r', site: 'tk.de', host: 'login.tk.de' }, t0);
+  for (let i = 1; i <= 20; i++) {
+    const { req } = sms.requestSms({ ...ctx, taskId: `ended-${i}`, reason: 'r', site: 'tk.de', host: 'login.tk.de' }, t0 + i);
+    sms.denySms('alice', req.id);
+  }
+  const view = sms.smsView('alice', t0 + 25);
+  assert.equal(view.length, 20);
+  assert.equal(view[0].id, open.id);
+  assert.equal(view[0].state, 'pending');
+});

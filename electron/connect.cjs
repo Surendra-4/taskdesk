@@ -75,12 +75,13 @@ const TEXT = {
   connecting: { title: 'Connecting to Taskdesk…', body: '' },
   starting: { title: 'Starting Taskdesk…', body: 'The Taskdesk service on this computer is not up yet. This is normal right after you log in or on the first start.' },
   // No service of its own on this computer (Windows, or an app without one): it runs on a server or a Mac; the app needs
-  // the invite link the server's setup ended with (docs/deploy.md). (A tailnet address still works until the Tailscale code goes, TAS-298.)
+  // the invite link the server's setup ended with (docs/deploy.md): the app joins only with a taskdesk://join code.
+  // A server address saved before (no `mesh` entry) that does not answer offers the same field (`change`).
   noservice: {
     title: 'Connect to your Taskdesk server',
     body: 'Paste the invite link your server’s setup gave you (taskdesk://join?…). A new one: Settings › Environments › Taskdesk network on a device that is in already, or sudo taskdesk-join on the server. No server yet? Set one up below.',
   },
-  // A server on the Taskdesk network (docs/mesh.md): no Tailscale, the app's own helper connects.
+  // A server on the Taskdesk network (docs/mesh.md): the app's own helper connects.
   meshdown: {
     title: 'Can’t reach the Taskdesk server',
     body: 'Your network is on, but the server does not answer over the Taskdesk network. Your chats keep running on the server.',
@@ -89,7 +90,7 @@ const TEXT = {
   offline: { title: 'You are offline', body: 'Taskdesk connects again by itself when your network is back. Your chats keep running on the server.' },
   unreachable: {
     title: 'Can’t reach the Taskdesk server',
-    body: 'Your network is on, but the server does not answer. Check that Tailscale (or your VPN) is connected. Your chats keep running on the server.',
+    body: 'Your network is on, but the server does not answer. Your chats keep running on the server.',
   },
   error: { title: 'The Taskdesk server has a problem', body: 'It answered with an error. It is probably restarting after an update.' },
 };
@@ -118,7 +119,7 @@ function pageState({ url, reason, nextAt = null, attempt = 0, mac = true, changi
   const calm = Boolean(selfService && reason.kind === 'starting' && !changing && attempt < CALM_ATTEMPTS);
   // It says what runs: on a new computer the first start of the service takes longer (#1284).
   if (calm) body = L('The Taskdesk service on this computer is starting. The first start can take up to a minute.');
-  // The check names the exact cause (no internet, DNS, Tailscale off, refused, …): it wins over the general text.
+  // The check names the exact cause (no internet, DNS, refused, a firewall, …): it wins over the general text.
   if (net && net.verdict !== 'ok' && reason.kind !== 'error') {
     title = net.title;
     body = `${net.hint} ${L('Taskdesk connects again by itself. Your chats keep running on the server.')}`;

@@ -188,6 +188,17 @@ test('a FIFO is refused without blocking', async () => {
   fs.rmSync(fifo);
 });
 
+test('changes of a task folder below the repository top: its paths open in Files', async () => {
+  fs.writeFileSync(path.join(root, 'docs', 'a.md'), 'A changed\n');
+  const docs = path.join(root, 'docs');
+  const c = await changesOf(undefined, docs);
+  const p = c.files.find((f) => f.path.endsWith('a.md'))!.path;
+  assert.equal(p, 'a.md', 'relative to the task folder, as Files reads it');
+  assert.equal((await readPath(undefined, docs, p)).kind, 'file');
+  assert.match(c.diff, /^diff --git a\/a\.md b\/a\.md$/m);
+  execFileSync('git', ['-C', root, 'checkout', '-q', '--', 'docs/a.md']);
+});
+
 test('parseAll: NUL paths to a sorted list without ./ and doubles', async () => {
   const { parseAll } = await import('./taskfiles.ts');
   assert.deepEqual(parseAll('b.ts\0./a/x.md\0b.ts\0\0'), { paths: ['a/x.md', 'b.ts'], more: false });

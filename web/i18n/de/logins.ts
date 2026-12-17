@@ -146,6 +146,8 @@ export const DE_LOGINS: Record<string, string> = {
 
   // Taskdesk's own vaults (web/PasswordVaults.tsx)
   'Fills at once': 'Füllt sofort aus',
+  'Its sign-in is sealed to your devices: the server cannot read it alone': 'Seine Anmeldung ist an deine Geräte versiegelt: Der Server kann sie allein nicht lesen',
+  'Level: {level}': 'Stufe: {level}',
   'Agents use these logins without asking you. The key is on this server.': 'Agenten nutzen diese Logins, ohne dich zu fragen. Der Schlüssel liegt auf diesem Server.',
   'Asks you': 'Fragt dich',
   'A one-time code from the server, typed at Microsoft; it keeps its name and stays at “Asks you”': 'Ein Einmal-Code vom Server, den du bei Microsoft eingibst; der Connector behält seinen Namen und bleibt auf „Fragt dich“',
@@ -427,6 +429,11 @@ export const DE_LOGINS: Record<string, string> = {
   'Only your phone can approve this: the sign-in lives there.': 'Nur dein Handy kann das freigeben: Die Anmeldung liegt dort.',
   'Connector access?': 'Zugriff auf Connector?',
   'Only your phone can approve this: the connector asks you there.': 'Nur dein Handy kann das freigeben: Der Connector fragt dich dort.',
+  'Allow on your computer?': 'Auf deinem Computer erlauben?',
+  'Hide this failed request': 'Diese fehlgeschlagene Anfrage ausblenden',
+  'Open this request again so you can approve it': 'Diese Anfrage erneut öffnen, um sie freizugeben',
+  'The request is open again.': 'Die Anfrage ist wieder offen.',
+  'Could not open the request again.': 'Die Anfrage konnte nicht erneut geöffnet werden.',
   'Extension updated and reloaded in Chrome.': 'Erweiterung aktualisiert und in Chrome neu geladen.',
   'Reload sent to Chrome.': 'Neu laden an Chrome gesendet.',
   'Chrome extension is not connected.': 'Die Chrome-Erweiterung ist nicht verbunden.',
@@ -790,4 +797,5 @@ export const DE_LOGINS: Record<string, string> = {
   'Ended an access': 'Einen Zugriff beendet',
   'An ended access never comes back by Undo: the agent asks again and you approve it anew.': 'Ein beendeter Zugriff kommt mit Rückgängig nie zurück: der Agent fragt neu, und du gibst ihn neu frei.',
   'End the access under the pointer (else the first)': 'Den Zugriff unter dem Mauszeiger beenden (sonst den ersten)',
+  'Retried a failed approval': 'Fehlgeschlagene Freigabe erneut versucht',
 };

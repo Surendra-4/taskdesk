@@ -91,15 +91,15 @@ final class Push: NSObject, ObservableObject {
         }
     }
 
-    /// Tells every saved server this device's token (docs/multi-server-push.md): notifications come from all of them,
-    /// each with its `sid`. A server on the Taskdesk network that is not the current one is told only while the app is
-    /// on it (its node runs for the current server only); it stays registered after a switch.
+    /// Tells the saved servers this device's token (docs/multi-server-push.md): notifications come from all of them,
+    /// each with its `sid`. A server on the Taskdesk network is told only while the app is on it (its node runs for
+    /// the current server only); it stays registered after a switch.
     func send(force: Bool = false) async {
         guard token != nil else { return }
         let current = Servers.currentId
         await withTaskGroup(of: Void.self) { g in
             for s in Servers.all {
-                guard let p = Pairing.load(id: s.id), !p.isDemo, p.mesh == nil || s.id == current else { continue }
+                guard s.id == current, let p = Pairing.load(id: s.id), !p.isDemo else { continue }
                 g.addTask { await self.send(to: p, current: s.id == current, force: force) }
             }
         }

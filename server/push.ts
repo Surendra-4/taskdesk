@@ -241,18 +241,19 @@ export async function registerPhone(input: Parameters<typeof registerDevice>[0] 
 
 /** A notification can reach this phone from here. */
 export function canDeliver(d: Device): boolean {
-  if (d.relay) return !!keyOf(d.key);
+  if (d.relay) return !!relayUrl() && !!keyOf(d.key);
   return d.platform === 'fcm' ? fcm() !== null : config() !== null;
 }
 
-/** The phone was unpaired (or Apple says the token is gone). A relay phone is signed off there too. */
+/** The phone was unpaired (or Apple says the token is gone). A relay phone is signed off there too, while the relay is
+ *  on (TASKDESK_PUSH_RELAY=off or 0: no request to it). */
 export function removeDevice(token: string) {
   const list = loadDevices();
   const hash = tokenHash(token);
   const gone = list.filter((d) => d.token === token || d.token === token.toLowerCase() || d.token === hash);
   if (!gone.length) return;
   saveDevices(list.filter((d) => !gone.includes(d)));
-  for (const d of gone) if (d.relay) void relayUnregister(d.relay.url, d.relay);
+  if (relayUrl()) for (const d of gone) if (d.relay) void relayUnregister(d.relay.url, d.relay);
 }
 
 /** The phones of the person a task belongs to. Single-user: every phone. */
@@ -331,9 +332,10 @@ export function cardOf(task: Pick<Task, 'pending' | 'asking'>, events: ReturnTyp
   if (open?.kind === 'ask' && (task.pending === 'ask' || task.asking)) {
     const first = open.options.find((o) => o.kind !== 'remind');
     // A card that asks for a written answer gets no one-tap answer: its options are only suggestions.
+    // Nor a card with several questions: one tap would answer only the first.
     // Nor a merge, split or Mac proposal: Taskdesk's own question, never answered blind from the lock screen.
     // Nor an approval card: only the passkey on its page answers it.
-    return first && !open.input && !open.proposal && !open.approval ? { kind: 'ask', askId: open.id, answer: first.reply ?? first.label, answerLabel: first.label } : { kind: 'ask', askId: open.id };
+    return first && !open.input && !open.more?.length && !open.proposal && !open.approval ? { kind: 'ask', askId: open.id, answer: first.reply ?? first.label, answerLabel: first.label } : { kind: 'ask', askId: open.id };
   }
   return task.pending === 'done' ? { kind: 'done' } : null;
 }
@@ -390,7 +392,7 @@ function fcm(): FcmConfig | null {
 }
 
 /** Some transport is set up (an iPhone build needs APNs or the relay, an Android build FCM). */
-export const pushConfigured = () => config() !== null || fcm() !== null || loadDevices().some((d) => d.relay);
+export const pushConfigured = () => config() !== null || fcm() !== null || (!!relayUrl() && loadDevices().some((d) => d.relay));
 
 function readOrNull(file: string): string | null {
   try {
@@ -472,7 +474,9 @@ async function sendTo(d: Device, payload: object, collapseId: string, type: 'ale
   // A phone that sums its servers' badges gets the count inside the payload (forDevice).
   ({ payload, type } = forDevice(d, payload as Payload, type));
   collapseId = groupId(d.sid, collapseId);
-  if (d.relay) return sendViaRelay(d, d.relay, payload, collapseId, type);
+  // The relay turned off here (TASKDESK_PUSH_RELAY=off or 0) after this phone signed up there: nothing goes that way
+  // (its sign-up stays for when the relay is on again).
+  if (d.relay) return relayUrl() ? sendViaRelay(d, d.relay, payload, collapseId, type) : false;
   if (d.platform === 'fcm') {
     const f = fcm();
     if (!f) return false;
@@ -727,7 +731,8 @@ export function startPush() {
   }
   if (!fcm() && relayUrl()) console.log(`[push] no Firebase key: the public Android app gets its notifications through the push relay (${relayUrl()}), end to end encrypted.`);
   const views = new Map<string, View>();
-  for (const t of listTasks()) views.set(t.id, viewOf(t));
+  // Time 0: a reminder that came due while the service was off still counts as waiting, so it notifies when it fires.
+  for (const t of listTasks()) views.set(t.id, viewOf(t, 0));
   const due = new Map<string, NodeJS.Timeout>();
   const gone = new Map<string, NodeJS.Timeout>();
   onMintEvent((g, change) => {

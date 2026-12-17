@@ -4,8 +4,9 @@
 // passkeys, the kit). This computer's device key for the person's vaults is here too (devicekey.cjs, `onDevice`: the
 // Mac's logins messages and the phone pairing). The protocol is the same as the Mac's:
 //
-//   - the app opens a WebSocket to <server>/macchannel (through `tailscale serve`; the server checks the device with
-//     `tailscale whois`) and says hello: platform, host name, home folder, what it can do (caps), memory and disk;
+//   - the app opens a WebSocket to <server>/macchannel (over the Taskdesk network, through the app's proxy; the server
+//     knows the device by its node there) and says hello: platform, host name, home folder, what it can do (caps),
+//     memory and disk;
 //   - a new computer waits ("pending") until the person trusts it in Settings › Your computer (⇧D), then "ready";
 //   - jobs: `run` (a command in the person's shell: PowerShell on Windows, the login shell elsewhere), `action`
 //     (file.read / file.write; the kit's named actions need the Mac), and on Linux `spawn` (whole task sessions and
@@ -40,6 +41,16 @@ const KEEP_MS = 30 * 60_000;
 const GRANT_MS = 8 * 60 * 60_000;
 /** A local question nobody answers ends as "not allowed" after this long. */
 const ASK_MS = 3 * 60_000;
+/** How long a tool process (Cua Driver MCP) keeps the computer awake after its last request or reply. */
+const TOOL_LEASE_MS = 60_000;
+
+/** A process the server starts as a tool (MCP server), not as a session or command (mirrors server/awakelease.ts). */
+function isToolSpawn(m) {
+  if (m?.kind === 'tool') return true;
+  if (m?.kind !== undefined) return false;
+  const a0 = Array.isArray(m?.argv) ? m.argv[0] : null;
+  return a0 === 'cua-driver';
+}
 
 /** 'mac' | 'windows' | 'linux' for a Node platform. */
 function platformName(p = process.platform) {
@@ -81,26 +92,33 @@ function shellFor(platform, command, env = process.env, exists = fs.existsSync) 
 function expandPath(p, home = os.homedir(), platform = platformName()) {
   const lib = platform === 'windows' ? path.win32 : path.posix;
   const s = String(p);
+  if (s.includes('\0')) throw new Error('Invalid path.');
   const full = s === '~' ? home : /^~[\\/]/.test(s) && (platform === 'windows' || s[1] === '/') ? lib.join(home, s.slice(2)) : s;
   if (!lib.isAbsolute(full) || (platform === 'windows' && !/^([a-zA-Z]:[\\/]|\\\\)/.test(full))) throw new Error('Use an absolute path (or ~/…).');
   return lib.resolve(full);
 }
 
+/** Resolves symlinks on the deepest existing ancestor so non-existent leaf paths still resolve symlinked parents. */
+function realPath(p, platform = platformName()) {
+  const lib = platform === 'windows' ? path.win32 : path.posix;
+  let cur = lib.resolve(p);
+  const tail = [];
+  while (true) {
+    try {
+      const resolved = fs.realpathSync.native(cur);
+      return tail.length ? lib.join(resolved, ...tail.reverse()) : resolved;
+    } catch {
+      const parent = lib.dirname(cur);
+      if (parent === cur) return lib.resolve(p);
+      tail.push(lib.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
 /** The same file (links resolved, also for a file not there yet); case-insensitive on Windows and the Mac. */
 function samePath(a, b, platform = platformName()) {
-  const real = (p) => {
-    const abs = path.resolve(p);
-    try {
-      return fs.realpathSync.native(abs);
-    } catch {
-      try {
-        return path.join(fs.realpathSync.native(path.dirname(abs)), path.basename(abs));
-      } catch {
-        return abs;
-      }
-    }
-  };
-  const x = real(a), y = real(b);
+  const x = realPath(a, platform), y = realPath(b, platform);
   return platform === 'linux' ? x === y : x.toLowerCase() === y.toLowerCase();
 }
 
@@ -108,10 +126,12 @@ function samePath(a, b, platform = platformName()) {
 function insideAny(file, dirs, platform = platformName()) {
   const lib = platform === 'windows' ? path.win32 : path.posix;
   const norm = (p) => (platform === 'linux' ? p : p.toLowerCase());
+  const resolvedFile = realPath(file, platform);
   return dirs.some((d) => {
-    if (samePath(file, d, platform)) return true;
-    const rel = lib.relative(norm(lib.resolve(d)), norm(lib.resolve(file)));
-    return !!rel && !rel.startsWith('..') && !lib.isAbsolute(rel);
+    const resolvedDir = realPath(d, platform);
+    if ((platform === 'linux' ? resolvedFile === resolvedDir : resolvedFile.toLowerCase() === resolvedDir.toLowerCase())) return true;
+    const rel = lib.relative(norm(resolvedDir), norm(resolvedFile));
+    return !!rel && rel !== '..' && !rel.startsWith(`..${lib.sep}`) && !lib.isAbsolute(rel);
   });
 }
 
@@ -377,17 +397,53 @@ function killTree(p, signal = 'SIGTERM') {
  * The agent. `confirm({task, command, kind})` asks the person on this computer and resolves true (allowed for the
  * task) or false; `refused` are files file.read/file.write never touch (the app's own data).
  */
-function createAgent({ server, platform = platformName(), host = os.hostname(), version = '', home = os.homedir(), confirm = async () => false, refused = [], log = () => {}, WebSocketImpl = globalThis.WebSocket, onStatus = () => {}, headers = () => ({}), cua = () => null, device = null, kitPath = [], channel = null, chromePort = () => 0, agents = createAgentsCheck({ home }), update = null } = {}) {
+function createAgent({ server, platform = platformName(), host = os.hostname(), version = '', home = os.homedir(), confirm = async () => false, refused = [], log = () => {}, WebSocketImpl = globalThis.WebSocket, onStatus = () => {}, onBusy = () => {}, toolLeaseMs = TOOL_LEASE_MS, headers = () => ({}), cua = () => null, device = null, kitPath = [], channel = null, chromePort = () => 0, agents = createAgentsCheck({ home }), update = null } = {}) {
   const AGENT = randomUUID();
   const status = { state: 'off', server: server || null, error: null, since: null, runs: 0 };
   const jobs = new Map();
   const procs = new Map();
+  const toolLeases = new Map(); // proc id → timeout handle
   const grants = new Map(); // task id → until
   const asking = new Map(); // task id → Promise<boolean>
   let ws = null;
   let stopped = true;
   let retry = 2_000;
   let timer = null;
+  let lastBusy = false;
+
+  const isBusy = () => {
+    for (const j of jobs.values()) if (j.state === 'running') return true;
+    for (const e of procs.values()) if (!e.isTool) return true;
+    return toolLeases.size > 0;
+  };
+  const reportBusy = () => {
+    const next = isBusy();
+    if (next === lastBusy) return;
+    lastBusy = next;
+    onBusy(next);
+  };
+  const touchTool = (id) => {
+    const prev = toolLeases.get(id);
+    if (prev) clearTimeout(prev);
+    const t = setTimeout(() => {
+      toolLeases.delete(id);
+      reportBusy();
+    }, toolLeaseMs);
+    t.unref?.();
+    toolLeases.set(id, t);
+    reportBusy();
+  };
+  const dropTool = (id) => {
+    const prev = toolLeases.get(id);
+    if (!prev) return;
+    clearTimeout(prev);
+    toolLeases.delete(id);
+    reportBusy();
+  };
+  const clearAllTools = () => {
+    for (const t of toolLeases.values()) clearTimeout(t);
+    toolLeases.clear();
+  };
 
   const setState = (s) => {
     status.state = s;
@@ -442,10 +498,12 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
     }
     jobs.set(id, { state: 'running' });
     status.runs++;
+    reportBusy();
     void (async () => {
       const ok = await allowedHere(m);
       const r = ok.ok ? await execute(m) : { exitCode: null, output: '', ms: 0, error: ok.error };
       jobs.set(id, { state: 'done', result: r, at: Date.now() });
+      reportBusy();
       log(`${m.t} ${ok.ok ? `exit ${r.exitCode}` : 'not allowed here'}`);
       sendNow({ t: 'result', id, ...r });
     })();
@@ -580,12 +638,16 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
       if (!script && !argv.length) return send({ t: 'exit', id, code: null, error: 'nothing to run' });
       // Held until the local OK: stdin from the server waits in the meantime.
       const held = [];
-      const entry = { p: null, held, ended: false };
+      const isTool = !!tool || isToolSpawn(m);
+      const entry = { p: null, held, ended: false, isTool };
       procs.set(id, entry);
+      if (!isTool) reportBusy();
       void allowedHere(m).then((ok) => {
         if (entry.ended) return;
         if (!ok.ok) {
           procs.delete(id);
+          dropTool(id);
+          reportBusy();
           return send({ t: 'exit', id, code: null, error: ok.error });
         }
         const env = baseEnv(home, kitPath);
@@ -601,11 +663,20 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
             : spawn(shell, args, { cwd: cwdOf(m.cwd), env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
         } catch (e) {
           procs.delete(id);
+          dropTool(id);
+          reportBusy();
           return send({ t: 'exit', id, code: null, error: e.message });
         }
         entry.p = p;
-        p.stdout.on('data', (d) => send({ t: 'out', id, d: d.toString('base64') }));
-        p.stderr.on('data', (d) => send({ t: 'err', id, d: d.toString('base64') }));
+        if (isTool) touchTool(id);
+        p.stdout.on('data', (d) => {
+          if (isTool) touchTool(id);
+          send({ t: 'out', id, d: d.toString('base64') });
+        });
+        p.stderr.on('data', (d) => {
+          if (isTool) touchTool(id);
+          send({ t: 'err', id, d: d.toString('base64') });
+        });
         p.stdin.on('error', () => {});
         for (const h of held) h();
         held.length = 0;
@@ -613,6 +684,8 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
         p.on('error', (e) => (failed = e.message));
         p.on('close', (code, signal) => {
           procs.delete(id);
+          dropTool(id);
+          reportBusy();
           send({ t: 'exit', id, code, signal, ...(failed ? { error: failed } : {}) });
         });
       });
@@ -621,19 +694,24 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
     const e = procs.get(id);
     if (!e) return;
     const act = () => {
-      if (m.t === 'stdin' && typeof m.d === 'string') e.p.stdin.write(Buffer.from(m.d, 'base64'));
-      else if (m.t === 'stdin-end') e.p.stdin.end();
+      if (m.t === 'stdin' && typeof m.d === 'string') {
+        if (e.isTool) touchTool(id);
+        e.p.stdin.write(Buffer.from(m.d, 'base64'));
+      } else if (m.t === 'stdin-end') e.p.stdin.end();
       else if (m.t === 'kill') killTree(e.p, m.signal === 'SIGKILL' || m.signal === 'SIGINT' ? m.signal : 'SIGTERM');
     };
     if (e.p) act();
     else if (m.t === 'kill') {
       e.ended = true;
       procs.delete(id);
+      dropTool(id);
+      reportBusy();
       send({ t: 'exit', id, code: null, signal: 'SIGTERM' });
     } else e.held.push(act);
   }
 
   function endProcs() {
+    clearAllTools();
     for (const [id, e] of procs) {
       if (!e.p) {
         e.ended = true;
@@ -643,6 +721,7 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
       killTree(e.p, 'SIGTERM');
       setTimeout(() => killTree(e.p, 'SIGKILL'), 5_000).unref?.();
     }
+    reportBusy();
   }
 
   const statsOf = () => {
@@ -698,7 +777,11 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
       // The caps go along: Cua Driver may come (or go) while the app runs.
       stats = setInterval(() => send(statsOf()), 60_000);
       beat = setInterval(() => {
-        if (Date.now() - heard > 60_000) sock.close();
+        if (Date.now() - heard <= 60_000) return;
+        // With nobody behind the connection the answer to a close, and so its event, never comes: go on without it.
+        sock.removeEventListener('close', gone);
+        sock.close();
+        gone();
       }, 30_000);
     });
     sock.addEventListener('message', (ev) => {
@@ -739,7 +822,7 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
     sock.addEventListener('error', (e) => {
       status.error ??= e?.message || 'connection failed';
     });
-    sock.addEventListener('close', (ev) => {
+    const gone = (ev) => {
       clearInterval(stats);
       clearInterval(beat);
       endProcs();
@@ -749,7 +832,8 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
       if (ev?.code === 4403) status.error = 'The server did not allow this computer.';
       setState(stopped ? 'off' : 'offline');
       if (!stopped) scheduleRetry();
-    });
+    };
+    sock.addEventListener('close', gone);
   }
 
   function scheduleRetry() {
@@ -775,6 +859,11 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
     stop() {
       stopped = true;
       clearTimeout(timer);
+      endProcs();
+      if (lastBusy) {
+        lastBusy = false;
+        onBusy(false);
+      }
       try {
         ws?.close();
       } catch {
@@ -858,4 +947,4 @@ function confirmText({ task, command, kind, purpose }) {
   };
 }
 
-module.exports = { updateResult, updateFields, baseEnv, claudeOfConfig, claudeHere, commandPreview, PURPOSES, platformName, channelUrl, onPath, shellFor, expandPath, samePath, insideAny, machine, capsFor, helloOf, channelAnswer, toolSpawn, checkFileAction, jobText, taskOf, openFolder, openChromeStore, createAgent, shouldRun, confirmText, GRANT_MS, ASK_MS };
+module.exports = { updateResult, updateFields, baseEnv, claudeOfConfig, claudeHere, commandPreview, PURPOSES, platformName, channelUrl, onPath, shellFor, expandPath, samePath, insideAny, machine, capsFor, helloOf, channelAnswer, toolSpawn, isToolSpawn, checkFileAction, jobText, taskOf, openFolder, openChromeStore, createAgent, shouldRun, confirmText, GRANT_MS, ASK_MS, TOOL_LEASE_MS };

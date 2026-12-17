@@ -9,8 +9,8 @@
 // - HTTP connectors with a key (Linear, GitHub) are passed through with their headers filled in here.
 // - HTTP connectors with an OAuth login are passed through with this server's login (gateway-logins.json, 600).
 //   Only the gateway refreshes those tokens, so no other machine ever holds a refresh token that could go stale.
-// It listens on 127.0.0.1 and the Tailscale address only, never on a public interface (on the Taskdesk network the
-// computer reaches it through Taskdesk, server/gatewayroute.ts). Zero dependencies.
+// It listens on 127.0.0.1 only, never on another interface: a computer reaches it over the Taskdesk network through
+// Taskdesk (server/gatewayroute.ts). Zero dependencies.
 import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -64,12 +64,14 @@ const CALL_MS = 15 * 60_000
 export function storeAt(dir, name) {
   if (!validPerson(name) || !fs.existsSync(path.join(dir, 'secrets.json'))) return null
   const logins = path.join(dir, 'gateway-logins.json')
+  const own = path.resolve(dir) === path.resolve(CONFIG_DIR)
   return {
     name,
     dir,
     connectors: () => readJson(path.join(dir, 'connectors.json'), { connectors: {} }).connectors ?? {},
     // GITHUB_APP_TOKEN: the person's GitHub App token (lib/github.mjs), read fresh each call.
-    secret: n => (n === APP_TOKEN_KEY ? appTokenAt(dir) : (readJson(path.join(dir, 'secrets.json'), {})['taskdesk']?.[n] ?? null)),
+    // The gateway's own folder goes through getSecret (the person's vault when linked); other folders (tests) read their file.
+    secret: n => (n === APP_TOKEN_KEY ? appTokenAt(dir) : own ? getSecret(n) : (readJson(path.join(dir, 'secrets.json'), {})['taskdesk']?.[n] ?? null)),
     logins: () => readJson(logins, {}),
     saveLogin(n, entry) {
       const all = readJson(logins, {})
@@ -87,14 +89,18 @@ export function saveLogin(name, entry) {
   writeJson(LOGINS, all)
 }
 
-/** The Tailscale addresses to listen on besides loopback: IPv4 in 100.64/10 only, nothing else. */
-export function tailnetAddresses(ifaces = os.networkInterfaces()) {
-  const out = []
-  for (const list of Object.values(ifaces))
-    for (const a of list ?? []) {
-      if (a.family === 'IPv4' && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address)) out.push(a.address)
-    }
-  return out
+/** Which keys a local connector would start with now (a hash, in memory only), or null when one cannot be read: Taskdesk
+ *  may be restarting, and the running server has its key. */
+function keyStamp(store, c) {
+  const h = crypto.createHash('sha256')
+  const own = path.resolve(store.dir) === path.resolve(CONFIG_DIR)
+  for (const n of secretsOf(c)) {
+    // The gateway's own folder keeps its keys in the person's vault; GITHUB_APP_TOKEN and other folders go through store.secret.
+    const v = own && n !== APP_TOKEN_KEY ? getSecret(n) : store.secret(n)
+    if (v === null) return null
+    h.update(JSON.stringify([n, v]))
+  }
+  return h.digest('hex')
 }
 
 const isOAuth = c => (c.type === 'http' || c.type === 'sse') && !secretsOf(c).length
@@ -357,7 +363,7 @@ export async function startLogin(name, { redirect = LOCAL_REDIRECT, clientId: ho
   }
   if (!clientId) {
     // CIMD (OAuth Client ID Metadata Documents, MCP's recommended way): the client id is the https address of a JSON
-    // document that names the redirect. The service fetches it, so it must be public: a tailnet name is not.
+    // document that names the redirect. The service fetches it, so it must be public: this server's name is not.
     if (!m.registration_endpoint && m.client_id_metadata_document_supported === true)
       throw new Error(`${name}: the service takes a client metadata document (CIMD) instead of a registration: publish one that names ${redirect} at a public https address, then add the connector with --client-id <that address> (docs/connectors.md#client-metadata-document)`)
     if (!m.registration_endpoint) throw new Error(`${name}: the service does not let apps register; no login possible this way`)
@@ -939,10 +945,12 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
       // it (it may hold the token in memory); a new sign-in starts a fresh one too.
       const g = signinState(name, c, { dir: store.dir })
       const key = `${JSON.stringify(c)}${g ? `|${g.signedIn}` : ''}`
-      if (locals.get(id)?.key !== key) {
-        locals.get(id)?.l.stop()
+      const keys = keyStamp(store, c)
+      const had = locals.get(id)
+      if (had?.key !== key || (keys !== null && had.keys !== keys)) {
+        had?.l.stop()
         // `taskdesk run` with this person's folder: their connectors.json and keys, nobody else's.
-        locals.set(id, { key, l: new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir }, idleMs) })
+        locals.set(id, { key, keys, l: new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir }, idleMs) })
       }
       if (keep) {
         let one = null
@@ -959,7 +967,7 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
     }
     return passThrough(store, name, c, req, res, body, f, keep)
   }
-  const list = hosts ?? ['127.0.0.1', ...tailnetAddresses()]
+  const list = hosts ?? ['127.0.0.1']
   const servers = list.map(h =>
     http
       .createServer((req, res) =>
@@ -981,20 +989,8 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
   }
 }
 
-/** Whether this machine has Tailscale at all (its command in a system folder). A server only on the Taskdesk network
- * has none: its people reach the gateway through Taskdesk (server/gatewayroute.ts), on loopback. */
-export function hasTailscale(exists = fs.existsSync) {
-  return ['/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale'].some(f => exists(f))
-}
-
-/** For the systemd unit: waits for the Tailscale address (tailscaled may come up later), then serves. Without Tailscale
- * (a server only on the Taskdesk network) at once on loopback. */
-export async function serveWhenReady({ port = gatewayPort(), tailscale = hasTailscale() } = {}) {
-  if (tailscale) {
-    if (!tailnetAddresses().length) console.error('gateway: waiting up to 5 minutes for a Tailscale address')
-    for (let i = 0; !tailnetAddresses().length && i < 60; i++) await new Promise(r => setTimeout(r, 5000))
-    if (!tailnetAddresses().length) console.error('gateway: no Tailscale address; serving on 127.0.0.1 only')
-  }
+/** For the systemd unit: serves this person's gateway on loopback at once. */
+export async function serveWhenReady({ port = gatewayPort() } = {}) {
   const me = ownPerson()
   if (!me) throw new Error(`gateway: no person in ${GATEWAY_FILE} (export-to --user td-<person> writes it)`)
   const g = serve({ port, single: { name: me, dir: CONFIG_DIR } })

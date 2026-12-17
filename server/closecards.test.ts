@@ -71,14 +71,14 @@ test('report_done closes the cards that are still open and says so', async () =>
   assert.equal(store.getTask(t.id)?.pending, 'done');
 });
 
-test('ask_user: a new card replaces the earlier open card (only one card is open)', async () => {
+test('ask_user: a new card replaces the earlier open card and keeps the replaced card folded in the chat', async () => {
   const t = newTask();
   const a = ask(t.id, 'Which region?');
   const { tool } = tools(t.id);
   const r = await tool('ask_user').handler({ question: 'Which region and which owner?' });
   assert.match(r.content[0].text, /replaced your earlier open card:\n- Which region\?/);
   assert.equal(card(t.id, a.id).closed, 'Replaced by a newer card.');
-  assert.equal(card(t.id, a.id).hidden, 'replaced', 'replaced in its own turn: it leaves the chat');
+  assert.equal(card(t.id, a.id).hidden, undefined, 'replaced cards stay folded in the chat instead of disappearing');
   const open = openAsks(t.id);
   assert.deepEqual(open.map((x) => x.question), ['Which region and which owner?']);
   const again = await tool('ask_user').handler({ question: 'Only the owner?' });

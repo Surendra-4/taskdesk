@@ -15,6 +15,7 @@ const pwm = await import('./pwmanagers.ts');
 const bw = await import('./bitwarden.ts');
 const kpx = await import('./keepassxc.ts');
 const sl = await import('./sitelogins.ts');
+const pw = await import('./pwstore.ts');
 const sealed = await import('./sealed.ts');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-pwm-run-'));
@@ -138,6 +139,53 @@ test('Bitwarden: a read signs in, unlocks and wipes its folder; secrets only in 
     for (const c of calls) for (const k of c.env) assert.ok(['PATH', 'HOME', 'BITWARDENCLI_APPDATA_DIR', 'BW_NOINTERACTION', 'BW_CLIENTID', 'BW_CLIENTSECRET', 'TD_BW_PASSWORD', 'BW_SESSION', 'NODE_EXTRA_CA_CERTS'].includes(k) || /^(LC_|LANG|PWD|SHLVL|_)/.test(k), k);
   } finally {
     delete process.env.TASKDESK_BW_BIN;
+  }
+});
+
+test('Bitwarden: a vault is copied in with one sign-in, because servers refuse the 11th in a minute', async () => {
+  const { bin, log } = fakeBw();
+  fs.rmSync(log, { force: true });
+  process.env.TASKDESK_BW_BIN = bin;
+  try {
+    sl.putVault('copy', { name: '*', account: 'vault.example.com', tier: 'free', manager: 'bitwarden', token: bwToken() });
+    const to = pw.createVault('copy', { name: 'Copied', level: 'free' });
+    assert.deepEqual(await pw.copyConnected('copy', sl.vaultsOf('copy')[0].slug, to.slug, false), { added: 3, updated: 0, failed: 0 });
+    const github = pw.itemsOf('copy', to.slug).find((i) => i.title === 'GitHub')!;
+    assert.deepEqual(pw.revealItem('copy', to.slug, github.id), { username: 'bot@example.com', password: PASSWORD, otp: 'JBSWY3DPEHPK3PXP' });
+    assert.equal(fs.readFileSync(log, 'utf8').match(/"login"/g)?.length, 1);
+  } finally {
+    delete process.env.TASKDESK_BW_BIN;
+  }
+});
+
+test('copy: a vault renamed in 1Password is read by its new name through getItems too (byName)', async () => {
+  const op = path.join(tmp, 'op');
+  fs.writeFileSync(op, `#!${process.execPath}\nprocess.stdout.write(JSON.stringify([{ name: 'New' }]));\n`, { mode: 0o755 });
+  const reads: string[] = [];
+  const fake: import('./pwmanagers.ts').Manager = {
+    id: 'onepassword',
+    label: '1Password',
+    listItems: async () => [],
+    getItem: async () => ({ meta: null, secrets: {} }),
+    getItems: async (_t, scope) => {
+      reads.push(scope);
+      if (scope !== 'New') throw new Error(`"${scope}" isn't a vault`);
+      return [{ meta: { id: U(1), title: 'GitHub', hosts: ['github.com'] }, secrets: { username: 'bot@example.com', password: PASSWORD } }];
+    },
+    listCards: async () => [],
+    getCard: async () => ({ meta: null, secrets: null }),
+  };
+  pwm._setManager('onepassword', fake);
+  process.env.TASKDESK_OP_BIN = op;
+  try {
+    const src = sl.putVault('renamed', { name: 'Old', account: 'my.1password.com', tier: 'free', token: `ops_${'A'.repeat(60)}` });
+    const to = pw.createVault('renamed', { name: 'Copied', level: 'free' });
+    assert.deepEqual(await pw.copyConnected('renamed', src.slug, to.slug, false), { added: 1, updated: 0, failed: 0 });
+    assert.deepEqual(reads, ['Old', 'New']);
+    assert.equal(sl.vaultsOf('renamed').find((x) => x.slug === src.slug)?.name, 'New');
+  } finally {
+    pwm._setManager('onepassword', null);
+    delete process.env.TASKDESK_OP_BIN;
   }
 });
 

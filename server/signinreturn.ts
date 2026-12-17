@@ -1,6 +1,6 @@
 // The server's own sign-in address: where a connector's OAuth sign-in (and a Google account's "Sign in again", and
-// OpenRouter's browser sign-in) comes back to, from every device, without the Tailscale app or the Taskdesk network on
-// that device. A small public HTTPS listener on the Taskdesk network's public name (TASKDESK_MESH_CONTROL, the name
+// OpenRouter's browser sign-in) comes back to, from every device, without the Taskdesk network on that
+// device. A small public HTTPS listener on the Taskdesk network's public name (TASKDESK_MESH_CONTROL, the name
 // Headscale has a Let's Encrypt certificate for), on its own port (TASKDESK_SIGNIN_PORT, 8444 by default; 8443 is
 // published pages'), bound like Headscale to the public address (TASKDESK_SIGNIN_ADDR). scripts/server/mesh.sh sets it
 // up: the port in ufw, the env, and a root unit that copies Headscale's certificate for that name to

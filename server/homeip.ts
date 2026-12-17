@@ -1,6 +1,6 @@
-// The home IP: a residential or ISP proxy (IPRoyal recommended) as the server browser's "careful" exit, so the sites of
-// hardsites.ts see a home internet address instead of a datacenter, and agents act at a person's pace there
-// (careful.ts). An admin sets it up in the app (Settings › Agent browser › Home IP): paste the proxy's address with its
+// The residential IP: a residential or ISP proxy (IPRoyal recommended) as the server browser's "careful" exit, so the sites of
+// hardsites.ts see a residential internet address instead of a datacenter, and agents act at a person's pace there
+// (careful.ts). An admin sets it up in the app (Settings › Agent browser › Residential IP): paste the proxy's address with its
 // login, Taskdesk checks it and puts our whole recommended list on it; each site can be taken off again, or every site
 // sent through it ("Every site"). The login lives only in `<data>/browser/home-ip.json` (service only, 600) and in the
 // local proxy (browserproxy.ts); nothing shows it again.
@@ -32,7 +32,7 @@ export function parseUpstream(input: string): string | null {
 const shownHost = (up: string) => up.replace(/^[a-z0-9]+:\/\//i, '').replace(/^[^@]*@/, '');
 
 export type HomeIpStatus = {
-  /** a home IP exists (then Taskdesk never warns about the hard sites) */
+  /** a residential IP exists (then Taskdesk never warns about the hard sites) */
   set: boolean;
   /** app: set up here; server: the server's own settings (an admin's env file, Taskdesk Cloud) */
   source: 'app' | 'server' | null;
@@ -64,8 +64,8 @@ export function homeIpStatus(canEdit: boolean, env: NodeJS.ProcessEnv = process.
 }
 
 /**
- * Puts the recommended sites on the home IP once per list version: every site not taken off by the admin and not
- * routed elsewhere already. Returns the sites it added (none when no home IP exists).
+ * Puts the recommended sites on the residential IP once per list version: every site not taken off by the admin and not
+ * routed elsewhere already. Returns the sites it added (none when no residential IP exists).
  */
 export function seedHomeIp(env: NodeJS.ProcessEnv = process.env): string[] {
   if (!homeIpSet(env)) return [];
@@ -83,7 +83,7 @@ export function seedHomeIp(env: NodeJS.ProcessEnv = process.env): string[] {
   return added;
 }
 
-/** A site on the list moved by hand: taken off the home IP, it stays off when the list is put on again. */
+/** A site on the list moved by hand: taken off the residential IP, it stays off when the list is put on again. */
 export function noteRouteChoice(site: string, exit: string | null, env: NodeJS.ProcessEnv = process.env) {
   const s = normalSite(site);
   if (!s || !recommendedSites().includes(s)) return;
@@ -95,9 +95,9 @@ export function noteRouteChoice(site: string, exit: string | null, env: NodeJS.P
   saveHomeIp({ ...file, off: [...off].sort() }, env);
 }
 
-/** Every site through the home IP, or only the sites on it. */
+/** Every site through the residential IP, or only the sites on it. */
 export function setAlways(on: boolean, env: NodeJS.ProcessEnv = process.env) {
-  if (on && !homeIpSet(env)) throw new Error('Set up a home IP first.');
+  if (on && !homeIpSet(env)) throw new Error('Set up a residential IP first.');
   saveHomeIp({ ...loadHomeIp(env), always: on }, env);
 }
 
@@ -134,21 +134,21 @@ export async function testUpstream(upstream: string, timeoutMs = 15_000): Promis
   }
 }
 
-/** Saves the home IP set up in the app (after testUpstream) and puts the recommended list on it. */
+/** Saves the residential IP set up in the app (after testUpstream) and puts the recommended list on it. */
 export function saveUpstream(upstream: string, by: string | null, env: NodeJS.ProcessEnv = process.env): string[] {
   const file = loadHomeIp(env);
-  // A new home IP gets the recommended list again (minus what the admin took off before).
+  // A new residential IP gets the recommended list again (minus what the admin took off before).
   saveHomeIp({ ...file, upstream, setAt: new Date().toISOString(), setBy: by ?? undefined, seeded: 0 }, env);
   return seedHomeIp(env);
 }
 
-/** Removes the home IP set up in the app (the server's own settings stay). Sites on it go out the default way again. */
+/** Removes the residential IP set up in the app (the server's own settings stay). Sites on it go out the default way again. */
 export function removeUpstream(env: NodeJS.ProcessEnv = process.env) {
   const { upstream: _gone, setAt: _a, setBy: _b, ...rest } = loadHomeIp(env);
   saveHomeIp({ ...rest, always: false }, env);
 }
 
-/** The tasks whose card waits for a home IP (the person chose Set up a home IP, or a warning card is still open). */
+/** The tasks whose card waits for a residential IP (the person chose Set up a residential IP, or a warning card is still open). */
 export function waitingForHomeIp(): { task: string; event: string; kind: string; host: string; open: boolean }[] {
   const out: { task: string; event: string; kind: string; host: string; open: boolean }[] = [];
   for (const t of listTasks()) {
@@ -156,7 +156,7 @@ export function waitingForHomeIp(): { task: string; event: string; kind: string;
     for (const e of askEvents(t.id)) {
       if (e.kind !== 'ask') continue;
       const p = (e as { proposal?: { kind: string; host?: string; setup?: boolean; told?: boolean } }).proposal;
-      if (!p || (p.kind !== 'risky-login' && p.kind !== 'hard-site' && p.kind !== 'site-blocked') || p.told) continue;
+      if (!p || (p.kind !== 'risky-login' && p.kind !== 'hard-site' && p.kind !== 'site-blocked') || p.told || (p.kind === 'site-blocked' && !normalSite(p.host ?? ''))) continue;
       const open = !e.answered && !e.closed;
       if (p.setup || (open && p.kind === 'risky-login')) out.push({ task: t.id, event: e.id, kind: p.kind, host: p.host ?? '', open });
     }
@@ -164,12 +164,12 @@ export function waitingForHomeIp(): { task: string; event: string; kind: string;
   return out;
 }
 
-/** Marks those cards done (an open one closes: the home IP answers it) and returns them, for the agents' messages. */
+/** Marks those cards done (an open one closes: the residential IP answers it) and returns them, for the agents' messages. */
 export function markHomeIpReady(): ReturnType<typeof waitingForHomeIp> {
   const list = waitingForHomeIp();
   for (const w of list) {
     const e = askEvents(w.task).find((x) => x.id === w.event) as { proposal?: Record<string, unknown> } | undefined;
-    patchEvent(w.task, w.event, { ...(w.open ? { answered: true, closed: 'A home IP is set up now' } : {}), proposal: { ...(e?.proposal ?? {}), told: true } });
+    patchEvent(w.task, w.event, { ...(w.open ? { answered: true, closed: 'A residential IP is set up now' } : {}), proposal: { ...(e?.proposal ?? {}), told: true } });
   }
   return list;
 }

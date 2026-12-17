@@ -105,7 +105,8 @@ test('the wrapper copies exactly the auth files the agent table names, and no ot
   assert.ok(wrapper.includes('[^A-Za-z0-9._/-]'), 'auth_owned rejects a character outside a relative path');
 });
 
-test('auth_owned accepts only a regular file under the home, owned by that user', () => {
+// The wrapper runs only on a Linux server: it reads owners with GNU `stat -c`, which a Mac's BSD stat refuses.
+test('auth_owned accepts only a regular file under the home, owned by that user', { skip: process.platform !== 'linux' }, () => {
   const start = wrapper.indexOf('auth_owned() {');
   const end = wrapper.indexOf('valid_unit()', start);
   assert.ok(start > 0 && end > start);

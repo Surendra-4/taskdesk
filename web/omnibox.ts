@@ -123,11 +123,18 @@ export function inlineFor(top: HistEntry | undefined, q: string): string {
   return typed + addr.slice(typed.length);
 }
 
+/** A number or a version ("3.14", "1.2.3", "v2.0.1"): dotted, its last label digits only, and no IPv4 address. A site's
+ *  last label has a letter, so this is words to search for, not an address. */
+export function numberLike(q: string): boolean {
+  const host = q.trim().split(/[:/?#]/)[0];
+  return /^[\w-]+(\.[\w-]+)+$/.test(host) && /\.\d+$/.test(host) && !/^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+}
+
 /** Does the input look like an address (opens it) rather than words to search for? */
 export function looksLikeUrl(q: string): boolean {
   const s = q.trim();
-  if (!s || /\s/.test(s)) return false;
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^(localhost|\[::1\])(:\d+)?(\/|$)/i.test(s) || /^[\w-]+(\.[\w-]+)+(:\d+)?(\/|$|\?|#)/.test(s) || /^\d{1,3}(\.\d{1,3}){3}(:\d+)?/.test(s);
+  if (!s || /\s/.test(s) || numberLike(s)) return false;
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^(localhost|\[::1\])(:\d+)?(\/|$|\?|#)/i.test(s) || /^[\w-]+(\.[\w-]+)+(:\d+)?(\/|$|\?|#)/.test(s) || /^\d{1,3}(\.\d{1,3}){3}(:\d+)?/.test(s);
 }
 
 /**
@@ -157,11 +164,13 @@ export function searchUrl(q: string): string {
   return `https://www.google.com/search?q=${encodeURIComponent(q.trim())}`;
 }
 
-/** What ↵ in the local browser's address bar opens, like a browser's: an address as it is (http for localhost and IPs,
- *  else https), anything else as a Google search. */
+/** What ↵ in the local browser's address bar opens, like a browser's: an address as it is (http for localhost, its
+ *  subdomains (app.localhost, which browsers send to this computer too) and IPs, else https), anything else as a
+ *  Google search. The whole host decides: localhost.run or localhosting.com is a site like any other. */
 export function addressOrSearch(q: string): string {
   const s = q.trim();
   if (!looksLikeUrl(s)) return searchUrl(s);
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return s;
-  return /^(localhost|127\.|\[::1\]|\d{1,3}(\.\d{1,3}){3})/i.test(s) ? `http://${s}` : `https://${s}`;
+  const host = /^(\[[^\]]*\]|[^:/?#]*)/.exec(s)?.[1] ?? '';
+  return /^(?:(?:[\w-]+\.)*localhost|\[::1\]|\d{1,3}(?:\.\d{1,3}){3})$/i.test(host) ? `http://${s}` : `https://${s}`;
 }

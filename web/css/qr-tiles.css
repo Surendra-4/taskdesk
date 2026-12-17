@@ -1,5 +1,5 @@
 /* qr-tiles: loaded after styles.css (main.tsx imports every file in web/css).
-   The phone's QR codes side by side (web/GetPhoneApp.tsx): 1. get the app (TestFlight), 2. the code to scan in it.
+   The phone's QR codes side by side (web/GetPhoneApp.tsx): 1. get the app (App Store), 2. the code to scan in it.
    Side by side where there is room, one under the other on a narrow window. */
 .qr-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 28px; padding: 12px 8px 16px; }
 .qr-tile { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; width: 200px; text-align: center; }

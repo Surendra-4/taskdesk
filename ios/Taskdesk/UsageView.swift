@@ -64,7 +64,7 @@ struct AccountUsage: Codable, Identifiable {
         return "ok"
     }
     /// When the numbers were last checked; a single-user Mac (no `checkedAt`): when the usage was read.
-    var checked: Date? { (checkedAt ?? usage?.at).map { Date(timeIntervalSince1970: $0 / 1000) } }
+    var checked: Date? { (usage?.at ?? checkedAt).map { Date(timeIntervalSince1970: $0 / 1000) } }
 }
 
 /// One non-Claude provider with its usage windows and optional runtime limit (GET /api/providers).
@@ -373,9 +373,39 @@ struct AIModelsView: View {
 
     private var isAuto: Bool { use == nil || use?.provider == "auto" || use?.model == "auto" }
 
-    /// The ready subscriptions in the server's order (web/SubscriptionOrder.tsx `readySubscriptions`): Claude by its accounts.
+    /// Flat hybrid priority order (web/flatorder.ts): every usable Claude account (`claude:<id>`), every account of
+    /// multi-account providers (Codex, Antigravity), and every single provider in one flat list.
     private var readySubs: [String] {
-        subs.filter { id in id == "claude" ? !shown.isEmpty : (providers ?? []).contains { $0.id == id && $0.ready } }
+        var items: [(id: String, base: String)] = shown.map { ("claude:\($0.id)", "claude") }
+        for p in providers ?? [] where p.id != "claude" {
+            let base = (p.kind == "codex" || p.kind == "antigravity") ? p.kind : p.id
+            if let accts = p.accounts, accts.count > 1 {
+                for a in accts { items.append((a.id, base)) }
+            } else {
+                items.append((p.id, base))
+            }
+        }
+        let saved = (fallback?.order.isEmpty == false ? fallback?.order : nil) ?? subs
+        let byId = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let explicitBases = Set(saved.compactMap { id -> String? in
+            guard let it = byId[id], it.id != it.base else { return nil }
+            return it.base
+        })
+        var out: [String] = []
+        var seen = Set<String>()
+        func push(_ id: String) { if byId[id] != nil && seen.insert(id).inserted { out.append(id) } }
+        for raw in saved {
+            if let direct = byId[raw] {
+                push(direct.id)
+                if direct.id == direct.base && !explicitBases.contains(direct.base) {
+                    for sib in items where sib.base == direct.base { push(sib.id) }
+                }
+            } else if !explicitBases.contains(raw) {
+                for sib in items where sib.base == raw { push(sib.id) }
+            }
+        }
+        for it in items { push(it.id) }
+        return out
     }
 
     private var shown: [AccountUsage] {
@@ -1106,7 +1136,8 @@ struct AIModelsView: View {
                     Text("\(i + 1)").font(.caption.monospacedDigit()).foregroundStyle(Palette.inkFaint) // i18n-ignore
                     Text(subName(id)).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(1)
                     Spacer(minLength: 4)
-                    let ask = (switchModes[id] ?? "auto") == "ask"
+                    let base = id.hasPrefix("claude:") ? "claude" : (id.hasPrefix("codex-") ? "codex" : (id.hasPrefix("antigravity-") ? "antigravity" : id))
+                    let ask = (switchModes[id] ?? switchModes[base] ?? "auto") == "ask"
                     Button { Task { await setMode(id, ask ? "auto" : "ask") } } label: { Text(ask ? tr("Ask first") : tr("Auto")).font(.caption) }
                         .buttonStyle(.bordered).controlSize(.mini)
                         .accessibilityLabel(ask ? tr("Asks first before it is used. Click to let Taskdesk switch to it automatically.") : tr("Taskdesk switches to it automatically. Click to ask first instead."))
@@ -1134,7 +1165,20 @@ struct AIModelsView: View {
     }
 
     private func subName(_ id: String) -> String {
-        id == "claude" ? "Claude" : ((providers ?? []).first { $0.id == id }?.name ?? id) // i18n-ignore: a product name
+        if id.hasPrefix("claude:") {
+            let cid = String(id.dropFirst("claude:".count))
+            let a = shown.first { $0.id == cid }
+            return (a?.email.isEmpty == false ? a!.email : "Claude") // i18n-ignore: email or product name
+        }
+        if id == "claude" { return "Claude" } // i18n-ignore: a product name
+        for p in providers ?? [] {
+            let fallbackLabel = p.kind == "codex" ? "ChatGPT" : (p.kind == "antigravity" ? "Google Antigravity" : p.name)
+            if p.id == id { return (p.email?.isEmpty == false ? p.email! : fallbackLabel) }
+            if let a = p.accounts?.first(where: { $0.id == id }) {
+                return (a.email?.isEmpty == false ? a.email! : fallbackLabel)
+            }
+        }
+        return id
     }
 
     private func pickDefault(provider: String, model: String?) async {
@@ -1169,16 +1213,15 @@ struct AIModelsView: View {
         }
     }
 
-    /// Moves a subscription one up or down among the ready ones; the others keep their place after them (web `reorder`).
+    /// Moves one account or provider up or down in the flat hybrid priority list (web/ModelsPage.tsx `saveFlatOrder`).
     private func move(_ id: String, _ delta: Int) async {
-        var ready = readySubs
-        guard let i = ready.firstIndex(of: id), i + delta >= 0, i + delta < ready.count else { return }
-        ready.swapAt(i, i + delta)
-        let order = ready + subs.filter { !ready.contains($0) }
-        let was = subs
-        subs = order
+        var order = readySubs
+        guard let i = order.firstIndex(of: id), i + delta >= 0, i + delta < order.count else { return }
+        order.swapAt(i, i + delta)
+        let was = fallback
+        fallback = .init(by: fallback?.by ?? "order", order: order, modes: fallback?.modes)
         let ok = await saveFallback(["order": order])
-        if !ok { subs = was }
+        if !ok { fallback = was }
     }
 
     @discardableResult private func saveFallback(_ change: [String: Any]) async -> Bool {
@@ -1547,11 +1590,7 @@ private struct ProviderUsageCard: View {
                             Text(g.name).font(.caption.weight(.semibold)).foregroundStyle(Palette.ink)
                             Spacer(minLength: 4)
                             if g.limited {
-                                Text(tr("Limited")).font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 8).frame(minHeight: 20)
-                                    .background(Palette.dangerSoft, in: Capsule())
-                                    .foregroundStyle(Palette.danger)
-                                    .fixedSize()
+                                Badge(tr("Limited"), tone: .bad)
                             }
                         }
                         if g.limited, let until = g.limitedUntil {
@@ -1586,8 +1625,8 @@ private struct ProviderEmailFormView: View {
                 .padding(10).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
             HStack(spacing: 10) {
                 Spacer(minLength: 0)
-                Button(action: onCancel) { CardButtonLabel(text: tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
-                Button { onSave(email.trimmingCharacters(in: .whitespacesAndNewlines)) } label: { CardButtonLabel(text: tr("Save"), primary: true) }
+                Button(action: onCancel) { CapsuleLabel(tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
+                Button { onSave(email.trimmingCharacters(in: .whitespacesAndNewlines)) } label: { CapsuleLabel(tr("Save"), primary: true) }
                     .buttonStyle(PressableStyle())
             }
         }
@@ -1613,8 +1652,8 @@ private struct ProviderKeyFormView: View {
                 .padding(10).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
             HStack(spacing: 10) {
                 Spacer(minLength: 0)
-                Button(action: onCancel) { CardButtonLabel(text: tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
-                Button { onSave(value.trimmingCharacters(in: .whitespacesAndNewlines)) } label: { CardButtonLabel(text: tr("Save"), primary: true) }
+                Button(action: onCancel) { CapsuleLabel(tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
+                Button { onSave(value.trimmingCharacters(in: .whitespacesAndNewlines)) } label: { CapsuleLabel(tr("Save"), primary: true) }
                     .buttonStyle(PressableStyle()).disabled(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -1795,10 +1834,10 @@ private struct ProviderEditFormView: View {
             }
             HStack(spacing: 10) {
                 Spacer(minLength: 0)
-                Button(action: onCancel) { CardButtonLabel(text: tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
+                Button(action: onCancel) { CapsuleLabel(tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
                 Button {
                     onSave(ProviderMenu.editBody(baseUrl: baseUrl, key: key, keyless: keyless, models: selectedModels, provider: provider))
-                } label: { CardButtonLabel(text: tr("Save"), primary: true) }
+                } label: { CapsuleLabel(tr("Save"), primary: true) }
                     .buttonStyle(PressableStyle())
             }
         }
@@ -1839,11 +1878,7 @@ private struct ProviderStateBadge: View {
 
     private var plain: some View {
         let (text, bad): (String, Bool) = !ready ? (tr("Not ready"), true) : limited ? (tr("Limited"), true) : (tr("Ready"), false)
-        return Text(text).font(.caption.weight(.semibold))
-            .padding(.horizontal, 8).frame(minHeight: 20)
-            .background(bad ? Palette.dangerSoft : Palette.surfaceStrong, in: Capsule())
-            .foregroundStyle(bad ? Palette.danger : Palette.inkMuted)
-            .fixedSize()
+        return Badge(text, tone: bad ? .bad : .neutral)
     }
 }
 
@@ -1912,15 +1947,15 @@ private struct UsageCard: View {
                     UsageBar(label: tr("Week"), window: account.usage?.sevenDay)
                 }
             }
-            AccountFooter(tasks: account.tasks?.count ?? 0, usableAgain: state.usableAgain, checked: .some(account.checked))
+            AccountFooter(tasks: account.tasks?.count, usableAgain: state.usableAgain, checked: .some(account.checked))
             if onUse != nil || onRelogin != nil {
                 HStack(spacing: 10) {
                     if let onRelogin {
-                        Button(action: onRelogin) { CardButtonLabel(text: tr("Sign in again"), primary: onUse == nil) }
+                        Button(action: onRelogin) { CapsuleLabel(tr("Sign in again"), primary: onUse == nil) }
                             .buttonStyle(PressableStyle()).disabled(busy)
                     }
                     if let onUse {
-                        Button(action: onUse) { CardButtonLabel(text: busy ? tr("Switching…") : tr("Use this account"), primary: true) }
+                        Button(action: onUse) { CapsuleLabel(busy ? tr("Switching…") : tr("Use this account"), primary: true) }
                             .buttonStyle(PressableStyle()).disabled(busy)
                     }
                     Spacer(minLength: 0)
@@ -1935,7 +1970,7 @@ private struct UsageCard: View {
     }
 }
 
-/// The usage cap of a Claude account (the web's CapForm): up to how much of each window its tasks use; empty is no cap.
+/// The usage cap of a Claude account (the web's CapForm): up to how much of each window its tasks use; empty, 0 or 100 is no cap.
 private struct CapForm: View {
     let cap: AccountUsage.Cap?
     let onCancel: () -> Void
@@ -1960,11 +1995,11 @@ private struct CapForm: View {
             }
             HStack(spacing: 10) {
                 Spacer(minLength: 0)
-                Button(action: onCancel) { CardButtonLabel(text: tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
-                Button { onSave(AccountMenu.capValue(five), AccountMenu.capValue(week)) } label: { CardButtonLabel(text: tr("Save"), primary: true) }
+                Button(action: onCancel) { CapsuleLabel(tr("Cancel"), primary: false) }.buttonStyle(PressableStyle())
+                Button { onSave(AccountMenu.capValue(five), AccountMenu.capValue(week)) } label: { CapsuleLabel(tr("Save"), primary: true) }
                     .buttonStyle(PressableStyle()).disabled(invalid).opacity(invalid ? 0.5 : 1)
             }
-            Text(tr("Empty: no cap, up to the limit")).font(.caption).foregroundStyle(Palette.inkFaint)
+            Text(tr("Empty, 0 or 100: no cap, up to the limit")).font(.caption).foregroundStyle(Palette.inkFaint)
         }
         .onAppear {
             guard !started else { return }
@@ -2047,30 +2082,10 @@ private struct ShareChip: View {
     let on: Bool
     let action: () -> Void
     var body: some View {
-        Button(action: action) {
-            Text(text).font(.caption.weight(.medium)).lineLimit(1)
-                .padding(.horizontal, 10).frame(height: 26)
-                .foregroundStyle(on ? Palette.surface : Palette.inkMuted)
-                .background(on ? Palette.ink : Palette.surface, in: Capsule())
-                .overlay(Capsule().strokeBorder(on ? Palette.ink : Palette.line, lineWidth: 1))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(PressableStyle())
-        .accessibilityAddTraits(on ? .isSelected : [])
+        Chip(text, on: on, size: .sm, action: action)
     }
 }
 
-private struct CardButtonLabel: View {
-    let text: String
-    let primary: Bool
-    var body: some View {
-        Text(text).font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 14).frame(height: 34)
-            .background(primary ? Palette.ink : Color.clear, in: Capsule())
-            .overlay(Capsule().strokeBorder(primary ? Color.clear : Palette.line, lineWidth: 1))
-            .foregroundStyle(primary ? Palette.onInk : Palette.ink)
-    }
-}
 
 /// A task's limit row (pending "limit"): the accounts the person may use, to put one first ("Use this account"; the
 /// tasks that wait on a limit go on), and for a login Claude rejected "Sign in again" (Taskdesk's automatic re-login).
@@ -2127,7 +2142,7 @@ struct AccountSwitchView: View {
                     ForEach(options) { o in
                         let logo = ModelRows.logoKey(ModelRows.Provider(id: o.agent.id, name: o.agent.name, kind: o.agent.kind, ready: o.agent.ready, agent: o.agent.agent))
                         ProviderUsageCard(provider: o.account, below: AnyView(HStack {
-                            Button { useProvider(o.account) } label: { CardButtonLabel(text: busy == o.id ? tr("Switching…") : tr("Use this account"), primary: true) }
+                            Button { useProvider(o.account) } label: { CapsuleLabel(busy == o.id ? tr("Switching…") : tr("Use this account"), primary: true) }
                                 .buttonStyle(PressableStyle()).disabled(busy != nil)
                             Spacer(minLength: 0)
                         }), account: ProviderUsageCard.AccountRow(logo: logo, inUse: false, onPick: nil))
@@ -2214,11 +2229,7 @@ private struct RowBadgeView: View {
 
     var body: some View {
         if let b = state.badge(reset: { resetText($0) }) {
-            Text(b.text).font(.caption.weight(.semibold))
-                .padding(.horizontal, 8).frame(minHeight: 20)
-                .background(b.bad ? Palette.dangerSoft : (b.strong ? Palette.ink : Palette.surfaceStrong), in: Capsule())
-                .foregroundStyle(b.bad ? Palette.danger : (b.strong ? Palette.onInk : Palette.inkMuted))
-                .fixedSize()
+            Badge(b.text, tone: b.bad ? .bad : b.strong ? .now : .neutral)
         }
     }
 }

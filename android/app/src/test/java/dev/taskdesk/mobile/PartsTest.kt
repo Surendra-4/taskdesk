@@ -1,7 +1,9 @@
 package dev.taskdesk.mobile
 
 import dev.taskdesk.mobile.ui.ChipColors
+import dev.taskdesk.mobile.ui.CountSize
 import dev.taskdesk.mobile.ui.DotTone
+import dev.taskdesk.mobile.ui.IconSize
 import dev.taskdesk.mobile.ui.NoticeTone
 import dev.taskdesk.mobile.ui.PROGRESS_TRACK
 import dev.taskdesk.mobile.ui.PartSize
@@ -35,6 +37,19 @@ class PartsTest {
 
     private fun JsonObject.obj(k: String) = this[k]!!.jsonObject
     private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.contentOrNull
+
+    @Test
+    fun phoneChatIcon() {
+        assertEquals(spec.obj("iconSizes")["phoneChat"]!!.jsonPrimitive.double, IconSize.chat.value.toDouble(), 0.0)
+    }
+
+    @Test
+    fun count() {
+        val count = spec.obj("count")
+        assertEquals(count["compactHeight"]!!.jsonPrimitive.int, CountSize.compact.diameter)
+        assertEquals(count["height"]!!.jsonPrimitive.int, CountSize.regular.diameter)
+        assertEquals(count["stepHeight"]!!.jsonPrimitive.int, CountSize.step.diameter)
+    }
 
     @Test
     fun dot() {

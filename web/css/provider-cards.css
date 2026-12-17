@@ -20,8 +20,9 @@
 /* A page without numbers (the shared server's): no number column. */
 .pcard-pick:not(:has(> kbd, > .kbd-space)) { grid-template-columns: minmax(0, 1fr); }
 .pcard-pick:not(:has(> kbd, > .kbd-space)) > :not(kbd):not(.kbd-space) { grid-column: 1; }
-.pcard-menu { position: absolute; top: 8px; right: 8px; }
+.pcard-menu { position: absolute; top: 8px; right: 8px; display: inline-flex; align-items: center; gap: 4px; }
 .pcard:has(.pcard-menu) .acct-head { padding-right: 30px; }
+.pcard.has-trailing .acct-head { padding-right: 112px; }
 .pcard-keys { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 6px; border-top: 1px solid var(--line); font-size: var(--fs-xs); color: var(--ink-muted); }
 .pcard-form { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 46px; }
 .pcard-form input { flex: 1; min-width: 0; }
@@ -40,3 +41,28 @@
 /* Sign in again: a real button (border, tint), in the warning color, so it reads as something to click. */
 .settings .pcard .pcard-signin { justify-self: start; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .settings .pcard .pcard-signin:hover { background: color-mix(in srgb, var(--warn) 16%, transparent); }
+
+/* Flat hybrid provider list (Settings › AI providers): one list of all accounts & providers in global priority order. */
+.mflat-section { display: flex; flex-direction: column; gap: 8px; }
+.mflat-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 4px 2px; }
+.mflat-head .mtop-label { font-size: var(--fs-sm); font-weight: 600; color: var(--ink-muted); min-height: 0; }
+.mflat-head-ctl { display: inline-flex; align-items: center; }
+.mflat-head-ctl .seg { margin: 0; height: 28px; padding: 2px; border-radius: var(--radius-sm); }
+.mflat-head-ctl .seg button { height: 100%; padding: 0 10px; font-size: var(--fs-xs); border-radius: var(--radius-xs); }
+.mflat-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.mflat-item { transition: transform 160ms var(--ease); }
+.mflat-item.lifted { position: relative; z-index: 5; }
+.mflat-item.lifted > .pcard { box-shadow: 0 0 0 1px var(--line-soft), var(--shadow-pop); border-radius: var(--radius-lg); }
+.mflat-lead { display: inline-flex; align-items: center; gap: 2px; width: 34px; flex: none; margin-right: 4px; }
+.mflat-grip { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 22px; color: var(--ink-faint); opacity: 0.32; cursor: grab; touch-action: none; flex: none; border-radius: var(--radius-2xs); transition: opacity 120ms ease, color 120ms ease, background 120ms ease; }
+.mflat-grip-space { width: 16px; flex: none; }
+.mflat-item:hover .mflat-grip, .mflat-item:focus-within .mflat-grip { opacity: 0.9; }
+.mflat-grip:hover { color: var(--ink); background: var(--surface-hover); opacity: 1; }
+.mflat-item.lifted .mflat-grip { cursor: grabbing; color: var(--ink); opacity: 1; }
+.mflat-rank { width: 16px; text-align: center; font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink-faint); flex: none; }
+.mflat-mode { height: 26px; padding: 0 9px; font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; border-radius: var(--radius-xs); }
+.mflat-mode.auto { background: transparent; border-color: transparent; color: var(--ink-faint); }
+.mflat-item:hover .mflat-mode.auto { color: var(--ink-muted); }
+.mflat-mode.auto:hover { background: var(--surface-hover); color: var(--ink); }
+.mflat-mode.ask { color: var(--ink); border-color: var(--line-soft); background: var(--surface); }
+.mflat-subhead { margin: 14px 4px 6px; font-size: var(--fs-xs); font-weight: 600; color: var(--ink-faint); }

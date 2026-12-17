@@ -22,6 +22,17 @@ test("commandOf keeps a prompted command's continuation lines and heredoc", () =
   // An escaped backslash ends the command; a here-string and a shift start no heredoc.
   assert.equal(commandOf("$ echo a\\\\\nout", "console"), "echo a\\\\");
   assert.equal(commandOf("$ cat <<< hi\nhi\n$ echo $((1<<2))\n4", "console"), "cat <<< hi\necho $((1<<2))");
+  // A "#" in quotes or inside a word starts no comment, so the heredoc after it is still the command's.
+  assert.equal(commandOf("$ gh issue create --title 'Fix #12' --body-file - <<'EOF'\nThe body\nEOF\nhttps://github.com/o/r/issues/13", "console"), "gh issue create --title 'Fix #12' --body-file - <<'EOF'\nThe body\nEOF");
+  assert.equal(commandOf("$ curl -d @- https://example.com/api#v2 <<EOF\n{}\nEOF\nok", "console"), "curl -d @- https://example.com/api#v2 <<EOF\n{}\nEOF");
+  // A comment's "<<" or "\\" starts nothing.
+  assert.equal(commandOf("$ make # then <<EOF\nbuilt\n$ ls # see \\\nMakefile", "console"), "make # then <<EOF\nls # see \\");
+  // A "#" right after a variable or a closing quote is part of the word, not a comment: it starts no comment and
+  // does not hide a trailing continuation or heredoc.
+  assert.equal(commandOf("$ echo $DIR#frag \\\ncontinued-arg", "console"), "echo $DIR#frag \\\ncontinued-arg");
+  assert.equal(commandOf("$ echo ${DIR}#frag \\\nnext", "console"), "echo ${DIR}#frag \\\nnext");
+  assert.equal(commandOf("$ echo \"a\"#b \\\nnext", "console"), "echo \"a\"#b \\\nnext");
+  assert.equal(commandOf("$ echo $DIR#frag <<EOF\nbody\nEOF\nok", "console"), "echo $DIR#frag <<EOF\nbody\nEOF");
 });
 
 test("shellTokens colors program, sudo, flags, strings, operators and comments", () => {

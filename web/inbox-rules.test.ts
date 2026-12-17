@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { avatarHue, channelLogo, focusDm, foldThread, initials, isSlackDm, readable, type ShownMessage } from "./inbox-rules.ts";
+import { answeredMessage, avatarHue, channelLogo, firstMessages, focusDm, foldThread, initials, isSlackDm, mailReplyFields, readable, type ShownMessage } from "./inbox-rules.ts";
 
 test("channelLogo: brand logos, mail by connector or address", () => {
   assert.equal(channelLogo("slack"), "slack");
@@ -18,6 +18,18 @@ test("initials and a steady colour", () => {
   assert.equal(initials("Search Console Team <no-reply@example.com>"), "ST");
   assert.equal(initials(""), "?");
   assert.equal(avatarHue("Mara"), avatarHue("mara"));
+});
+
+import { replyAfterSave } from "./inbox-rules.ts";
+test("a blur save only marks the submitted reply clean", () => {
+  const sent = { text: "First", dirty: true };
+  const next = { text: "First and second", dirty: true };
+  assert.equal(replyAfterSave(next, sent, "First"), next);
+  const retyped = { ...sent };
+  assert.equal(replyAfterSave(retyped, sent, "First"), retyped);
+  const saved = replyAfterSave(next, next, next.text);
+  assert.deepEqual(saved, { text: next.text, dirty: false });
+  assert.equal(replyAfterSave(saved, sent, "First"), saved);
 });
 
 import { cheapModelOf } from "./inbox-rules.ts";
@@ -46,6 +58,15 @@ test("slackReplyTarget: always a thread reply, under the newest message from som
   assert.deepEqual(slackReplyTarget({ ext: "D1", messages: dm }), { channel: "D1", threadTs: "5.5" });
   // A sub-thread reply whose root the DM did not load counts as top-level: it answers in its root.
   assert.deepEqual(slackReplyTarget({ ext: "D1", messages: [m("5.5", 5), m("7.7", 7, { reply: "0.5" })] }), { channel: "D1", threadTs: "0.5" });
+});
+
+test("a mail reply sends the id of the message To came from, and stays with it when a newer one comes in", () => {
+  const ann = { id: "a", from: "Ann", at: 1, text: "Just between us?" };
+  const bob = { id: "b", from: "Bob", at: 2, text: "Hi all" };
+  const sent = mailReplyFields({ mode: "reply" }, answeredMessage([ann]));
+  assert.deepEqual(sent, { mode: "reply", msg: "a" });
+  assert.equal(answeredMessage([ann, bob], sent.msg)?.id, "a");
+  assert.equal(answeredMessage([ann, bob])?.id, "b", "no message named: the newest from someone else");
 });
 
 test("readable: mail text without entities, invisible filler or blank runs", () => {
@@ -150,4 +171,15 @@ test("threadOrder: keeps nested replies at depth >= 2, self-replies, and reply c
     fmt(threadOrder([m("r", 1), m("c2", 3, "c1"), m("c1", 2, "c2"), m("c3", 4, "c2")])),
     ["r:0", "c1:0", "c2:1", "c3:1"],
   );
+});
+
+test("a failed first message goes back only to its own conversation", () => {
+  const a = firstMessages(new Map(), { id: "a", value: { draft: "", sent: "Ask A" } });
+  const b = firstMessages(a, { id: "b", value: { draft: "Editing B", sent: null } });
+  const failed = firstMessages(b, { id: "a", value: { draft: "Ask A", sent: null } });
+  assert.equal(failed.get("b")?.draft, "Editing B");
+  assert.equal(failed.get("a")?.draft, "Ask A");
+  assert.equal(b.get("a")?.sent, "Ask A");
+  const linked = firstMessages(b, { id: "a", value: null });
+  assert.deepEqual([...linked.keys()], ["b"]);
 });

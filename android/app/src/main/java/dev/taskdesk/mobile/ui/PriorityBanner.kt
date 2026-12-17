@@ -103,10 +103,12 @@ fun PriorityBanner(
         // The amber edge.
         Box(Modifier.width(4.dp).fillMaxHeight().background(p.amber))
         Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, end = 4.dp)) {
-            Row(Modifier.fillMaxWidth().clickable(onClick = onOpen), verticalAlignment = Alignment.Top) {
-                Icon(Glyphs.Bolt, tr("Priority"), tint = p.amber, modifier = Modifier.padding(top = 1.dp).size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            IconLabel(
+                icon = { Icon(Glyphs.Bolt, tr("Priority"), tint = p.amber, modifier = Modifier.size(IconSize.row)) },
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+                fill = true,
+            ) {
+                Column(Modifier.padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(t.title.ifBlank { tr("New chat") }, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val line = cardQuestion?.takeIf { it.isNotBlank() } ?: t.preview ?: t.pendingLabel?.let { tr(it) }
                     if (line != null) Text(line, style = MaterialTheme.typography.bodySmall, color = p.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -138,7 +140,7 @@ fun PriorityBanner(
                         enabled = canSend,
                         modifier = Modifier.size(36.dp).clip(CircleShape).background(if (canSend) p.ink else p.surfaceStrong),
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, tr("Send"), tint = if (canSend) p.onInk else p.inkFaint, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.Send, tr("Send"), tint = if (canSend) p.onInk else p.inkFaint, modifier = Modifier.size(IconSize.row))
                     }
                 }
                 sendError?.let { err ->

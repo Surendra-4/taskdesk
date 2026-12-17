@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { devFixAsk, devServerFor, logTail, type DevServer } from './devservers.ts';
+import { devFixAsk, devServerFor, devStartTarget, isNotListeningDetail, logTail, shareErrorDetail, type DevServer } from './devservers.ts';
 
 const s = (name: string, port: number | null, url: string | null, configured = true): DevServer => ({ name, port, url, running: false, startedAt: null, configured });
 
 test('matches by origin first', () => {
-  const list = [s('web', 5774, 'https://host.tailXXXX.ts.net:5774'), s('api', 5775, 'https://host.tailXXXX.ts.net:5775')];
-  assert.equal(devServerFor('https://host.tailXXXX.ts.net:5775/v1/models', list)?.name, 'api');
+  const list = [s('web', 5774, 'https://host.example.com:5774'), s('api', 5775, 'https://host.example.com:5775')];
+  assert.equal(devServerFor('https://host.example.com:5775/v1/models', list)?.name, 'api');
 });
 
 test('local addresses match by port', () => {
@@ -16,7 +16,7 @@ test('local addresses match by port', () => {
 });
 
 test('another host with the same port does not match', () => {
-  const list = [s('web', 5774, 'https://host.tailXXXX.ts.net:5774')];
+  const list = [s('web', 5774, 'https://host.example.com:5774')];
   assert.equal(devServerFor('https://other.example.com:5774/', list), null);
 });
 
@@ -49,7 +49,51 @@ test("devServerFor: a share link matches the dev server whose url is the same sh
     { name: "api", port: 8080, url: "taskdesk://netshare/fedcba9876543210", running: true, startedAt: 1, configured: true },
   ];
   assert.equal(devServerFor("http://0123456789abcdef.share.localhost:23456/x", servers)?.name, "web");
-  assert.equal(devServerFor("https://box.tailxxxx.ts.net/s/fedcba9876543210/", servers)?.name, "api");
+  assert.equal(devServerFor("https://box.example.com/s/fedcba9876543210/", servers)?.name, "api");
   assert.equal(devServerFor("taskdesk://netshare/0123456789abcdef", servers)?.name, "web");
   assert.equal(devServerFor("taskdesk://netshare/aaaaaaaaaaaaaaaa", servers), null);
+});
+
+test('devStartTarget resolves autoPort share links and port changes for this client', () => {
+  const origin = 'http://127.0.0.1:38649';
+  assert.equal(
+    devStartTarget('taskdesk://netshare/fedcba9876543210', 'http://0123456789abcdef.share.localhost:38649/', origin),
+    'http://fedcba9876543210.share.localhost:38649/',
+  );
+  assert.equal(
+    devStartTarget('taskdesk://netshare/0123456789abcdef', 'http://0123456789abcdef.share.localhost:38649/', origin),
+    null,
+  );
+  assert.equal(
+    devStartTarget('http://localhost:5174/', 'http://localhost:5173/', origin),
+    'http://localhost:5174/',
+  );
+  assert.equal(
+    devStartTarget('http://localhost:5173/', 'http://localhost:5173/', origin),
+    null,
+  );
+});
+
+test('shareErrorDetail keeps short plain-text proxy errors and ignores HTML or oversized bodies', () => {
+  assert.equal(
+    shareErrorDetail('  The server on port 5412 returned an invalid or broken response (HPE_INVALID_CONTENT_LENGTH).\n'),
+    'The server on port 5412 returned an invalid or broken response (HPE_INVALID_CONTENT_LENGTH).',
+  );
+  assert.equal(shareErrorDetail('<!doctype html><html><body>502 Bad Gateway</body></html>'), '');
+  assert.equal(shareErrorDetail('<html><body>err</body></html>'), '');
+  assert.equal(shareErrorDetail('x'.repeat(600)), '');
+  assert.equal(isNotListeningDetail('Nothing is listening on port 5412.'), true);
+  assert.equal(isNotListeningDetail('The server on port 5412 returned an invalid or broken response.'), false);
+});
+
+test('devFixAsk distinguishes a running server that failed to serve from one that failed to start', () => {
+  const running = devFixAsk({
+    name: 'preview',
+    url: 'taskdesk://netshare/0123456789abcdef',
+    error: 'HPE_INVALID_CONTENT_LENGTH',
+    log: '[preview] ready',
+    running: true,
+  });
+  assert.match(running, /is running, but the page did not load: HPE_INVALID_CONTENT_LENGTH/);
+  assert.match(running, /restart it if needed/);
 });

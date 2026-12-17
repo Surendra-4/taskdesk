@@ -79,6 +79,19 @@ export function candidates(model: string): string[] {
 /** The price of a model: from the list, else (Claude only) the built-in table; null when nobody lists it. */
 export function priceIn(list: PriceList | null, model: string): ModelPrice | null {
   if (!model) return null;
+  // Usage pages and the Bots list price tens of thousands of rows with a handful of models: look each model up once
+  // per list (a new list is a new object, so a refresh starts over).
+  let memo = lookups.get(list ?? NO_LIST);
+  if (!memo) lookups.set(list ?? NO_LIST, (memo = new Map()));
+  if (memo.has(model)) return memo.get(model)!;
+  const hit = lookup(list, model);
+  memo.set(model, hit);
+  return hit;
+}
+const NO_LIST = {};
+const lookups = new WeakMap<object, Map<string, ModelPrice | null>>();
+
+function lookup(list: PriceList | null, model: string): ModelPrice | null {
   for (const c of candidates(model)) {
     const hit = list?.models[c];
     if (hit) return hit;

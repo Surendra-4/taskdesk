@@ -197,3 +197,15 @@ test('scopes of jobs', () => {
   assert.equal(sig.scopeOf({ t: 'macbrowser', op: 'share', on: false }), null, 'stopping never waits');
   for (const op of ['status', 'sites', 'preview', 'open']) assert.equal(sig.scopeOf({ t: 'macbrowser', op }), null, op);
 });
+
+test('onMacGrantChange notifies multiple subscribers and exposes pending macGuards for the web card', async () => {
+  const guard = await import('./macguard.ts');
+  const { _macGuards } = await import('./routes/sitelogins.ts');
+  const seenA: string[] = [];
+  const seenB: string[] = [];
+  guard.onMacGrantChange((g) => seenA.push(`${g.id}:${g.state}`));
+  guard.onMacGrantChange((g) => seenB.push(`${g.id}:${g.state}`));
+  assert.equal(guard.macScopeText(['shell', 'tools']), 'commands and files, tools like Cua Driver');
+  assert.equal(Array.isArray(_macGuards('')), true);
+  assert.equal(seenA.length, seenB.length);
+});

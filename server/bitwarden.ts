@@ -83,20 +83,35 @@ export function parseItems(json: string, scope: string, n: BwNames): ItemMeta[] 
   return out;
 }
 
-/** `bw get item` → its meta and secrets (nothing when it is not a login in the scope). */
-export function parseItem(json: string, scope: string, n: BwNames): { meta: ItemMeta | null; secrets: ItemSecrets } {
-  let it: BwItem;
-  try {
-    it = JSON.parse(json) as BwItem;
-  } catch {
-    return { meta: null, secrets: {} };
-  }
+/** A login item → its meta and secrets (nothing when it is not a login in the scope). */
+function loginOf(it: BwItem, scope: string, n: BwNames): { meta: ItemMeta | null; secrets: ItemSecrets } {
   if (!isLive(it) || it.type !== 1 || !inScope(it, scope, n)) return { meta: null, secrets: {} };
   const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
   const username = str(it.login?.username);
   const password = str(it.login?.password);
   const otp = str(it.login?.totp);
   return { meta: { id: it.id, title: title(it), hosts: hostsOf(it) }, secrets: { ...(username ? { username } : {}), ...(password ? { password } : {}), ...(otp ? { otp } : {}) } };
+}
+
+/** `bw get item` → its meta and secrets (nothing when it is not a login in the scope). */
+export function parseItem(json: string, scope: string, n: BwNames): { meta: ItemMeta | null; secrets: ItemSecrets } {
+  try {
+    return loginOf(JSON.parse(json) as BwItem, scope, n);
+  } catch {
+    return { meta: null, secrets: {} };
+  }
+}
+
+/** `bw list items` → every login with a website in the scope, with its secrets. */
+export function parseLogins(json: string, scope: string, n: BwNames): { meta: ItemMeta | null; secrets: ItemSecrets }[] {
+  let v: unknown;
+  try {
+    v = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(v)) return [];
+  return (v as BwItem[]).map((it) => loginOf(it, scope, n)).filter((x) => x.meta?.hosts.length);
 }
 
 const year = (y: unknown) => {
@@ -194,6 +209,7 @@ export const bitwarden: Manager = {
     checkId(id);
     return withBw(token, async (bw) => parseItem(await bw(['get', 'item', id]), scope, await namesOf(bw, scope)));
   },
+  getItems: (token, scope) => withBw(token, async (bw) => parseLogins(await bw(['list', 'items']), scope, await namesOf(bw, scope))),
   listCards: (token, scope) => withBw(token, async (bw) => parseCards(await bw(['list', 'items']), scope, await namesOf(bw, scope))),
   getCard: async (token, scope, id) => {
     checkId(id);

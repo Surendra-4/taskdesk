@@ -340,12 +340,16 @@ extension ChatItem {
         var endedAt: Double?
         /// Stays visible when its finished turn folds (set by the server).
         var keep: Bool?
+        /// First line of the prompt when the displayed system note uses a shorter label.
+        var detail: String?
+        /// Optional short translation key for the collapsed row.
+        var summaryKey: String?
         var text: String = ""
         var origin: Origin?
         /// Sent while the agent works and not read yet.
         var queued: Bool?
 
-        enum CodingKeys: String, CodingKey { case type, id, at, status, labelKey, vars, subs, label, icon, act, source, startedAt, endedAt, keep, text, origin, queued }
+        enum CodingKeys: String, CodingKey { case type, id, at, status, labelKey, vars, subs, label, icon, act, source, startedAt, endedAt, keep, detail, summaryKey, text, origin, queued }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -363,6 +367,8 @@ extension ChatItem {
             startedAt = (try? c.decodeIfPresent(Double.self, forKey: .startedAt)) ?? nil
             endedAt = (try? c.decodeIfPresent(Double.self, forKey: .endedAt)) ?? nil
             keep = (try? c.decodeIfPresent(Bool.self, forKey: .keep)) ?? nil
+            detail = (try? c.decodeIfPresent(String.self, forKey: .detail)) ?? nil
+            summaryKey = (try? c.decodeIfPresent(String.self, forKey: .summaryKey)) ?? nil
             text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
             origin = (try? c.decodeIfPresent(Origin.self, forKey: .origin)) ?? nil
             queued = (try? c.decodeIfPresent(Bool.self, forKey: .queued)) ?? nil
@@ -1030,6 +1036,8 @@ extension ChatItem {
         var endedAt: Double?
         /// Stays visible when its finished turn folds (set by the server).
         var keep: Bool?
+        /// Optional short translation key for the collapsed row.
+        var summaryKey: String?
         var tone: Tone = .unknown
         /// The text as Taskdesk wrote it (English); the line to show is labelKey.
         var text: String = ""
@@ -1037,7 +1045,7 @@ extension ChatItem {
         var detail: String?
         var action: Action?
 
-        enum CodingKeys: String, CodingKey { case type, id, at, status, labelKey, vars, subs, label, icon, act, source, startedAt, endedAt, keep, tone, text, detail, action }
+        enum CodingKeys: String, CodingKey { case type, id, at, status, labelKey, vars, subs, label, icon, act, source, startedAt, endedAt, keep, summaryKey, tone, text, detail, action }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1055,6 +1063,7 @@ extension ChatItem {
             startedAt = (try? c.decodeIfPresent(Double.self, forKey: .startedAt)) ?? nil
             endedAt = (try? c.decodeIfPresent(Double.self, forKey: .endedAt)) ?? nil
             keep = (try? c.decodeIfPresent(Bool.self, forKey: .keep)) ?? nil
+            summaryKey = (try? c.decodeIfPresent(String.self, forKey: .summaryKey)) ?? nil
             tone = (try? c.decodeIfPresent(Tone.self, forKey: .tone)) ?? .unknown
             text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
             detail = (try? c.decodeIfPresent(String.self, forKey: .detail)) ?? nil
@@ -1085,13 +1094,15 @@ extension ChatItem {
         var endedAt: Double?
         /// Stays visible when its finished turn folds (set by the server).
         var keep: Bool?
+        /// Optional short translation key for the collapsed row.
+        var summaryKey: String?
         var text: String = ""
         /// What failed, as a short code (limit, auth, network, …), when known.
         var failure: String?
         /// Taskdesk tries again by itself.
         var retry: Bool?
 
-        enum CodingKeys: String, CodingKey { case type, id, at, status, labelKey, vars, subs, label, icon, act, source, startedAt, endedAt, keep, text, failure, retry }
+        enum CodingKeys: String, CodingKey { case type, id, at, status, labelKey, vars, subs, label, icon, act, source, startedAt, endedAt, keep, summaryKey, text, failure, retry }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1109,6 +1120,7 @@ extension ChatItem {
             startedAt = (try? c.decodeIfPresent(Double.self, forKey: .startedAt)) ?? nil
             endedAt = (try? c.decodeIfPresent(Double.self, forKey: .endedAt)) ?? nil
             keep = (try? c.decodeIfPresent(Bool.self, forKey: .keep)) ?? nil
+            summaryKey = (try? c.decodeIfPresent(String.self, forKey: .summaryKey)) ?? nil
             text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
             failure = (try? c.decodeIfPresent(String.self, forKey: .failure)) ?? nil
             retry = (try? c.decodeIfPresent(Bool.self, forKey: .retry)) ?? nil
@@ -1196,6 +1208,8 @@ extension ChatItem {
         var endedAt: Double?
         /// Stays visible when its finished turn folds (set by the server).
         var keep: Bool?
+        /// Optional short translation key for the collapsed row.
+        var summaryKey: String?
         var text: String = ""
         var ref: TaskRef?
         var who: String?
@@ -1205,7 +1219,7 @@ extension ChatItem {
         var title: String?
         var `where`: String?
 
-        enum CodingKeys: String, CodingKey { case type, id, at, status, labelKey, vars, subs, label, icon, act, source, startedAt, endedAt, keep, text, ref, who, whoKey, whoVars, url, title, `where` }
+        enum CodingKeys: String, CodingKey { case type, id, at, status, labelKey, vars, subs, label, icon, act, source, startedAt, endedAt, keep, summaryKey, text, ref, who, whoKey, whoVars, url, title, `where` }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1223,6 +1237,7 @@ extension ChatItem {
             startedAt = (try? c.decodeIfPresent(Double.self, forKey: .startedAt)) ?? nil
             endedAt = (try? c.decodeIfPresent(Double.self, forKey: .endedAt)) ?? nil
             keep = (try? c.decodeIfPresent(Bool.self, forKey: .keep)) ?? nil
+            summaryKey = (try? c.decodeIfPresent(String.self, forKey: .summaryKey)) ?? nil
             text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
             ref = (try? c.decodeIfPresent(TaskRef.self, forKey: .ref)) ?? nil
             who = (try? c.decodeIfPresent(String.self, forKey: .who)) ?? nil

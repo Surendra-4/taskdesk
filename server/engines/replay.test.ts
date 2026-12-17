@@ -9,6 +9,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHAT_ITEM_TYPES, type ChatItem, type ItemStatus } from '../../shared/contracts/chatitem.gen.ts';
+import { itemProblems } from '../../shared/contracts/validate.ts';
 import type { EngineAdapter, ItemUpdate } from './adapter.ts';
 import { claudeAdapter } from './claude/items.ts';
 import { codexAdapter } from './codex/items.ts';
@@ -18,76 +19,11 @@ import { loopAdapter } from './loop/items.ts';
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = path.join(DIR, 'fixtures');
 
-// ---- Contract JSON Schema validator (same subset as shared/items/chatitem.test.ts) ----
-
-type Schema = Record<string, unknown> & {
-  $ref?: string;
-  allOf?: Schema[];
-  oneOf?: Schema[];
-  properties?: Record<string, Schema>;
-  required?: string[];
-  enum?: string[];
-  const?: string;
-  type?: string | string[];
-  additionalProperties?: Schema;
-};
-
-const schema = JSON.parse(readFileSync(new URL('../../shared/contracts/chatitem.schema.json', import.meta.url), 'utf8')) as {
-  $defs: Record<string, Schema>;
-};
-const defs = schema.$defs;
-const deref = (s: Schema): Schema => (s.$ref ? deref(defs[s.$ref.replace('#/$defs/', '')]) : s);
-const VARIANT = Object.fromEntries((defs.ChatItem.oneOf ?? []).map((r) => [String(deref(r).properties?.type?.const), deref(r)]));
-
-function schemaProblems(v: unknown, s0: Schema, p: string): string[] {
-  const s = deref(s0);
-  const out: string[] = [];
-  if (s.enum) return s.enum.includes(v as string) ? [] : [`${p}: ${JSON.stringify(v)} not in ${s.enum.join('|')}`];
-  if (s.const !== undefined) return v === s.const ? [] : [`${p}: not ${s.const}`];
-  const types = s.type ? (Array.isArray(s.type) ? s.type : [s.type]) : s.properties || s.allOf ? ['object'] : [];
-  const is = (t: string) =>
-    t === 'string'
-      ? typeof v === 'string'
-      : t === 'number'
-        ? typeof v === 'number' && Number.isFinite(v)
-        : t === 'integer'
-          ? Number.isInteger(v)
-          : t === 'boolean'
-            ? typeof v === 'boolean'
-            : t === 'null'
-              ? v === null
-              : t === 'object'
-                ? !!v && typeof v === 'object' && !Array.isArray(v)
-                : t === 'array'
-                  ? Array.isArray(v)
-                  : false;
-  if (types.length && !types.some(is)) return [`${p}: ${JSON.stringify(v)?.slice(0, 40)} is not ${types.join('|')}`];
-  if (!(v && typeof v === 'object' && !Array.isArray(v))) return out;
-  const props: Record<string, Schema> = {};
-  const required: string[] = [];
-  for (const part of [...(s.allOf ?? []).map(deref), s]) {
-    Object.assign(props, part.properties ?? {});
-    required.push(...(part.required ?? []));
-  }
-  const o = v as Record<string, unknown>;
-  for (const k of required) if (!(k in o)) out.push(`${p}.${k}: missing`);
-  for (const [k, x] of Object.entries(o)) {
-    if (x === undefined) out.push(`${p}.${k}: undefined`);
-    else if (props[k]) out.push(...schemaProblems(x, props[k], `${p}.${k}`));
-    else if (s.additionalProperties) out.push(...schemaProblems(x, s.additionalProperties, `${p}.${k}`));
-    else if (s.properties || s.allOf) out.push(`${p}.${k}: not in contract`);
-  }
-  return out;
-}
+// ---- Contract JSON Schema validator (shared/contracts/validate.ts) ----
 
 function assertValidItem(item: ChatItem, ctx: string) {
   assert.ok(CHAT_ITEM_TYPES.includes(item.type), `${ctx}: unknown type ${item.type}`);
-  assert.deepEqual(
-    schemaProblems(item, defs.ItemBase, 'base').filter((e) => e.includes('missing')),
-    [],
-    `${ctx}: base fields`,
-  );
-  assert.deepEqual(schemaProblems(item, VARIANT[item.type], item.type), [], `${ctx}: schema`);
+  assert.deepEqual(itemProblems(item), [], `${ctx}: schema`);
   assert.deepEqual(JSON.parse(JSON.stringify(item)), item, `${ctx}: survives JSON round-trip`);
 }
 
@@ -272,6 +208,13 @@ test('claude: native phase (commentary vs final_answer), subagent progress, and 
   assert.equal(cmp.before, 145000);
   assert.equal(cmp.after, 21000);
   assert.equal(cmp.summary, 'Summary of earlier investigation of parser.ts.');
+});
+
+test('claude: live SDK envelope events (message_*, status, rate_limit_event, command_lifecycle) replay cleanly', () => {
+  const r = replayFile(claudeAdapter, path.join(FIXTURES_DIR, 'claude', 'session-envelope.ndjson'), 'completed');
+  const msgs = [...r.finalItems.values()].filter((i) => i.type === 'assistant_message');
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0].text, 'Envelope ok.');
 });
 
 test('codex exec: the hook-trust warning Taskdesk causes makes no row; other error items stay red', () => {

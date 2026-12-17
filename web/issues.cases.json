@@ -73,7 +73,7 @@
     { "who": "mine", "team": false, "lanes": ["backlog", "people", "done"], "people": "I do it" },
     { "who": "all", "team": false, "lanes": ["backlog", "people", "done"], "people": "I do it" }
   ] },
-  "mineGroups": { "why": "With several people the group chips under Mine show only the groups that hold a to-do on screen: open ones, done ones still in the window, none for to-dos without a group (web/issues.ts visibleGroupIds, #3686). A group only someone else's to-dos use never shows. Everyone, or alone: every group (expect null). windowDays null: every done one (the board's Show all, the phone's Show older).",
+  "mineGroups": { "why": "With several people the group chips under Mine show only the groups that hold a to-do on screen: open ones, done ones still in the window, none for to-dos without a group (web/issues.ts visibleGroupIds, #3686), plus groups just made with + in this session. A group only someone else's to-dos use never shows. Everyone, or alone: every group (expect null). windowDays null: every done one (the board's Show all, the phone's Show older).",
     "now": 8640000000, "me": "me",
     "rows": [
       { "group": "work", "status": "todo", "assignee": "me", "doneAgoDays": 0 },
@@ -88,6 +88,7 @@
       { "who": "mine", "team": true, "simple": false, "windowDays": 14, "expect": ["recent", "work"] },
       { "who": "mine", "team": true, "simple": true, "windowDays": 14, "expect": ["none", "open", "recent", "work"] },
       { "who": "mine", "team": true, "simple": false, "windowDays": null, "expect": ["old", "recent", "work"] },
+      { "who": "mine", "team": true, "simple": false, "windowDays": 14, "made": ["new", "work"], "expect": ["new", "recent", "work"] },
       { "who": "all", "team": true, "simple": false, "windowDays": 14, "expect": null },
       { "who": "mine", "team": false, "simple": false, "windowDays": 14, "expect": null }
     ] }

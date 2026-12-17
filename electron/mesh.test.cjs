@@ -326,7 +326,7 @@ test('shareOrigin, parseShareUrl and per-share withSecret scoping (#1240)', () =
   const id = '0123456789abcdef';
   const shareUrl = m.shareOrigin('http://127.0.0.1:23456', id);
   assert.equal(shareUrl, `http://${id}.share.localhost:23456`);
-  assert.equal(m.shareOrigin('https://box.tailxxxx.ts.net', id), null);
+  assert.equal(m.shareOrigin('https://taskdesk.example.com', id), null);
   assert.equal(m.shareOrigin('http://127.0.0.1:23456', 'bad!id'), null);
 
   assert.equal(m.parseShareUrl(`taskdesk://share/${id}`, 'http://127.0.0.1:23456'), id);
@@ -353,7 +353,7 @@ test('the deep link taskdesk://netshare/<id>; the preview session sends the secr
   assert.equal(m.withShareSecret(h, `${base}/api/tasks`, base, secret)[m.HEADER], undefined, 'never Taskdesk itself');
   assert.equal(m.withShareSecret(h, `http://${id}.share.localhost:9999/`, base, secret)[m.HEADER], undefined, 'another port');
   assert.equal(m.withShareSecret(h, 'https://claude.ai/', base, secret)[m.HEADER], undefined);
-  assert.equal(m.withShareSecret(h, `http://${id}.share.localhost:23456/`, 'https://box.tailxxxx.ts.net', secret)[m.HEADER], undefined, 'not on the proxy');
+  assert.equal(m.withShareSecret(h, `http://${id}.share.localhost:23456/`, 'https://taskdesk.example.com', secret)[m.HEADER], undefined, 'not on the proxy');
   assert.equal(m.withShareSecret(h, `http://${id}.share.localhost:23456/`, base, undefined), h);
 });
 
@@ -367,7 +367,7 @@ test('a share window stays on its share: its own origin or /s/<id>/, every other
   assert.equal(m.staysInShare('https://login.example/', local, id), false);
   assert.equal(m.staysInShare(`${local}/`, local, id), false);
   // Without a share origin (a server reached over https): the server's /s/<id>/ only.
-  const remote = 'https://box.tailxxxx.ts.net';
+  const remote = 'https://taskdesk.example.com';
   assert.equal(m.staysInShare(`${remote}/s/${id}/`, remote, id), true);
   assert.equal(m.staysInShare(`${remote}/s/${id}/sub/page`, remote, id), true);
   assert.equal(m.staysInShare(`${remote}/s/ffffff0123456789/`, remote, id), false);
@@ -375,19 +375,4 @@ test('a share window stays on its share: its own origin or /s/<id>/, every other
   assert.equal(m.staysInShare(`${remote}/s/${id}x/`, remote, id), false);
   assert.equal(m.staysInShare('javascript:alert(1)', remote, id), false);
   assert.equal(m.staysInShare('not a url', remote, id), false);
-  // Where the share redirected (its tailnet address): links on that site stay; the server's own origin never counts.
-  const tailnet = 'https://box.tailxxxx.ts.net:3000';
-  assert.equal(m.staysInShare(`${tailnet}/other`, remote, id, `${tailnet}/`), true);
-  assert.equal(m.staysInShare('https://login.example/', remote, id, `${tailnet}/`), false);
-  assert.equal(m.staysInShare(`${remote}/api/tasks`, remote, id, `${remote}/s/${id}/`), false);
-});
-
-test("a share's redirect may go only to the same server's tailnet address", () => {
-  const base = 'https://srv.tailXXXX.ts.net';
-  assert.equal(m.shareTailnetHop('https://srv.tailXXXX.ts.net:8443/x', base), true);
-  assert.equal(m.shareTailnetHop('https://srv.tailXXXX.ts.net/x', base), false, 'the same origin is no hop');
-  assert.equal(m.shareTailnetHop('http://srv.tailXXXX.ts.net:8443/', base), false, 'only https');
-  assert.equal(m.shareTailnetHop('https://evil.example.com/', base), false);
-  assert.equal(m.shareTailnetHop('https://srv.example.com:8443/', 'https://srv.example.com'), false, 'only a ts.net server');
-  assert.equal(m.shareTailnetHop('not a url', base), false);
 });

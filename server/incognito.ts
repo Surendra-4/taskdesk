@@ -3,7 +3,7 @@
 // `--engine`, wrapperHasIncognitoEngines: the pinned install bound read-only into the box; Antigravity with a copy of
 // the person's Google sign-in token in the box's home, Codex and the ACP agents only with the provider's API key). Shared server (multiplayer) only: the root wrapper `taskdesk-as` runs the session
 // in a box of its own (mode `incognito`: an empty home /home/user, a user of its own, no /home, /opt, /var or /run of
-// the server, no localhost and no tailnet; the internet stays).
+// the server, no localhost and no Taskdesk network; the internet stays).
 //
 // What Taskdesk leaves out for such a task (runner.ts):
 //   - its own prompt text (`agentAppend`), the person's name, CLAUDE.md, settings, memory, skills and hooks

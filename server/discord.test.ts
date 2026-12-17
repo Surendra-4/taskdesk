@@ -28,6 +28,8 @@ const calls: { method: string; route: string; body: unknown }[] = [];
 const frames: { op: number; d?: unknown }[] = [];
 let sock: WebSocket | null = null;
 let seq = 0;
+/** The direct message as Discord keeps it, oldest first. */
+const history: { id: string; [k: string]: unknown }[] = [];
 const api = http.createServer((req, res) => {
   let raw = '';
   req.on('data', (d) => (raw += d));
@@ -51,6 +53,9 @@ const api = http.createServer((req, res) => {
     if (req.method === 'PUT' && /\/commands$/.test(route)) return send(200, []);
     if (/\/callback$/.test(route)) return send(204);
     if (route === '/users/@me/channels') return send(200, { id: DM });
+    // Discord gives the messages right after the id, at most 100, newest first.
+    const after = new RegExp(`^/channels/${DM}/messages\\?after=(\\d+)&limit=100$`).exec(route)?.[1];
+    if (after) return send(200, history.filter((m) => BigInt(m.id) > BigInt(after)).slice(0, 100).reverse());
     return send(200, { id: '600000000000000001' });
   });
 });
@@ -186,6 +191,29 @@ test('a slash command from the owner shows as their line and runs', async () => 
   await until('itok4 callback', () => calls.some((c) => /itok4\/callback$/.test(c.route)), 3000);
   assert.deepEqual(calls.find((c) => /itok4\/callback$/.test(c.route))!.body, { type: 4, data: { content: '/help' } });
   await until('new task reply posted', () => posted().some((c) => /new/.test((c.body as { content: string }).content)), 3000);
+});
+
+test('direct messages sent while Taskdesk was away run on the next session, in order and once', async () => {
+  calls.length = 0;
+  sock!.terminate();
+  const HOUR = 3_600_000;
+  const missed = (from: string, content: string, age: number) => {
+    const m = { id: String(800000000000000000n + BigInt(history.length)), channel_id: DM, author: { id: from, bot: from === BOT_ID }, content, type: 0, timestamp: new Date(Date.now() - age).toISOString() };
+    history.push(m);
+    return m;
+  };
+  missed(ADA, 'help', 25 * HOUR);
+  for (let i = 0; i < 100; i++) missed(BOT_ID, 'a report', 2 * HOUR);
+  missed(ADA, 'stop', HOUR);
+  const last = missed(ADA, 'new', 0);
+  await dc.setToken(null, TOKEN);
+  // The last one also comes live, while Taskdesk fetches the missed ones.
+  event('MESSAGE_CREATE', last);
+  const texts = () => posted().map((c) => (c.body as { content: string }).content);
+  await until('the last message answered', () => texts().some((t) => /fresh chat/.test(t)), 10_000);
+  dm(ADA, 'help', { id: '900000000000000000' });
+  await until('the next live message answered', () => texts().some((t) => /Numbers answer/.test(t)), 3000);
+  assert.deepEqual(texts().slice(0, -1), ['Taskdesk was away. Your messages from more than 24 hours ago did not run: send them again if you still need them.', 'Stopped.', 'OK, the next message starts a fresh chat.']);
 });
 
 test('the allowlist takes user ids only', () => {

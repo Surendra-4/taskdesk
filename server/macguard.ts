@@ -47,8 +47,9 @@ const waiters = new Map<string, Set<() => void>>();
 /** Requests a job is waiting on right now (its decision comes back to that job, no message needed). */
 const waiting = new Set<string>();
 export const macGrantWaited = (id: string) => waiting.has(id);
-let listener: ((g: MacGrant) => void) | null = null;
-export const onMacGrantChange = (fn: (g: MacGrant) => void) => void (listener = fn);
+const listeners = new Set<(g: MacGrant) => void>();
+export const onMacGrantChange = (fn: (g: MacGrant) => void) => { listeners.add(fn); };
+const tellListeners = (g: MacGrant) => { for (const fn of listeners) fn(g); };
 
 function load(): MacGrant[] {
   if (list) return list;
@@ -89,7 +90,7 @@ function fire(g: MacGrant) {
   waiters.delete(g.id);
   // Over (answered on the phone, covered, denied, expired): the Mac closes its dialog for it.
   if (g.state !== 'pending') guardNotify(g.person || null, { t: 'guard-dismiss', id: g.id }, 'guard-ask', g.mac);
-  listener?.(g);
+  tellListeners(g);
 }
 
 /** The person's grants for the phone: every open and live one (End now) and the last 20 others, newest first. */
@@ -102,10 +103,19 @@ export function macGrantsOf(person: string | null): MacGrant[] {
 export const getMacGrant = (id: string) => load().find((g) => g.id === id);
 
 const SCOPE_TEXT: Record<GuardScope, string> = { shell: 'commands and files', session: 'a whole chat session', tools: 'tools like Cua Driver' };
+export const macScopeText = (scopes: GuardScope[]) => scopes.map((s) => SCOPE_TEXT[s]).join(', ');
+export const macGrantCanAsk = (person: string | null, g: MacGrant) => macHasCap(person, 'guard-ask', g.mac);
 
 const revOf = (g: MacGrant) => g.rev ?? 1;
 /** What the Mac's dialog shows for a request (its revision: a newer one replaces the dialog there). */
 const askMsg = (g: MacGrant) => ({ t: 'guard-ask', id: g.id, rev: revOf(g), task: g.taskId, taskTitle: g.taskTitle, reason: g.reason, scopes: g.scopes });
+
+/** Shows one pending Computer guard request in the computer's unlock dialog again. */
+export function reaskMacGrant(person: string | null, id: string): boolean {
+  const g = getMacGrant(id);
+  if (!g || g.person !== key(person) || g.state !== 'pending') return false;
+  return guardNotify(person, askMsg(g), 'guard-ask', g.mac);
+}
 
 /** Asks the person for a grant, or returns the open request of this task that covers the scope. An open request
  *  never runs out, so a later job may come with another command: then the request shows that one now (a new
@@ -122,7 +132,7 @@ export function requestMacGrant(person: string | null, taskId: string, scope: Gu
     open.rev = revOf(open) + 1;
     save();
     guardNotify(person, { t: 'guard-dismiss', id: open.id }, 'guard-ask', open.mac);
-    listener?.(open);
+    tellListeners(open);
     guardNotify(person, askMsg(open), 'guard-ask', open.mac);
     return open;
   }
@@ -141,7 +151,7 @@ export function requestMacGrant(person: string | null, taskId: string, scope: Gu
   };
   load().push(g);
   save();
-  listener?.(g);
+  tellListeners(g);
   // The Mac asks too (Touch ID there); whichever answers first decides.
   guardNotify(person, askMsg(g), 'guard-ask', g.mac);
   return g;

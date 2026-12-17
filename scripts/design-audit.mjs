@@ -11,6 +11,8 @@
 //   off-token-radius  a corner radius outside the --radius-* scale (0, circles and pills are fine)
 //   overflow-x        the page scrolls sideways, or an element sticks out of the window
 //   control-overflow  a button, badge or chip whose text visibly spills out of its box (or clips without ellipsis)
+//   count-shape      a single digit in a non-square count
+//   count-alignment  a clipped or off-centre digit box
 //   mixed-height      controls with a box (button, field, search, segmented, chip) side by side differ in height
 //   js-error          an uncaught error on the page
 //   state-missing     a state's click found nothing (the state no longer opens: fix STATES)
@@ -124,6 +126,19 @@ function pageChecks(tokens) {
     if (r.width === 0 || r.height === 0) continue
     const cs = getComputedStyle(el)
     if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue
+    // A one-digit Count is square. The cap-height box must stay centred even
+    // inside a tracked heading or a narrow tab. Allow subpixel optical spacing.
+    if (el.classList.contains('count')) {
+      const value = el.querySelector(':scope > .count-value')
+      if (value) {
+        const d = value.getBoundingClientRect()
+        const dx = (d.left + d.right - r.left - r.right) / 2
+        const dy = (d.top + d.bottom - r.top - r.bottom) / 2
+        if (/^\d$/.test(value.textContent) && Math.abs(r.width - r.height) > 0.5) add('count-shape', el, 'one digit must be round')
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5 || d.width > r.width || d.height > r.height)
+          add('count-alignment', el, 'digit box off centre or clipped')
+      }
+    }
     const hasText = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())
     const checks = [['color', hasText], ['backgroundColor', true], ['borderTopColor', parseFloat(cs.borderTopWidth) > 0]]
     for (const [prop, on] of checks) {

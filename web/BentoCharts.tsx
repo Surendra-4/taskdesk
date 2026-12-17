@@ -56,10 +56,11 @@ function smoothPath(pts: [number, number][]): string {
     const p2 = pts[i + 1];
     const p3 = pts[i + 2] ?? p2;
     const k = 0.18;
-    const c1x = (p1[0] + (p2[0] - p0[0]) * k).toFixed(1);
-    const c1y = (p1[1] + (p2[1] - p0[1]) * k).toFixed(1);
-    const c2x = (p2[0] - (p3[0] - p1[0]) * k).toFixed(1);
-    const c2y = (p2[1] - (p3[1] - p1[1]) * k).toFixed(1);
+    const minY = Math.min(p1[1], p2[1]), maxY = Math.max(p1[1], p2[1]);
+    const c1x = Math.min(p2[0], p1[0] + (p2[0] - p0[0]) * k).toFixed(1);
+    const c1y = Math.min(maxY, Math.max(minY, p1[1] + (p2[1] - p0[1]) * k)).toFixed(1);
+    const c2x = Math.max(p1[0], p2[0] - (p3[0] - p1[0]) * k).toFixed(1);
+    const c2y = Math.min(maxY, Math.max(minY, p2[1] - (p3[1] - p1[1]) * k)).toFixed(1);
     d += ` C${c1x},${c1y} ${c2x},${c2y} ${p2[0]},${p2[1]}`;
   }
   return d;
@@ -69,6 +70,30 @@ type ValidReading = { at: number; value: number; note?: string };
 
 function validReadings(goal: Goal): ValidReading[] {
   return goal.readings.filter((r): r is ValidReading => r.value != null);
+}
+
+function goalTimeScale(goal: Goal, left: number, right: number) {
+  const first = goal.readings[0].at;
+  const span = goal.readings.at(-1)!.at - first;
+  return (at: number) => span ? left + ((at - first) / span) * (right - left) : (left + right) / 2;
+}
+
+function goalPaths(goal: Goal, points: [number, number][], bottom: number) {
+  let line = "", area = "", index = 0;
+  let segment: [number, number][] = [];
+  const isolated: [number, number][] = [];
+  for (const [i, reading] of goal.readings.entries()) {
+    if (reading.value == null) continue;
+    segment.push(points[index++]);
+    if (goal.readings[i + 1]?.value != null) continue;
+    const path = smoothPath(segment);
+    if (path) {
+      line += path;
+      area += `${path} L${segment.at(-1)![0]},${bottom} L${segment[0][0]},${bottom} Z`;
+    } else if (index < points.length) isolated.push(segment[0]);
+    segment = [];
+  }
+  return { line, area, isolated };
 }
 
 export function BentoSparkline({ goal, mini = false }: { goal: Goal; mini?: boolean }) {
@@ -115,12 +140,11 @@ export function BentoSparkline({ goal, mini = false }: { goal: Goal; mini?: bool
   lo -= span * 0.08;
   hi += span * 0.1;
 
-  const X = (i: number) => vals.length === 1 ? (pad.l + (w - pad.r)) / 2 : pad.l + (i * (w - pad.l - pad.r)) / (vals.length - 1);
+  const x = goalTimeScale(goal, pad.l, w - pad.r);
   const Y = (v: number) => pad.t + ((hi - v) / (hi - lo)) * (h - pad.t - pad.b);
-  const pts: [number, number][] = vals.map((v, i) => [Number(X(i).toFixed(1)), Number(Y(v).toFixed(1))]);
-  const line = smoothPath(pts);
+  const pts: [number, number][] = readings.map((r) => [x(r.at), Y(r.value)]);
+  const { line, area, isolated } = goalPaths(goal, pts, h - pad.b);
   const lastPt = pts[pts.length - 1];
-  const area = line ? `${line} L${lastPt[0]},${h - pad.b} L${pts[0][0]},${h - pad.b} Z` : "";
   const ty = Y(goal.target);
 
   return (
@@ -136,6 +160,7 @@ export function BentoSparkline({ goal, mini = false }: { goal: Goal; mini?: bool
         <line x1={pad.l} x2={w - pad.r} y1={ty} y2={ty} stroke="var(--ink-faint)" strokeOpacity={0.45} strokeDasharray="3 4" strokeWidth={1.2} />
         {area && <path d={area} fill={`url(#${gradId})`} />}
         {line && <path d={line} fill="none" stroke={color} strokeWidth={mini ? 1.6 : 2} strokeLinecap="round" strokeLinejoin="round" />}
+        {isolated.map(([x, y]) => <circle key={x} cx={x} cy={y} r={mini ? 1.6 : 2} fill={color} />)}
         <circle cx={lastPt[0]} cy={lastPt[1]} r={mini ? 3.5 : 5} fill={color} fillOpacity={0.18} />
         <circle cx={lastPt[0]} cy={lastPt[1]} r={mini ? 2 : 2.6} fill={color} />
       </svg>
@@ -184,29 +209,24 @@ export function BentoBigChart({ goal }: { goal: Goal }) {
   lo -= span * 0.08;
   hi += span * 0.1;
 
-  const X = (i: number) => vals.length === 1 ? (pad.l + (width - pad.r)) / 2 : pad.l + (i * (width - pad.l - pad.r)) / (vals.length - 1);
+  const x = goalTimeScale(goal, pad.l, width - pad.r);
   const Y = (v: number) => pad.t + ((hi - v) / (hi - lo)) * (height - pad.t - pad.b);
-  const pts: [number, number][] = vals.map((v, i) => [Number(X(i).toFixed(1)), Number(Y(v).toFixed(1))]);
-  const line = smoothPath(pts);
+  const pts: [number, number][] = readings.map((r) => [x(r.at), Y(r.value)]);
+  const { line, area, isolated } = goalPaths(goal, pts, height - pad.b);
   const lastPt = pts[pts.length - 1];
-  const area = line ? `${line} L${lastPt[0]},${height - pad.b} L${pts[0][0]},${height - pad.b} Z` : "";
   const ty = Y(goal.target);
   const y0 = Y(vals[0]);
-  const firstAt = readings[0].at;
-  const lastAt = readings[readings.length - 1].at;
-  const showTimes = readings.length > 1 && new Date(firstAt).toDateString() === new Date(lastAt).toDateString() && firstAt !== lastAt;
+  const firstAt = goal.readings[0].at;
+  const lastAt = goal.readings.at(-1)!.at;
+  const singleTime = firstAt === lastAt;
+  const showTimes = !singleTime && new Date(firstAt).toDateString() === new Date(lastAt).toDateString();
 
   const pickIndex = (e: PointerEvent<HTMLDivElement>) => {
-    if (vals.length === 1) {
-      setHoverIdx(0);
-      return;
-    }
     const el = wrapRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const step = (width - pad.l - pad.r) / (vals.length - 1);
-    const idx = Math.max(0, Math.min(vals.length - 1, Math.round((x - pad.l) / step)));
+    const mouseX = e.clientX - rect.left;
+    const idx = pts.findIndex(([left], i) => !pts[i + 1] || mouseX < (left + pts[i + 1][0]) / 2);
     setHoverIdx(idx);
   };
 
@@ -241,19 +261,17 @@ export function BentoBigChart({ goal }: { goal: Goal }) {
         <line x1={pad.l} x2={width - pad.r} y1={ty} y2={ty} stroke="var(--ink-faint)" strokeOpacity={0.7} strokeDasharray="3 4" strokeWidth={1.2} />
         {area && <path d={area} fill={`url(#${gradId})`} />}
         {line && <path d={line} fill="none" stroke={color} strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round" />}
-        {readings.map((r, i) =>
-          r.note ? (
-            <circle key={i} cx={pts[i][0]} cy={pts[i][1]} r={6.5} fill="none" stroke={color} strokeOpacity={0.35} strokeWidth={2} />
-          ) : null,
-        )}
+        {goal.markers !== false
+          ? readings.map((r, i) => <circle key={r.at} cx={pts[i][0]} cy={pts[i][1]} r={r.note ? 4 : 2} fill={color} fillOpacity={0.55} />)
+          : isolated.map(([x, y]) => <circle key={x} cx={x} cy={y} r={2} fill={color} />)}
         <circle cx={lastPt[0]} cy={lastPt[1]} r={5} fill={color} fillOpacity={0.18} />
         <circle cx={lastPt[0]} cy={lastPt[1]} r={2.6} fill={color} />
         <text x={pad.l - 8} y={y0 + 4} textAnchor="end">{formatGoalValue(vals[0], goal.unit)}</text>
         {Math.abs(ty - y0) > 14 && (
           <text x={pad.l - 8} y={ty + 4} textAnchor="end">{formatGoalValue(goal.target, goal.unit)}</text>
         )}
-        <text x={readings.length === 1 ? lastPt[0] : pad.l} y={height - 2} textAnchor={readings.length === 1 ? "middle" : "start"}>{shortAxisDate(firstAt, showTimes)}</text>
-        {readings.length > 1 && (
+        <text x={x(firstAt)} y={height - 2} textAnchor={singleTime ? "middle" : "start"}>{shortAxisDate(firstAt, showTimes)}</text>
+        {!singleTime && (
           <text x={width - pad.r} y={height - 2} textAnchor="end">{shortAxisDate(lastAt, showTimes)}</text>
         )}
         {activePt && (
@@ -266,7 +284,7 @@ export function BentoBigChart({ goal }: { goal: Goal }) {
       <div ref={tipRef} className="bento-tip" style={{ left: `${tipLeft}px` }}>
         {active && (
           <>
-            <span>{shortDay(active.at)}</span>{" "}
+            <span>{shortAxisDate(active.at, showTimes)}</span>{" "}
             <b>{formatGoalValue(active.value, goal.unit)}</b>
             {active.note && <em>{active.note}</em>}
           </>

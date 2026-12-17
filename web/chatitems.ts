@@ -6,14 +6,15 @@
 // again on a click; the phone apps do the same (TurnFold.swift, TurnFold.kt).
 import type { ChatEvent } from './api.ts';
 import { answeredBelow } from './dock.ts';
+import { waitingCard } from './stack.ts';
 import { editedFilesOf, isRunningSubagent, type ItemEvent } from '../shared/items/chatitem.ts';
 import { liveThought } from '../shared/items/thinking.ts';
-import { foldTurns, turnEditedFiles, type ChatSteps, type FoldRow } from './turnfold.ts';
+import { fileOverlapGroups, foldTurns, turnEditedFiles, type ChatSteps, type FoldRow } from './turnfold.ts';
 
 export type Ev<K extends ChatEvent['kind']> = Extract<ChatEvent, { kind: K }>;
 /** A step of a step group: the agent's tool call, a command the person ran from a card, the orchestrator's note. */
 export type Tool = Ev<'tool'> | Ev<'command'> | Ev<'orchestrator'>;
-export type Item = { type: 'event'; ev: ChatEvent } | { type: 'tools'; id: string; tools: Tool[] };
+export type Item = { type: 'event'; ev: ChatEvent; overlaps?: Ev<'activity'>[] } | { type: 'tools'; id: string; tools: Tool[] };
 
 const isLiveSubagent = (ev: ChatEvent): boolean => isRunningSubagent(ev as unknown as ItemEvent, ev.item);
 
@@ -44,6 +45,7 @@ export function toItems(events: ChatEvent[], opts: { setupSession?: boolean } = 
       if (!liveSub && last?.type === 'tools' && !last.tools.some(isLiveSubagent)) last.tools.push(ev);
       else items.push({ type: 'tools', id: ev.id, tools: [ev] });
     } else if (ev.kind === 'ask' && (ev.answered || byMsg.has(ev.id)) && hasReplyAfter(i)) held.push({ type: 'event', ev });
+    else if (ev.kind === 'stack' && (ev.closed || !ev.cards.some(waitingCard))) held.push({ type: 'event', ev });
     else items.push({ type: 'event', ev });
   }
   return [...items, ...held];
@@ -77,13 +79,29 @@ export function foldRowOf(it: Item): FoldRow {
     at: e.at,
     by: e.by,
     act: activity ? e.act : undefined,
-    ...((activity && e.act === 'stop') || e.kind === 'assistant' || e.kind === 'status' ? { text: e.text } : {}),
+    ...((activity && (e.act === 'stop' || e.act === 'overlap')) || e.kind === 'assistant' || e.kind === 'status' ? { text: e.text } : {}),
     queued: !!e.queued,
     cardQ: !!e.cardQ,
     ...(tone ? { tone } : {}),
     ...(keep !== undefined ? { keep } : {}),
     ...(files.length ? { files } : {}),
   };
+}
+
+export function groupFileOverlaps(items: ChatItem[]): ChatItem[] {
+  const groups = fileOverlapGroups(items, (it) => it.type === 'turn' ? { id: it.id, kind: 'fold' } : foldRowOf(it));
+  if (!groups.size) return items;
+  const children = new Set([...groups.values()].flatMap((ids) => ids.slice(1)));
+  return items.flatMap((it, i) => {
+    if (children.has(i)) return [];
+    const group = groups.get(i);
+    if (!group || it.type !== 'event') return [it];
+    const overlaps = group.flatMap((index) => {
+      const item = items[index];
+      return item.type === 'event' && item.ev.kind === 'activity' ? [item.ev] : [];
+    });
+    return [{ ...it, overlaps }];
+  });
 }
 
 /** The chat's items in the person's "Steps in the chat" mode: finished turns folded, or steps left out. */
@@ -94,10 +112,10 @@ export function foldItems(items: Item[], o: { mode: ChatSteps; live?: boolean; l
     }
     return it;
   };
-  if (o.mode === 'all') return items.some((it) => it.type === 'event' && it.ev.kind === 'fold') ? items.map(toTurn) : items;
-  return foldTurns(items.map(foldRowOf), o).map((x): ChatItem =>
+  if (o.mode === 'all') return groupFileOverlaps(items.some((it) => it.type === 'event' && it.ev.kind === 'fold') ? items.map(toTurn) : items);
+  return groupFileOverlaps(foldTurns(items.map(foldRowOf), o).map((x): ChatItem =>
     x.type === 'row' ? toTurn(items[x.i]) : { type: 'turn', id: x.id, items: x.rows.map((i) => items[i]), ms: x.ms, stopped: x.stopped },
-  );
+  ));
 }
 
 /** Deduplicated edited file paths for each finished turn that edited files, keyed by the id of that turn's last shown
@@ -114,6 +132,9 @@ export function turnFilesOf(items: Item[], folded: ChatItem[], o: { live?: boole
     } else {
       const k = it.type === 'event' ? it.ev.id : it.id;
       shownKeyOf.set(k, k);
+      if (it.type === 'event' && it.overlaps) {
+        for (const ov of it.overlaps) shownKeyOf.set(ov.id, k);
+      }
     }
   }
   const out = new Map<string, string[]>();

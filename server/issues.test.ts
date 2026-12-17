@@ -90,6 +90,16 @@ test('groups: keys, shared with the team or private, a move changes the key and 
   assert.throws(() => issues.updateGroup('bob', td.id, { shared: false }), /Only the person who made/);
 });
 
+test('a to-do given away from a private group shows for the person who does it, the rest of the group stays private', () => {
+  const g = issues.addGroup('ann', { name: 'Office', shared: false });
+  const given = issues.addIssue(ann, { title: 'Order the printer', group: g.id, assignee: 'bob' });
+  const own = issues.addIssue(ann, { title: 'Plan the move', group: g.id });
+  assert.equal(issues.findIssue('bob', given.id)?.text, 'Order the printer');
+  assert.equal(issues.findIssue('bob', own.id), undefined);
+  // The editors send the group back unchanged.
+  assert.equal(issues.updateIssue(bob, given.id, { title: 'Order two printers', group: g.id }).group, g.id);
+});
+
 test('fields: status keeps done in step, bad values are refused, a backlog issue has nobody', () => {
   const b = issues.addIssue(ann, { title: 'Someday', assignee: null });
   assert.deepEqual([b.status, b.assignee], ['backlog', null]);
@@ -328,6 +338,47 @@ test('done-card to-dos are issues of the task\'s person: once each, ticked both 
   assert.equal(kept.card, undefined);
 });
 
+test("a teammate's tick, edit and delete of a done card's to-do stay, and the owner's card follows", () => {
+  // Given: Bob does one, nobody does one in a shared group, and Ann still has one there.
+  const task = store.createTask({ prompt: 'Trip', cwd: dir, model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
+  const card = store.addEvent(task.id, { kind: 'done', summary: 'Trip booked', links: [], todos: [{ text: 'Pack' }, { text: 'Pay' }, { text: 'Print' }] });
+  issues.syncCardTodos(task.id);
+  const [pack, pay, print] = [0, 1, 2].map((i) => issues.issueOfCard(task.id, i)!);
+  const team = issues.addGroup('ann', { name: 'Trip team' });
+  issues.updateIssue(ann, pack.id, { assignee: 'bob' });
+  issues.updateIssue(ann, pay.id, { group: team.id, assignee: null });
+  issues.updateIssue(ann, print.id, { group: team.id });
+
+  // When: Bob changes all three, then the card syncs again (a restart, a change of the card).
+  issues.updateIssue(bob, pack.id, { text: 'Packed', due: '2099-05-01', status: 'done' });
+  issues.updateIssue(bob, pay.id, { status: 'done' });
+  issues.removeIssue('bob', print.id);
+  issues.syncCardTodos(task.id);
+
+  // Then
+  const packed = issues.findIssue('ann', pack.id)!;
+  assert.deepEqual([packed.text, packed.due, packed.status], ['Packed', '2099-05-01', 'done']);
+  assert.equal(issues.findIssue('ann', pay.id)!.status, 'done');
+  assert.equal(issues.issueOfCard(task.id, 2), undefined, 'a deleted one stays gone');
+  const { todos } = store.getEvents(task.id).find((e) => e.id === card.id) as { todos: { text: string; due?: string; done?: boolean }[] };
+  assert.deepEqual(todos.map((t) => [t.text, t.due, t.done]), [['Packed', '2099-05-01', true], ['Pay', undefined, true], ['Print', undefined, true]]);
+});
+
+test("a teammate's Undo leaves a to-do the owner opened again on the card alone", () => {
+  const task = store.createTask({ prompt: 'Trip', cwd: dir, model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
+  const card = store.addEvent(task.id, { kind: 'done', summary: 'Trip booked', links: [], todos: [{ text: 'Pack' }] });
+  issues.syncCardTodos(task.id);
+  const pack = issues.issueOfCard(task.id, 0)!;
+  issues.updateIssue(ann, pack.id, { assignee: 'bob' });
+  issues.removeIssue('bob', pack.id);
+  store.patchEvent(task.id, card.id, { todos: [{ text: 'Pack for two' }] });
+  issues.syncCardTodos(task.id);
+
+  assert.equal(issues.restoreIssue('bob', pack.id).text, 'Pack');
+  issues.syncCardTodos(task.id);
+  assert.equal(issues.issueOfCard(task.id, 0)!.text, 'Pack for two');
+});
+
 test('an unreadable card history keeps the existing board items', () => {
   issues.watchTasks();
   const task = store.createTask({ prompt: 'Trip', cwd: dir, model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
@@ -396,6 +447,21 @@ test('the Linear import: statuses, keys, labels, people by email; again only the
   assert.equal(issues.importIssues('ann', [a]).skipped, 1, 'again: skipped');
   const next = issues.addIssue(bob, { title: 'After the import', group: 'Linedesk' });
   assert.equal(next.key, 'LIN-389', 'new ones go on after the highest imported number');
+});
+
+test('agentTodos: an agent cannot restore a removed personal to-do by sending assignee: agent', async () => {
+  const { callApi } = await import('./tools.ts');
+  const { saveSettings } = await import('./settings.ts');
+  saveSettings({ agentTodos: 'off' }, 'ann');
+  const task = store.createTask({ prompt: 'restore todos', cwd: dir, model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
+  const ctx = { person: 'ann', actor: { kind: 'agent' as const, taskId: task.id, person: 'ann' }, via: task.id };
+  const mine = issues.addIssue(ann, { title: 'Call the bank' });
+  issues.removeIssue('ann', mine.id);
+  try {
+    assert.equal((await callApi(ctx, 'POST', '/api/issues/restore', { issue: { id: mine.id, assignee: 'agent' } })).status, 403);
+  } finally {
+    saveSettings({ agentTodos: 'ask' }, 'ann');
+  }
 });
 
 test('the API: an agent\'s call is the agent in the activity; ?task= lists a task\'s issues', async () => {
@@ -482,4 +548,17 @@ test('agentTodos: server guard and prompt rules for auto, ask (default) and off'
   const askPrompt = agentAppend('Ann', { agentTodos: 'ask' });
   assert.match(askPrompt, /tick it yourself/);
   assert.match(askPrompt, /only when Ann tells you to/);
+});
+
+test('agentTodos: an agent that assigns a to-do by display name meets that person\'s setting', async () => {
+  const { callApi } = await import('./tools.ts');
+  const { saveSettings } = await import('./settings.ts');
+  saveSettings({ agentTodos: 'off' }, 'ann');
+  const task = store.createTask({ prompt: 'agent todos', cwd: dir, model: 'm', owner: 'bob' } as Parameters<typeof store.createTask>[0]);
+  const ctx = { person: 'bob', actor: { kind: 'agent' as const, taskId: task.id, person: 'bob' }, via: task.id };
+  try {
+    assert.equal((await callApi(ctx, 'POST', '/api/issues', { title: 'Call Ann', assignee: 'Ann' })).status, 403);
+  } finally {
+    saveSettings({ agentTodos: 'ask' }, 'ann');
+  }
 });

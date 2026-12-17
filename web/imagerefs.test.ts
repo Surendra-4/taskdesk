@@ -32,6 +32,14 @@ test('fileLine and parseFileLine round-trip, plain lines stay plain', () => {
   assert.deepEqual(parseFileLine('  - /u/my file (1).png  '), { path: '/u/my file (1).png' });
 });
 
+test('a fork puts the message into the new chat\'s reply box: text as draft, files as tiles', () => {
+  const store = new Map<string, string>();
+  (globalThis as { localStorage?: unknown }).localStorage = { setItem: (k: string, v: string) => store.set(k, v) };
+  R.keepMessage('f', `Build it like [image #1]\n\n${R.ATTACHED}\n${fileLine('/up/plan.png', 1)}\n${fileLine('/up/notes.pdf')}`);
+  assert.equal(store.get('draft:f'), 'Build it like [image\u00A0#1]');
+  assert.deepEqual(JSON.parse(store.get('files:f')!).map((f: { image: boolean; upload: { path: string } }) => [f.upload.path, f.image]), [['/up/plan.png', true], ['/up/notes.pdf', false]]);
+});
+
 test('refParts splits text around labels', () => {
   assert.deepEqual(refParts('see [image #1] and [image #12].'), ['see ', { n: 1 }, ' and ', { n: 12 }, '.']);
   assert.deepEqual(refParts('plain'), ['plain']);

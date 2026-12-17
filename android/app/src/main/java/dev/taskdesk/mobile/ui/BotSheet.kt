@@ -29,8 +29,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -212,12 +210,12 @@ fun BotSheet(
                     }
                     SheetHead("Bot")
                     SheetGroup {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(e.face, { edit = e.copy(face = it) }, singleLine = true, placeholder = { Icon(Glyphs.BotTab, null, Modifier.size(IconSize.inline)) }, label = { Text(tr("Face")) },
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(textAlign = TextAlign.Center), modifier = Modifier.width(84.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            BotFace(face = e.face.ifBlank { BotRules.DEFAULT_FACE }, size = 40.dp)
                             OutlinedTextField(e.name, { edit = e.copy(name = it) }, singleLine = true, label = { Text(tr("Name")) },
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = Modifier.weight(1f))
                         }
+                        BotColorPicker(face = e.face.ifBlank { BotRules.DEFAULT_FACE }, onPick = { edit = e.copy(face = it) })
                         OutlinedTextField(e.job, { edit = e.copy(job = it) }, minLines = 2, maxLines = 6, label = { Text(tr("Job")) },
                             placeholder = { Text(tr("What it owns, in one or two sentences")) }, modifier = Modifier.fillMaxWidth())
                     }
@@ -245,21 +243,40 @@ fun BotSheet(
                             SheetGroup {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.semantics { contentDescription = tr("Owner") }) {
                                     e.ownerChoices().forEach { id ->
-                                        FilterChip(selected = e.owner == id, onClick = { edit = e.copy(owner = id) }, label = { Text(nameOf(id)) },
-                                            modifier = Modifier.semantics { role = Role.RadioButton })
+                                        Chip(on = e.owner == id, onClick = { edit = e.copy(owner = id) }, label = nameOf(id),
+                                            role = Role.RadioButton)
+                                    }
+                                }
+                                if (e.offers && e.owner != task.owner) {
+                                    Text(tr("Also change where questions go to?"), style = MaterialTheme.typography.labelLarge, color = p.inkMuted)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Chip(
+                                            on = e.routeQuestions == "owner",
+                                            onClick = { edit = e.copy(routeQuestions = "owner") },
+                                            label = tr("Send to {name}", "name" to nameOf(e.owner)),
+                                            role = Role.RadioButton,
+                                        )
+                                        Chip(
+                                            on = e.routeQuestions == "keep",
+                                            onClick = { edit = e.copy(routeQuestions = "keep") },
+                                            label = tr("Keep current"),
+                                            role = Role.RadioButton,
+                                        )
                                     }
                                 }
                             }
                             SheetFoot(BotRules.ownerHint(e, nameOf(e.owner)))
                         }
                     }
-                    Spacer(Modifier.size(8.dp))
-                    SheetGroup {
-                        TextButton(onClick = { confirmEnd = true }, enabled = !offline && busy == null, contentPadding = PaddingValues(0.dp)) {
-                            Text(tr("End Bot…"), color = p.danger, modifier = Modifier.busy(busy == "end"))
+                    if (stats.channel == null) {
+                        Spacer(Modifier.size(8.dp))
+                        SheetGroup {
+                            TextButton(onClick = { confirmEnd = true }, enabled = !offline && busy == null, contentPadding = PaddingValues(0.dp)) {
+                                Text(tr("End Bot…"), color = p.danger, modifier = Modifier.busy(busy == "end"))
+                            }
                         }
+                        SheetFoot(tr("The chat and its routines stay; it is a normal chat again."))
                     }
-                    SheetFoot(tr("The chat and its routines stay; it is a normal chat again."))
                 }
             }
         }
@@ -298,7 +315,7 @@ private fun Suggested(value: String, onValue: (String) -> Unit, label: String, h
     val shown = BotRules.suggest(all, value)
     if (shown.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         shown.forEach { s ->
-            SuggestionChip(onClick = { onValue(s) }, label = { Text(BotRules.suggestionLabel(s)) },
+            ActionChip(BotRules.suggestionLabel(s), onClick = { onValue(s) },
                 modifier = Modifier.semantics { contentDescription = tr("Use “{name}”", "name" to BotRules.suggestionLabel(s)) })
         }
     }
@@ -310,17 +327,17 @@ private fun Suggested(value: String, onValue: (String) -> Unit, label: String, h
 private fun Team(e: BotRules.Edit, people: Map<String, PersonItem>, nameOf: (String?) -> String, onEdit: (BotRules.Edit) -> Unit) {
     val p = LocalPalette.current
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.semantics { contentDescription = tr("People") }) {
-        FilterChip(selected = true, onClick = {}, enabled = false, label = { Text(tr("{name} · owner", "name" to nameOf(e.taskOwner))) })
+        Chip(on = true, onClick = {}, enabled = false, label = tr("{name} · owner", "name" to nameOf(e.taskOwner)))
         people.values.filter { it.id != e.taskOwner }.sortedBy { it.name.lowercase() }.forEach { person ->
-            FilterChip(selected = person.id in e.team, onClick = { onEdit(e.flip(person.id)) }, label = { Text(person.name) })
+            Chip(on = person.id in e.team, onClick = { onEdit(e.flip(person.id)) }, label = person.name)
         }
     }
     if (e.team.isEmpty()) return
     Text(tr("When it needs someone"), style = MaterialTheme.typography.labelLarge, color = p.inkMuted)
     var open by remember { mutableStateOf(false) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.semantics { contentDescription = tr("Who it asks") }) {
-        FilterChip(selected = e.notify == "manager", onClick = { onEdit(e.copy(notify = "manager")) }, label = { Text(tr("Ask the manager")) },
-            modifier = Modifier.semantics { role = Role.RadioButton })
+        Chip(on = e.notify == "manager", onClick = { onEdit(e.copy(notify = "manager")) }, label = tr("Ask the manager"),
+            role = Role.RadioButton)
         Box {
             OutlinedButton(onClick = { open = true }, enabled = e.notify == "manager", contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 modifier = Modifier.semantics { contentDescription = tr("Manager") + ": " + nameOf(e.manager.ifEmpty { e.taskOwner }) }) {
@@ -331,8 +348,8 @@ private fun Team(e: BotRules.Edit, people: Map<String, PersonItem>, nameOf: (Str
                 e.ownerChoices().forEach { id -> DropdownMenuItem(text = { Text(nameOf(id)) }, onClick = { open = false; onEdit(e.copy(manager = id)) }) }
             }
         }
-        FilterChip(selected = e.notify == "team", onClick = { onEdit(e.copy(notify = "team")) }, label = { Text(tr("Ask everyone")) },
-            modifier = Modifier.semantics { role = Role.RadioButton })
+        Chip(on = e.notify == "team", onClick = { onEdit(e.copy(notify = "team")) }, label = tr("Ask everyone"),
+            role = Role.RadioButton)
     }
 }
 
@@ -416,10 +433,10 @@ private fun Routine(j: TaskItem.Workflow.Job, enabled: Boolean, working: Boolean
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             val small = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
             OutlinedButton(onClick = { onAction("run-job", emptyMap()) }, enabled = enabled && !working && j.id != null, contentPadding = small) {
-                Icon(Icons.Filled.PlayArrow, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(tr("Run now"))
+                Icon(Icons.Filled.PlayArrow, null, Modifier.size(IconSize.inline)); Spacer(Modifier.width(4.dp)); Text(tr("Run now"))
             }
-            OutlinedButton(onClick = { onAction(if (paused) "resume-job" else "pause-job", emptyMap()) }, enabled = enabled && j.id != null, contentPadding = small) {
-                Icon(if (paused) Icons.Filled.Refresh else Glyphs.Pause, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(if (paused) tr("Resume") else tr("Pause"))
+            OutlinedButton(onClick = { onAction(if (paused) "resume-job" else "pause-job", emptyMap()) }, enabled = enabled && !working && j.id != null, contentPadding = small) {
+                Icon(if (paused) Icons.Filled.Refresh else Glyphs.Pause, null, Modifier.size(IconSize.inline)); Spacer(Modifier.width(4.dp)); Text(if (paused) tr("Resume") else tr("Pause"))
             }
             var edit by remember { mutableStateOf(false) }
             var delete by remember { mutableStateOf(false) }

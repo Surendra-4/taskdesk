@@ -1,11 +1,11 @@
 // Server mode: the channel to the person's Mac, so server agents can run a command there when it really concerns
 // that machine (run_on_mac, or a question card with commands[].where "mac"). Everything else runs on the server.
 //
-// The Mac opens it itself (macagent.ts): a WebSocket to /macchannel through `tailscale serve`, like "Send login to
-// server". Nothing connects into the Mac (no Remote Login, no SSH to it). Who is on the other end:
-//   - the Tailscale login (serve's header) is a person of people.json, and the request came over serve's socket;
-//   - the device: `tailscale whois` on the address serve forwarded (X-Forwarded-For) is a macOS node of that login,
-//     never this server (agents here have the same Tailscale login as the server's owner);
+// The Mac opens it itself (macagent.ts): a WebSocket to /macchannel through the Taskdesk network's node (its `serve`),
+// like "Send login to server". Nothing connects into the Mac (no Remote Login, no SSH to it). Who is on the other end:
+//   - the Taskdesk network login (serve's header) is a person of people.json, and the request came over serve's socket;
+//   - the device: whois on the network's node (TASKDESK_TAILSCALE_BIN, the mesh shim) for the address serve forwarded
+//     (X-Forwarded-For) is a computer node of that login, never this server;
 //   - that node is the person's paired Mac: the first connection only asks, the person allows it once in the app
 //     (mac.json), and from then on only that node counts as their Mac.
 //     A computer that joined the Taskdesk network with a desktop code the person made is paired at once: the code was
@@ -56,14 +56,15 @@ export const MAX_MS = 10 * 60_000;
 /** The person's key in mac.json and the connection map: their id, or "" in single-user mode. */
 const keyOf = (person: string | null) => person ?? '';
 
-/** A paired computer. `platform`: from `tailscale whois` and its hello (missing = a Mac: every computer paired before was a Mac). */
+/** A paired computer. `platform`: from the network's whois and its hello (missing = a Mac: every computer paired before was a Mac). */
 /** `hostName`: the name the computer's own hello gives (the network's `name` may carry a "-2"); for matching only.
  *  `label`: its display name (macOS's Computer Name, Linux's pretty hostname), the only name people see
  *  (`computerLabel` in web/device.ts; CLAUDE.md "Rules"). Never used to tell computers apart. */
 export type MacNode = { id: string; name: string; platform?: ComputerPlatform; hostName?: string; label?: string };
 /** `sameAs`: the paired computer this one is under another name (it joined the Taskdesk network with the person's own
- *  code and was that computer by host name): whichever of the two is online is the default. */
-export type PairedMac = MacNode & { pairedAt: number; sameAs?: string };
+ *  code and was that computer by host name): whichever of the two is online is the default.
+ *  `customName`: a name the person gave this computer in Settings › Environments; shown ahead of its reported label. */
+export type PairedMac = MacNode & { pairedAt: number; sameAs?: string; customName?: string };
 export type PendingMac = MacNode & { at: number };
 type Saved = {
   /** Legacy single paired Mac per person (kept in sync with the primary Mac). */
@@ -249,10 +250,16 @@ export function macLog(person: string | null, limit = 50): (LogEntry & { taskTit
 
 type Whois = (ip: string) => Promise<{ node: MacNode; os: string; login: string } | null>;
 
-/** `tailscale whois` for a tailnet address: the node, its OS and the owner's login. */
-const tailscaleWhois: Whois = (ip) =>
+/** The network node's binary (TASKDESK_TAILSCALE_BIN: the Taskdesk network's shim, scripts/server/taskdesk-tailscale),
+ *  or null when this server has none (no Taskdesk network: no computer connects). */
+const meshBin = () => process.env.TASKDESK_TAILSCALE_BIN?.trim() || null;
+
+/** whois on the Taskdesk network for an address on it: the node, its OS and the owner's login. */
+const meshWhois: Whois = (ip) =>
   new Promise((resolve) => {
-    execFile(process.env.TASKDESK_TAILSCALE_BIN || 'tailscale', ['whois', '--json', ip], { timeout: 5_000 }, (err, out) => {
+    const bin = meshBin();
+    if (!bin) return resolve(null);
+    execFile(bin, ['whois', '--json', ip], { timeout: 5_000 }, (err, out) => {
       if (err) return resolve(null);
       try {
         const d = JSON.parse(out) as { Node?: { StableID?: string; ComputedName?: string; Hostinfo?: { OS?: string } }; UserProfile?: { LoginName?: string } };
@@ -264,23 +271,25 @@ const tailscaleWhois: Whois = (ip) =>
     });
   });
 
-let whois: Whois = tailscaleWhois;
+let whois: Whois = meshWhois;
 /** Tests: a fake whois. */
 export function setWhois(fn: Whois | null) {
-  whois = fn ?? tailscaleWhois;
+  whois = fn ?? meshWhois;
 }
 
-/** The computer kind of a Tailscale node's OS ("macOS", "windows", "linux"), or null (a phone, a TV, …). */
+/** The computer kind of a network node's OS ("macOS", "windows", "linux"), or null (a phone, a TV, …). */
 export function computerOs(name: string): 'mac' | 'windows' | 'linux' | null {
   const v = name.trim().toLowerCase();
   return v === 'macos' ? 'mac' : v === 'windows' ? 'windows' : v === 'linux' ? 'linux' : null;
 }
 
-/** This machine's own Tailscale node id (`tailscale status`), cached. */
+/** This server's own node id on the network (`status` of its node), cached. */
 let selfNode: Promise<string | null> | null = null;
-const tailscaleSelf = () =>
+const meshSelf = () =>
   (selfNode ??= new Promise((resolve) => {
-    execFile(process.env.TASKDESK_TAILSCALE_BIN || 'tailscale', ['status', '--json', '--peers=false'], { timeout: 5_000 }, (err, out) => {
+    const bin = meshBin();
+    if (!bin) return resolve((selfNode = null));
+    execFile(bin, ['status', '--json', '--peers=false'], { timeout: 5_000 }, (err, out) => {
       if (err) return resolve((selfNode = null));
       try {
         resolve((JSON.parse(out) as { Self?: { ID?: string } }).Self?.ID ?? null);
@@ -289,12 +298,12 @@ const tailscaleSelf = () =>
       }
     });
   }));
-let selfId: () => Promise<string | null> = tailscaleSelf;
+let selfId: () => Promise<string | null> = meshSelf;
 /** Tests: this server's own node id. */
 export function setSelfNode(fn: (() => Promise<string | null>) | null) {
-  selfId = fn ?? tailscaleSelf;
+  selfId = fn ?? meshSelf;
 }
-/** The connection comes from this machine: one of its own addresses, or its own Tailscale node. */
+/** The connection comes from this machine: one of its own addresses, or its own network node. */
 async function isSelf(ip: string, nodeId: string): Promise<boolean> {
   const own = Object.values(os.networkInterfaces()).flat().map((a) => a?.address);
   if (own.includes(ip)) return true;
@@ -302,7 +311,7 @@ async function isSelf(ip: string, nodeId: string): Promise<boolean> {
   return !!self && self === nodeId;
 }
 
-/** The client address `tailscale serve` put into X-Forwarded-For (the last entry: serve appends the real one). */
+/** The client address the network node's serve put into X-Forwarded-For (the last entry: serve appends the real one). */
 export function forwardedFor(req: http.IncomingMessage): string | null {
   const v = req.headers['x-forwarded-for'];
   const s = (Array.isArray(v) ? v.join(',') : (v ?? '')).split(',').map((x) => x.trim()).filter(Boolean).pop();
@@ -319,7 +328,7 @@ export async function identify(req: http.IncomingMessage, ctx: Ctx): Promise<Mac
     return { id: 'test-mac', name: process.env.TASKDESK_DEMO_MAC_NAME || 'test-mac' };
   }
   // Only serve's socket (TASKDESK_SOCKET): there X-Forwarded-For is serve's. Not the TCP port, not the admin socket.
-  if (!viaServe(req) || agentPeer(req.socket)) return 'Connect through the server’s private network (the Taskdesk network or its Tailscale address).';
+  if (!viaServe(req) || agentPeer(req.socket)) return 'Connect through the server’s Taskdesk network.';
   const ip = forwardedFor(req);
   if (!ip) return 'No client address.';
   const w = await whois(ip);
@@ -327,9 +336,8 @@ export async function identify(req: http.IncomingMessage, ctx: Ctx): Promise<Mac
   // A Mac (its own Taskdesk service), or a Windows PC or Linux desktop (the desktop app, electron/computeragent.cjs).
   const kind = computerOs(w.os);
   if (!kind) return 'Only a computer (Mac, Windows, Linux) can connect here.';
-  // Never this server itself, nor another server: agents here have the same Tailscale login as the server's owner,
-  // and servers are tagged nodes (a person's computer never is).
-  if (kind !== 'mac' && (w.login === 'tagged-devices' || (await isSelf(ip, w.node.id)))) return 'This server cannot be its own computer.';
+  // Never this server itself, nor another server: servers are tagged nodes (a person's computer never is).
+  if (w.login === 'tagged-devices' || (await isSelf(ip, w.node.id))) return 'This server cannot be its own computer.';
   if (isMultiplayer()) {
     const p = personByLogin(w.login);
     if (!p || p.id !== ctx.person) return 'This computer belongs to another login.';
@@ -339,7 +347,7 @@ export async function identify(req: http.IncomingMessage, ctx: Ctx): Promise<Mac
 
 /**
  * Which of the person's paired computers a request of the web UI comes from (its channel ids), or none: the desktop app or
- * a browser on that computer reaches the server over the private network, so `tailscale whois` names its node, the
+ * a browser on that computer reaches the server over the Taskdesk network, so the network's whois names its node, the
  * same node the computer's channel connected from (or its other name, `sameAs`). `known`: the caller's device could be
  * told at all (a request over serve's socket); a loopback request of a test instance (TASKDESK_DEMO=1) is "test-mac".
  * Only for what the person sees first (Passwords' one-time switch on that computer), never to allow anything.
@@ -398,7 +406,7 @@ export function setAwayMs(ms: number) {
 const BEAT_MS = 25_000;
 const SILENT_MS = 75_000;
 /** What the Mac told about itself (hello, then every minute): what it can do, its home folder, memory and load. */
-export type MacInfo = { caps: string[]; home: string | null; /** Its own install's update channel (hello, stats): a Mac's service, or the Windows and Linux desktop app. */ channel?: 'stable' | 'beta' | 'edge'; /** The step of an update of its own install that runs or just ended (computerupdate.ts; hello, stats, update-progress). */ update?: ComputerFeed | null; /** A newer version of its channel is out (true), or it is up to date (false); missing when it cannot say. */ available?: boolean; /** Its service's port and Node (an agent's tool bridges there, cap mcp-relay). */ port?: number; node?: string; guard?: { on: boolean; paired: boolean; phone?: string; mac: string; grants?: string[]; /** minutes one approval there lasts (0: one step) */ window?: number }; memTotalMb?: number; memAvailableMb?: number; cpus?: number; load?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; /** Claude Code there (claudefromcomputer.ts `claudeOfConfig`): installed, signed in
+export type MacInfo = { caps: string[]; home: string | null; /** When its CPU, memory and disk numbers last came (hello, stats): the apps say how old they are. */ statsAt?: number; /** Its own install's update channel (hello, stats): a Mac's service, or the Windows and Linux desktop app. */ channel?: 'stable' | 'beta' | 'edge'; /** The step of an update of its own install that runs or just ended (computerupdate.ts; hello, stats, update-progress). */ update?: ComputerFeed | null; /** A newer version of its channel is out (true), or it is up to date (false); missing when it cannot say. */ available?: boolean; /** Its service's port and Node (an agent's tool bridges there, cap mcp-relay). */ port?: number; node?: string; guard?: { on: boolean; paired: boolean; phone?: string; mac: string; grants?: string[]; /** minutes one approval there lasts (0: one step) */ window?: number }; memTotalMb?: number; memAvailableMb?: number; cpus?: number; load?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; /** Claude Code there (claudefromcomputer.ts `claudeOfConfig`): installed, signed in
  *  with a Claude account (its config names one; no secret is read), and that account's email. Sent with hello and stats. */ claude?: ClaudeThere; /** The agent commands
  *  installed there (and signed in, where a file tells it), of those the server named in `ready` (agentready.ts). */ agents?: AgentsThere; /** The loopback port of the desktop app's
  *  Chrome relay there on the Taskdesk network (electron/chromerelay.cjs), so the phone app can make a connect code
@@ -437,6 +445,9 @@ function connByGuard(person: string | null, guardMac: string): Conn | undefined 
   return undefined;
 }
 
+const macShownLabel = (m: PairedMac, c?: Conn | null) =>
+  m.customName || computerLabel({ label: (c?.ready ? c.label : null) ?? m.label, hostName: (c?.ready ? c.host : null) ?? m.hostName, name: m.name });
+
 export type ResolvedMac =
   | { ok: true; id: string; name: string; primary: boolean; online: boolean; conn?: Conn }
   | { ok: false; error: string };
@@ -455,7 +466,7 @@ export function resolveMac(person: string | null, target?: string | null): Resol
   const view = (m: PairedMac) => {
     const c = map?.get(m.id);
     const online = !!c?.ready;
-    return { ok: true as const, id: m.id, name: (online ? c?.host : undefined) ?? m.name, primary: m.id === pid, online, conn: online ? c : undefined };
+    return { ok: true as const, id: m.id, name: macShownLabel(m, c), primary: m.id === pid, online, conn: online ? c : undefined };
   };
   const raw = target?.trim();
   if (!raw || raw === 'my-mac') {
@@ -466,8 +477,11 @@ export function resolveMac(person: string | null, target?: string | null): Resol
   const byId = list.find((m) => m.id === needle);
   if (byId) return view(byId);
   const low = needle.toLowerCase();
-  // Every name a person or agent may use: the host, the network's name and the display name ("Alice's MacBook Pro").
-  const names = (m: PairedMac) => [map?.get(m.id)?.host ?? m.name, m.name, computerLabel({ label: map?.get(m.id)?.label ?? m.label, hostName: m.hostName, name: m.name })].map((x) => x.toLowerCase());
+  // Every name a person or agent may use: the host, the network's name, the reported display name and the custom name.
+  const names = (m: PairedMac) =>
+    [map?.get(m.id)?.host ?? m.name, m.name, m.customName, computerLabel({ label: map?.get(m.id)?.label ?? m.label, hostName: m.hostName, name: m.name })]
+      .filter((x): x is string => typeof x === 'string' && x.length > 0)
+      .map((x) => x.toLowerCase());
   const exact = list.filter((m) => names(m).includes(low));
   if (exact.length === 1) return view(exact[0]);
   const sub = list.filter((m) => names(m).some((x) => x.includes(low)));
@@ -632,7 +646,7 @@ export const setGuardHello = (fn: GuardHello) => void (guardHello = fn);
 
 /** The upgrade to /macchannel (index.ts). */
 export async function handleMacUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, ctx: Ctx) {
-  // identify() takes a moment (tailscale whois): a computer that gave up meanwhile has closed the socket, and a write
+  // identify() takes a moment (the network's whois): a computer that gave up meanwhile has closed the socket, and a write
   // to it then fails with EPIPE. Without a listener that error ended the whole service.
   socket.on('error', () => {});
   const who = await identify(req, ctx).catch((e) => (e as Error).message);
@@ -664,7 +678,7 @@ let pairingAsked = pushPairing;
 export const setPairingAskedForTest = (fn: typeof pairingAsked | null) => void (pairingAsked = fn ?? pushPairing);
 
 /** One computer under two names: the same host name, apart from case, ".local", the "-2" a network adds to a
- *  second device of the same name (a computer that moved from Tailscale to the Taskdesk network) and dots versus
+ *  second device of the same name (a computer that joined again) and dots versus
  *  dashes (the network's name for "host.example.box" is "host-example-box"). */
 export function sameComputer(a: { name: string; hostName?: string }, b: { name: string; hostName?: string }): boolean {
   const norm = (s: string) => s.toLowerCase().replace(/\.local$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').replace(/-\d+$/, '');
@@ -678,7 +692,7 @@ function addPaired(d: Saved, key: string, node: MacNode) {
   if (d.quiet?.[key]) delete d.quiet[key][node.id];
   const entry: PairedMac = { id: node.id, name: node.name, pairedAt: Date.now(), ...(node.hostName ? { hostName: node.hostName } : {}), ...(node.label ? { label: node.label } : {}), ...(node.platform ? { platform: node.platform } : {}) };
   const existing = list.findIndex((m) => m.id === node.id);
-  if (existing >= 0) list[existing] = { ...entry, ...(list[existing].sameAs ? { sameAs: list[existing].sameAs } : {}) };
+  if (existing >= 0) list[existing] = { ...entry, ...(list[existing].sameAs ? { sameAs: list[existing].sameAs } : {}), ...(list[existing].customName ? { customName: list[existing].customName } : {}) };
   else list.push(entry);
   (d.all ??= {})[key] = list;
   if (!d.primary?.[key]) (d.primary ??= {})[key] = node.id;
@@ -728,7 +742,7 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
   // Heartbeat: a Mac that went to sleep or lost its network leaves this socket open with nobody behind it (no close
   // ever comes). The Mac pings every 30 s (macagent.ts) and sends stats every minute; nothing from it for SILENT_MS
   // ends the connection, so a dead channel never swallows a command. (The server's own WebSocket pings get no pong
-  // back through `tailscale serve`, so they cannot be the signal; the app-level ping keeps the path warm.)
+  // back through the network node's serve, so they cannot be the signal; the app-level ping keeps the path warm.)
   let seen = Date.now();
   const heard = () => (seen = Date.now());
   ws.on('ping', heard);
@@ -748,7 +762,7 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
     if (!m) return; // the JSON `null`: reading a field of it here would end the service
     if (m.t === 'hello' || m.t === 'stats') {
       const before = conn.info.caps?.join(',');
-      conn.info = { ...conn.info, ...macInfo(m) };
+      conn.info = { ...conn.info, ...macInfo(m), ...(typeof (m as { memTotalMb?: unknown }).memTotalMb === 'number' ? { statsAt: Date.now() } : {}) };
       if (m.t === 'stats') rememberGuard(key, conn);
       // New caps on a live channel (a helper replaced without a service restart, macagent.ts capsHere): the apps read
       // the computer again, and what waits for a cap it now has is asked again (`onMacCaps`; not the ready hooks, which
@@ -817,7 +831,7 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
           const d2 = load();
           if (own) {
             addPaired(d2, key, { ...node, hostName: conn.host, ...(conn.label ? { label: conn.label } : {}) });
-            // The computer it was before the move (Tailscale): linked, so the default follows whichever is online.
+            // The computer it was before it joined again: linked, so the default follows whichever is online.
             const prev = pairedList(d2, key).find((m) => m.id !== node.id && sameComputer(m, { name: node.name, hostName: conn.host }));
             const me = pairedList(d2, key).find((m) => m.id === node.id);
             if (prev && me) me.sameAs = prev.id;
@@ -1112,6 +1126,16 @@ export type PairedMacStatus = Omit<PairedMac, 'label'> & {
   info: MacInfo | null;
 };
 
+/** The person's own custom name for a paired computer (default: the primary one), or null if never renamed. */
+export function macCustomName(person: string | null, macId?: string | null): string | null {
+  const d = load();
+  const key = keyOf(person);
+  const list = pairedList(d, key);
+  const pid = primaryIdOf(d, key);
+  const target = macId ? list.find((m) => m.id === macId) : list.find((m) => m.id === pid) ?? list[0];
+  return target?.customName ?? null;
+}
+
 /** Every paired computer of `person` with what Settings › Passwords and keys › Your devices needs: its name, platform, whether it
  *  is connected and its caps (which can make a logins key, which can bind it). */
 export function pairedComputers(person: string | null): { id: string; name: string; label: string; platform: ComputerPlatform; online: boolean; primary: boolean; caps: string[] }[] {
@@ -1121,7 +1145,7 @@ export function pairedComputers(person: string | null): { id: string; name: stri
   return pairedList(d, key).map((m) => {
     const c = conns.get(key)?.get(m.id);
     const online = !!c?.ready;
-    return { id: m.id, name: (online ? c?.host : null) ?? m.name, label: computerLabel({ label: (online ? c?.label : null) ?? m.label, hostName: (online ? c?.host : null) ?? m.hostName, name: m.name }), platform: m.platform ?? 'mac', online, primary: m.id === pid, caps: online ? [...c!.info.caps] : [] };
+    return { id: m.id, name: (online ? c?.host : null) ?? m.name, label: macShownLabel(m, c), platform: m.platform ?? 'mac', online, primary: m.id === pid, caps: online ? [...c!.info.caps] : [] };
   });
 }
 
@@ -1139,7 +1163,7 @@ export function macStatusOf(person: string | null, macId?: string | null) {
     paired: target,
     online,
     host: online ? c!.host : null,
-    label: computerLabel({ label: (online ? c!.label : null) ?? target.label, hostName: (online ? c!.host : null) ?? target.hostName, name: target.name }),
+    label: macShownLabel(target, c),
     since: online ? c!.since : null,
     info: online ? c!.info : null,
   };
@@ -1165,7 +1189,7 @@ export function macStatus(person: string | null) {
         primary: m.id === pid,
         online,
         host: online ? c!.host : null,
-        label: computerLabel({ label: (online ? c!.label : null) ?? m.label, hostName: (online ? c!.host : null) ?? m.hostName, name: m.name }),
+        label: macShownLabel(m, c),
         since: online ? c!.since : null,
         info: online ? shownInfo(c!.info) : null,
       };
@@ -1252,7 +1276,7 @@ export function setPrimaryMac(person: string | null, macId: string) {
   changed(person);
 }
 
-/** Give a paired computer a name of the person's own (the list shows it; a live connection still shows its host name). */
+/** Give a paired computer a name of the person's own (shown in Environments, the sidebar and Your computer). */
 export function renameMac(person: string | null, macId: string, name: string) {
   const clean = name.trim().slice(0, 80);
   if (!clean) throw new Error('The name is empty.');
@@ -1260,7 +1284,7 @@ export function renameMac(person: string | null, macId: string, name: string) {
   const key = keyOf(person);
   const m = pairedList(d, key).find((x) => x.id === macId);
   if (!m) throw new Error('That computer is not paired.');
-  m.name = clean;
+  m.customName = clean;
   syncLegacy(d, key);
   save(d);
   changed(person);

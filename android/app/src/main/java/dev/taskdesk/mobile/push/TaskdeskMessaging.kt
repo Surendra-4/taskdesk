@@ -75,10 +75,10 @@ class TaskdeskMessaging : FirebaseMessagingService() {
         // The card's buttons (server push.ts categoryOf, the iPhone's categories): the recommended option for a question,
         // Reply typed in the notification and Remind in 1 hour for every task's card, Archive for a done card.
         if (taskId != null) {
-            // A Taskdesk-network server that is not the current one: its node would stop the current server's, so its
+            // A server that is not the current one: its node on the Taskdesk network would stop the current server's, so its
             // buttons open the app, which switches to it and does it there (an activity: Android does not let a
             // receiver open one after a notification's button).
-            val inApp = entry?.mesh != null && entry.id != dev.taskdesk.mobile.SavedServers.current(this)
+            val inApp = entry != null && entry.id != dev.taskdesk.mobile.SavedServers.current(this)
             fun action(name: String, mutable: Boolean = false, extra: Intent.() -> Unit): PendingIntent {
                 // Reply's text is filled in by the system, so its intent must stay changeable.
                 val flags = (if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE) or PendingIntent.FLAG_UPDATE_CURRENT

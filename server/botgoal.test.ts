@@ -7,13 +7,18 @@ const ok = (result: ReturnType<typeof changeGoal>) => {
   assert.ok(!('error' in result));
   return result;
 };
-test('goal proposal, owner approval, bounded runs, missing data and stop preserve unrelated jobs', () => {
+test('goal proposal, tracking by bot or owner, owner optimization approval, bounded runs, missing data and stop preserve unrelated jobs', () => {
   const jobs = [{ id: 'old', cron: '0 9 * * *', nextRunAt: 1, prompt: 'Other work' }];
   const g = ok(changeGoal(undefined, jobs, proposal, false, 'UTC')).goal!;
   const id = g.id;
-  assert.ok('error' in changeGoal(g, jobs, { action: 'track', id }, false, 'UTC'));
-  const tracked = ok(changeGoal(g, jobs, { action: 'track', id }, true, 'UTC'));
+  // A Bot can enable tracking directly once a baseline is measured (or propose with tracking: true).
+  const tracked = ok(changeGoal(g, jobs, { action: 'track', id }, false, 'UTC'));
+  assert.equal(tracked.goal!.tracking, true);
   assert.equal(tracked.jobs[1].cron, '1 9 * * *');
+  const direct = ok(changeGoal(undefined, jobs, { ...proposal, tracking: true }, false, 'UTC'));
+  assert.equal(direct.goal!.tracking, true);
+  assert.equal(direct.jobs.length, 2);
+  assert.ok('error' in changeGoal(undefined, jobs, { ...proposal, value: null, note: 'No rows', tracking: true }, false, 'UTC'));
   assert.match(goalRun(tracked.goal!, 'bot').prompt, /Measurement only/);
   const change = (action: string, owner = true, goal = tracked.goal!, fields = {}) =>
     changeGoal(goal, tracked.jobs, { action, id, ...fields }, owner, 'UTC');
@@ -115,7 +120,7 @@ test('tracking confirms the exact previewed first check and detects a newly occu
   assert.equal(preview.nextRunAt, Date.parse('2026-12-15T08:00:00Z'));
   assert.equal(g.tracking, false);
   const confirmation = { action: 'track', id: g.id, firstCheck: preview.nextRunAt };
-  assert.ok('error' in trackingJob(g, [], false, tz, now));
+  assert.ok(!('error' in trackingJob(g, [], false, tz, now)));
   assert.ok('error' in changeGoal(g, [{ ...preview, id: 'another-goal' }], confirmation, true, tz, now));
   assert.ok('error' in changeGoal(g, [], confirmation, true, tz, preview.nextRunAt));
   const tracked = ok(changeGoal(g, [], confirmation, true, tz, now));

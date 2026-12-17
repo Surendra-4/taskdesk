@@ -11,6 +11,7 @@ export type KeyHint = [key: string, label: string];
 
 export function ProviderCard({
   num,
+  leading,
   logo,
   name,
   badges,
@@ -20,6 +21,7 @@ export function ProviderCard({
   noteBad = false,
   bars,
   keys,
+  trailing,
   items = [],
   on = false,
   current = false,
@@ -32,6 +34,8 @@ export function ProviderCard({
 }: {
   /** Its number for 1–9 (0-based place; past 9 the room stays); none: a page without numbers, no room for them. */
   num?: number;
+  /** Leading slot inside the head (e.g. drag handle + global priority rank in the flat list). */
+  leading?: ReactNode;
   logo: ReactNode;
   name: string;
   badges?: ReactNode;
@@ -45,6 +49,8 @@ export function ProviderCard({
   bars?: ReactNode;
   /** The key hints, shown while the card is under the keyboard (`on`). */
   keys?: KeyHint[];
+  /** Extra control next to the ⋯ menu (e.g. per-row Auto / Ask first toggle). */
+  trailing?: ReactNode;
   items?: Item[];
   on?: boolean;
   current?: boolean;
@@ -60,6 +66,7 @@ export function ProviderCard({
     <>
       {num === undefined ? null : num < 9 ? <Kbd hint={!!onPick}>{num + 1}</Kbd> : <span className="kbd-space" />}
       <span className="acct-head">
+        {leading}
         {logo}
         <span className="acct-email">{name}</span>
         {badges}
@@ -80,7 +87,7 @@ export function ProviderCard({
     </>
   );
   return (
-    <div className={`pcard ${on ? 'on' : ''} ${current ? 'current' : ''} ${off ? 'faded' : ''} ${className}`} onMouseEnter={onHover}>
+    <div className={`pcard ${on ? 'on' : ''} ${current ? 'current' : ''} ${off ? 'faded' : ''} ${trailing ? 'has-trailing' : ''} ${className}`} onMouseEnter={onHover}>
       {onPick ? (
         <button type="button" className="pcard-pick" disabled={disabled} onClick={onPick} aria-keyshortcuts={ariaKeys(num !== undefined && num < 9 && num + 1)}>
           {body}
@@ -88,9 +95,10 @@ export function ProviderCard({
       ) : (
         <span className="pcard-pick static">{body}</span>
       )}
-      {items.length > 0 && (
+      {(trailing || items.length > 0) && (
         <span className="pcard-menu">
-          <RowMenu menu label={name} items={items} />
+          {trailing}
+          {items.length > 0 && <RowMenu menu label={name} items={items} />}
         </span>
       )}
       {Children.toArray(children).length > 0 && <div className="pcard-more">{children}</div>}

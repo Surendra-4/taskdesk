@@ -3,8 +3,10 @@
 // page state, a late answer to the old connection never reaches the new one, and "stop" ends Chrome.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { until } from './testuntil.ts';
@@ -121,4 +123,26 @@ test('overlapping starts for one profile launch once and adopt once', async (t) 
   const req = { op: 'ensure' as const, name: 'overlap', dir: path.join(TMP, 'overlap'), xvfb: path.join(TMP, 'missing-xvfb'), bin: process.execPath, args: ['-e', 'setTimeout(() => {}, 30000)'] };
   const [first, second] = await Promise.all([browser.ensure(req), browser.ensure(req)]);
   assert.deepEqual([first.adopted, second.adopted], [false, true]);
+});
+
+// Host and service as processes of their own. A script stands in for Chrome: it writes its flags down and ends with the host.
+test('a host that started again by itself: Chrome gets the port of its new local proxy', async (t) => {
+  const bin = path.join(TMP, 'chrome'), flags = path.join(TMP, 'flags'), sock = path.join(TMP, 'again.sock');
+  fs.writeFileSync(bin, `#!/bin/sh\n[ "$1" = --version ] || echo "$@" > '${flags}'\nexec cat <&3\n`, { mode: 0o755 });
+  const env = { ...process.env, TASKDESK_BROWSER_HOST_SOCKET: sock, TASKDESK_BROWSER_BIN: bin, TASKDESK_BROWSER_HEADLESS: '1', TASKDESK_BROWSER_PROXY: 'http://127.0.0.1:9' };
+  const run = (...args: string[]) => {
+    const p = spawn(process.execPath, args, { cwd: import.meta.dirname, env, stdio: 'ignore' });
+    t.after(() => p.kill('SIGKILL'));
+    return p;
+  };
+  const started = () => until('Chrome', () => fs.existsSync(flags) && fs.readFileSync(flags, 'utf8'), 60_000);
+  const host = run('browserhost.ts');
+  await until('the host', () => hostUp(sock));
+  run('-e', "import('./browser.ts').then((b) => b.startBrowsers())");
+  await started();
+  host.kill('SIGKILL');
+  fs.rmSync(flags);
+  run('browserhost.ts');
+  const port = Number(/--proxy-server=http:\/\/127\.0\.0\.1:(\d+)/.exec(await started())![1]);
+  await new Promise((resolve, reject) => net.connect(port, '127.0.0.1').once('connect', resolve).once('error', reject));
 });

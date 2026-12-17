@@ -1,11 +1,14 @@
-// Keep awake: while at least one task is in Working (not Needs input, Workflows or Reminders), the Mac
-// does not sleep, also with the lid closed and on battery (`pmset disablesleep 1`). With no working task
-// sleep is allowed again. Off in the settings (⇧W) = Taskdesk never holds the Mac awake.
+// Keep awake: while at least one task is in Working (not Needs input, Workflows or Reminders), the computer
+// does not sleep. With no working task sleep is allowed again. Off in the settings (⇧W) = Taskdesk never holds
+// the computer awake.
 //
-// It shares taskdesk's awake markers (~/.claude/awake, hooks/lid-awake.sh): Taskdesk keeps one marker
-// `taskdesk-<port>.busy` with its own PID and start time, and lets the kit script decide, so the two never fight.
-// Without taskdesk Taskdesk switches pmset itself. Both need the sudoers rule for exactly
-// `pmset -a disablesleep 1|0` (`taskdesk setup --awake` prints it; sudoersCommand() below too).
+// - macOS: `pmset disablesleep 1` (lid closed and on battery too). Shares taskdesk's awake markers
+//   (`~/.claude/awake`, hooks/lid-awake.sh): Taskdesk keeps one marker `taskdesk-<port>.busy` with its own PID and
+//   start time, and lets the kit script decide, so the two never fight. Without taskdesk Taskdesk switches pmset
+//   itself. Both need the sudoers rule for `pmset -a disablesleep 1|0` (`taskdesk setup --awake` / sudoersCommand()).
+// - Linux & Windows: a small holder process (server/awakehold.ts): `systemd-inhibit` on Linux (lid closed too;
+//   works out of the box in an active desktop session, one-time polkit rule otherwise) and Windows PowerShell
+//   `SetThreadExecutionState` on Windows (no admin setup; lid close follows the power plan).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +16,8 @@ import { execFile, execFileSync } from 'node:child_process';
 import { listTasks, onChange, type Task } from './store.ts';
 import { getSettings } from './settings.ts';
 import { awakeCount } from './awakelease.ts';
+import { Holder, awakeStateFor, holderPlatform, probeLinux, windowsReady } from './awakehold.ts';
+import { isServer } from './mode.ts';
 import { viewOf } from '../web/view.ts';
 
 const KIT_DIR = path.resolve(import.meta.dirname, '..', 'kit');
@@ -22,6 +27,9 @@ const DIR = path.join(os.homedir(), '.claude', 'awake');
 const MARKER = path.join(DIR, `taskdesk-${process.env.TASKDESK_PORT ?? '5270'}.busy`);
 const SUDOERS = '/etc/sudoers.d/pmset-awake';
 const TICK_MS = 60_000; // the kit drops busy markers without activity after 45 min: touch it each minute
+
+const supported = () => process.platform === 'darwin' || holderPlatform(process.platform);
+const holder = holderPlatform(process.platform) ? new Holder(process.platform) : null;
 
 /** Count running tasks, including ones with open cards unless put in Later. */
 const working = (t: Task, now: number) => t.status !== 'archived' && viewOf(t, now) !== 'reminders' && (t.busy || t.status === 'working');
@@ -43,7 +51,7 @@ export function setChannelBusy(n: number, tools = 0): void {
   const before = workingCount() > 0;
   channelBusy = n;
   toolBusy = tools;
-  if (before !== workingCount() > 0 && process.platform === 'darwin') {
+  if (before !== workingCount() > 0 && supported()) {
     lastWant = null;
     recheckAwake();
   }
@@ -65,10 +73,10 @@ function kitScript(): string | null {
   return fs.existsSync(p) ? p : null;
 }
 
-/** "PID start-time" in the format lid-awake.sh checks (`ps -o lstart=`, whitespace normalized). */
+/** "PID start-time" in the format lid-awake.sh checks (`ps -o lstart=` in English, LC_ALL=C, whitespace normalized). */
 function owner(): string {
   try {
-    const start = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8' }).trim().split(/\s+/).join(' ');
+    const start = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } }).trim().split(/\s+/).join(' ');
     return `${process.pid} ${start}`;
   } catch {
     return '';
@@ -92,19 +100,45 @@ export function sudoersReady(): boolean {
   }
 }
 
-/** The one-time command that allows the switch (null when it is allowed already). */
+/** The one-time command that allows the switch on macOS (null when it is allowed already). */
 export function sudoersCommand(): string | null {
   if (sudoersReady()) return null;
   const rule = `${os.userInfo().username} ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0`;
   return `echo '${rule}' | sudo tee ${SUDOERS} >/dev/null && sudo chmod 440 ${SUDOERS} && sudo visudo -cf ${SUDOERS}`;
 }
 
+function platformState() {
+  return awakeStateFor(process.platform, {
+    darwinReady: sudoersReady,
+    darwinCommand: sudoersCommand,
+    linuxProbe: probeLinux,
+    username: () => os.userInfo().username,
+    winReady: windowsReady,
+  });
+}
+
+/** Whether this computer lets Taskdesk prevent sleep right now (pmset sudoers on macOS, systemd-inhibit on Linux, PowerShell on Windows). */
+export function awakeReady(): boolean {
+  return platformState().ready;
+}
+
+/** The one-time command to allow keep awake here, or null when ready, not needed, or unavailable. */
+export function awakeCommand(): string | null {
+  return platformState().command;
+}
+
 let me = '';
-let held = false; // our marker exists
+let held = false; // our marker exists (macOS) or holder is active (Windows/Linux)
 let busyApply: Promise<void> | null = null;
 let again = false;
 
 async function apply(): Promise<void> {
+  if (holder) {
+    const want = workingCount() > 0;
+    holder.set(want);
+    held = holder.held;
+    return;
+  }
   if (process.platform !== 'darwin') return;
   const want = workingCount() > 0;
   fs.mkdirSync(DIR, { recursive: true });
@@ -128,6 +162,7 @@ async function apply(): Promise<void> {
 
 /** Re-checks now (serialized: a change while a check runs leads to one more check). */
 export function recheckAwake(): void {
+  if (isServer()) return; // server mode has no keep awake (mode.ts): the computer is not the person's desktop
   if (busyApply) {
     again = true;
     return;
@@ -144,14 +179,16 @@ export function recheckAwake(): void {
 }
 
 export function awakeStatus() {
-  return { on: getSettings().keepAwake, working: workingCount(), sessions: channelBusy, tools: toolBusy, holding: held, ready: process.platform === 'darwin' && sudoersReady(), command: sudoersCommand() };
+  const state = platformState();
+  return { on: getSettings().keepAwake, working: workingCount(), sessions: channelBusy, tools: toolBusy, holding: holder ? holder.held : held, ready: state.ready, command: state.command, lid: state.lid };
 }
 
 let lastWant: boolean | null = null;
 
-export function startAwake(): void {
-  if (process.platform !== 'darwin') return;
-  // Task changes come often (every event); only a change of "any task working" needs pmset at once.
+/** `tickMs`: how often to re-check without a task change (tests make it short). */
+export function startAwake({ tickMs = TICK_MS }: { tickMs?: number } = {}): void {
+  if (!supported() || isServer()) return;
+  // Task changes come often (every event); only a change of "any task working" needs an update at once.
   onChange((msg) => {
     const type = (msg as { type?: string })?.type;
     if (type !== 'task' && type !== 'task-deleted') return;
@@ -161,10 +198,19 @@ export function startAwake(): void {
       recheckAwake();
     }
   });
-  setInterval(recheckAwake, TICK_MS).unref();
+  // Every minute, on every platform: macOS touches its marker; Linux and Windows start the holder again when it ended
+  // by itself (refused before the polkit rule, killed, crashed) while chats still work (#4507). Holder.set(true) does
+  // nothing while it runs.
+  setInterval(recheckAwake, tickMs).unref();
   recheckAwake();
-  // Never leave the Mac unable to sleep after Taskdesk stops (the kit also drops a marker whose process is gone).
+  // Never leave the computer unable to sleep after Taskdesk stops (on macOS the kit also drops a stale marker;
+  // on Windows/Linux closing stdin ends the holder even if Taskdesk is killed).
   const release = () => {
+    if (holder) {
+      holder.set(false);
+      held = false;
+      return;
+    }
     try {
       fs.rmSync(MARKER, { force: true });
       const kit = kitScript();
@@ -174,6 +220,7 @@ export function startAwake(): void {
       // best effort
     }
   };
+  if (holder) process.once('exit', release);
   for (const sig of ['SIGTERM', 'SIGINT'] as const)
     process.once(sig, () => {
       release();

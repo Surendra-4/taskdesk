@@ -2,10 +2,10 @@ import SwiftUI
 
 /// Settings › Team, admins of a shared server only, as the web's (web/People.tsx): who is on this server, adding a
 /// person, their invite link, their role and removing them. Add person (top right) opens one row at the top of the
-/// list: name, on a Tailscale server their login, Member or Admin, Add. The service cannot create Linux users, so Add
-/// leaves a request a root unit carries out in seconds, without a restart (server/addperson.ts); the new person shows at
-/// once with the step root is at, then (Taskdesk network) Copy invite link with the time it is still valid, and New link
-/// once it ran out. "Invited" stands for the role until they joined. GET/POST /api/people-admin, admins only, never
+/// list: name, Member or Admin, Add (on a server without the Taskdesk network it says to set that up first: people join
+/// it with a code). The service cannot create Linux users, so Add leaves a request a root unit carries out in seconds,
+/// without a restart (server/addperson.ts); the new person shows at once with the step root is at, then Copy invite link
+/// with the time it is still valid, and New link once it ran out. "Invited" stands for the role until they joined. GET/POST /api/people-admin, admins only, never
 /// agents. Each other person's row has a ⋯ menu: New invite link (while invited, POST /api/people-admin/:id/invite),
 /// Make admin / Make member (POST /api/people-admin/:id) and Remove from server… (DELETE, confirmed inside the list).
 
@@ -15,12 +15,11 @@ struct PeopleAdmin: Decodable, Equatable {
         var id: String
         var name: String
         var admin: Bool
-        var login: String
         /// Added here and not joined yet (no sign-in, no device).
         var invited: Bool?
         /// Root is still at it: "account", "gateway" or "invite".
         var setup: String?
-        /// Their invite link while it is valid (Taskdesk network servers).
+        /// Their invite link while it is valid.
         var invite: Invite?
     }
     struct Status: Decodable, Equatable {
@@ -46,9 +45,8 @@ private struct PersonRemoved: Decodable { var note: String? }
 extension API {
     func peopleAdmin() async throws -> PeopleAdmin { try JSONDecoder().decode(PeopleAdmin.self, from: await send("/api/people-admin", timeout: 20)) }
     /// The request id root carries out.
-    func addPerson(name: String, login: String?, admin: Bool) async throws -> String {
-        var b: [String: Any] = ["name": name, "admin": admin]
-        if let login { b["login"] = login }
+    func addPerson(name: String, admin: Bool) async throws -> String {
+        let b: [String: Any] = ["name": name, "admin": admin]
         return try JSONDecoder().decode(PersonAdded.self, from: await send("/api/people-admin", method: "POST", body: b, timeout: 30)).rid
     }
     /// A person's role (POST /api/people-admin/:id); never your own, never the last admin (the server refuses both).
@@ -71,7 +69,6 @@ struct PeopleView: View {
     @State private var error: String?
     @State private var adding = false
     @State private var name = ""
-    @State private var login = ""
     @State private var admin = false
     @State private var sending = false
     @State private var confirming: String?
@@ -149,13 +146,13 @@ struct PeopleView: View {
         }
     }
 
-    /// The add row: name, the login on a Tailscale server, Member or Admin, Add.
+    /// The add row: name, Member or Admin, Add. Without the Taskdesk network on the server nobody can join: it says so.
     @ViewBuilder private func addRow(mesh: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField(tr("Name"), text: Binding(get: { name }, set: { name = String($0.prefix(40)) }))
                 .autocorrectionDisabled().disabled(sending).focused($nameFocused)
             if !mesh {
-                TextField(tr("Tailscale login"), text: $login).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(sending)
+                Text(tr("Set up the Taskdesk network on this server first: people join it with a code.")).font(.caption).foregroundStyle(.orange)
             }
             HStack {
                 Picker(tr("Role"), selection: $admin) {
@@ -175,7 +172,7 @@ struct PeopleView: View {
     @ViewBuilder private func personRow(_ p: PeopleAdmin.Person, mesh: Bool, isSelf: Bool, lastAdmin: Bool) -> some View {
         let live = p.invite.flatMap { $0.expires / 1000 > now.timeIntervalSince1970 ? $0 : nil }
         HStack(spacing: 8) {
-            Text(mesh || p.login.isEmpty ? p.name : "\(p.name) · \(p.login)").lineLimit(1)
+            Text(p.name).lineLimit(1)
             Spacer()
             if let step = p.setup {
                 Text(tr(Self.steps[step] ?? "Creating account…")).font(.subheadline).foregroundStyle(.secondary).shimmer() // i18n-ignore
@@ -208,7 +205,6 @@ struct PeopleView: View {
     private func closeAdd() {
         adding = false
         name = ""
-        login = ""
         admin = false
     }
 
@@ -258,7 +254,7 @@ struct PeopleView: View {
 
     private var canAdd: Bool {
         guard let data else { return false }
-        return data.status.installed && !name.trimmingCharacters(in: .whitespaces).isEmpty && (data.mesh || !login.trimmingCharacters(in: .whitespaces).isEmpty) && !sending
+        return data.status.installed && !name.trimmingCharacters(in: .whitespaces).isEmpty && data.mesh && !sending
     }
 
     private func load() async {
@@ -281,12 +277,12 @@ struct PeopleView: View {
     }
 
     private func add() async {
-        guard let api = store.api, let data else { return }
+        guard let api = store.api, data != nil else { return }
         error = nil
         sending = true
         defer { sending = false }
         do {
-            _ = try await api.addPerson(name: name.trimmingCharacters(in: .whitespaces), login: data.mesh ? nil : login.trimmingCharacters(in: .whitespaces), admin: admin)
+            _ = try await api.addPerson(name: name.trimmingCharacters(in: .whitespaces), admin: admin)
             closeAdd()
             await load()
         } catch {

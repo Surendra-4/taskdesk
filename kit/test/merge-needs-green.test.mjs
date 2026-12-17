@@ -146,6 +146,15 @@ test('merges by a full path, \\gh, -R before merge or the REST merge call are fo
   }
 })
 
+test('a merge behind a token from $(…), env -u, if or { is found too', () => {
+  for (const c of ['GH_TOKEN=$(gh auth token) gh pr merge 5', 'GH_TOKEN="$(cat "$HOME/.token")" gh pr merge 5', 'env -u GH_TOKEN gh pr merge 5', 'if ! gh pr merge 5; then exit 1; fi', 'x || { gh pr merge 5; }', '(cd x && gh pr merge 5)']) {
+    assert.deepEqual(mergeTarget(bash(c)), { target: '5', repo: null }, c)
+  }
+  assert.deepEqual(mergeTarget(bash('OUT=$(gh pr merge 5 --repo o/r)')), { target: '5', repo: 'o/r' })
+  assert.ok(cancelBlock(bash('GH_TOKEN=$(gh auth token) gh run cancel 123')))
+  assert.equal(mergeTarget(bash('TITLE="gh pr merge 5" gh pr view 5')), null)
+})
+
 test('the GitHub plugin and the claude.ai connector merge and cancel like a GitHub server of its own', () => {
   const pr = { owner: 'o', repo: 'r', pullNumber: 5 }
   // Claude Code names a plugin's tools mcp__plugin_<plugin>_<server>__<tool>.

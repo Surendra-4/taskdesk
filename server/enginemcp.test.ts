@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { CALLER, setTaskdeskHandler, dropEngineServers, engineServerNames, handleEngineMcp, registerEngineServers, splitMcpTool, type SdkServer } from './enginemcp.ts';
+import { CALLER, setTaskdeskHandler, dropEngineServers, engineSafeAnswer, engineSafeSchema, engineServerNames, handleEngineMcp, re2SafePattern, registerEngineServers, splitMcpTool, type SdkServer } from './enginemcp.ts';
 
 /** A fake SDK server like proxyServer's: answers tools/list and tools/call, out of order. */
 function fake(name: string): SdkServer & { calls: string[] } {
@@ -172,4 +172,91 @@ test('dropping a turn before dispatch does not call a ready connector', async ()
   assert.equal(reply?.id, 0);
   assert.equal(reply?.error?.code, -32000);
   assert.deepEqual(server.calls, ['tools/list']);
+});
+
+test('engineSafeSchema: an array without items gets items {} at any depth; the rest stays, the original too', () => {
+  // HubSpot's search-objects: Gemini refused the whole turn over values' missing items.
+  const hubspot = {
+    type: 'object',
+    properties: {
+      filterGroups: { type: 'array', items: { type: 'object', properties: { filters: { type: 'array', items: { type: 'object', properties: { propertyName: { type: 'string' }, values: { type: 'array', description: 'Values' } } } } } } },
+      // A property named like a keyword is a property, not a keyword.
+      items: { type: 'string' },
+      type: { type: ['array', 'null'] },
+      tags: { type: 'array', items: { type: 'string' } },
+      pick: { anyOf: [{ type: 'array' }, { type: 'null' }] },
+    },
+    required: ['filterGroups'],
+    $defs: { Ids: { type: 'array' } },
+    default: { tags: [] },
+  };
+  const copy = JSON.parse(JSON.stringify(hubspot));
+  const safe = engineSafeSchema(hubspot) as typeof hubspot;
+  assert.deepEqual(hubspot, copy, 'the cached schema is never changed');
+  const values = (safe.properties.filterGroups.items.properties.filters.items.properties.values as Record<string, unknown>);
+  assert.deepEqual(values, { type: 'array', description: 'Values', items: {} });
+  assert.deepEqual(safe.properties.items, { type: 'string' });
+  assert.deepEqual(safe.properties.type, { type: ['array', 'null'], items: {} });
+  assert.deepEqual(safe.properties.tags, { type: 'array', items: { type: 'string' } });
+  assert.deepEqual(safe.properties.pick, { anyOf: [{ type: 'array', items: {} }, { type: 'null' }] });
+  assert.deepEqual(safe.$defs, { Ids: { type: 'array', items: {} } });
+  assert.deepEqual(safe.required, ['filterGroups']);
+  assert.deepEqual(safe.default, { tags: [] });
+});
+
+test('engineSafeAnswer: only a tools/list answer changes', () => {
+  const list = { jsonrpc: '2.0', id: 1, result: { tools: [{ name: 'a', inputSchema: { type: 'object', properties: { v: { type: 'array' } } } }, { name: 'b' }] } };
+  assert.deepEqual(engineSafeAnswer({ method: 'tools/list' }, list).result.tools, [{ name: 'a', inputSchema: { type: 'object', properties: { v: { type: 'array', items: {} } } } }, { name: 'b' }]);
+  const call = { jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'x', inputSchema: { type: 'array' } }] } };
+  assert.equal(engineSafeAnswer({ method: 'tools/call' }, call), call);
+  assert.equal(engineSafeAnswer({ method: 'tools/list' }, null), null);
+  const err = { jsonrpc: '2.0', id: 3, error: { code: 1, message: 'x' } };
+  assert.equal(engineSafeAnswer({ method: 'tools/list' }, err), err);
+});
+
+test('re2SafePattern and engineSafeSchema drop Perl-only regexes (Canva lookahead) while keeping RE2 patterns and character classes', () => {
+  // Canva import-design-from-url: agy's Go draft-07 validator failed toolbox construction on `(?!`.
+  const canva = '^https:\\/\\/(?!.*canva\\.com\\/design\\/)(?!.*files\\.oaiusercontent\\.com).*';
+  assert.equal(re2SafePattern(canva), false);
+  assert.equal(re2SafePattern('(?=foo)bar'), false);
+  assert.equal(re2SafePattern('(?<=foo)bar'), false);
+  assert.equal(re2SafePattern('(?<!foo)bar'), false);
+  assert.equal(re2SafePattern('(?>foo)'), false);
+  assert.equal(re2SafePattern('(foo)\\1'), false);
+  assert.equal(re2SafePattern('a++'), false);
+  assert.equal(re2SafePattern('a*+'), false);
+  // Other Perl/ECMA forms Go's RE2 parser rejects must also drop the pattern from tool schemas.
+  for (const bad of ['(?P=name)', '(?#comment)a', '(?|a|b)', '\\Z', '\\G', '\\k<name>', '\\K', '\\C', '\\R', '\\X', '[a', 'a\\']) assert.equal(re2SafePattern(bad), false, bad);
+  assert.equal(re2SafePattern('(?P<word>[a-z]+)'), true);
+  assert.equal(re2SafePattern('(?i:abc)'), true);
+  // Resend's RFC-style email pattern has `+` and `?` inside `[...]`: valid RE2 and must stay.
+  const resendEmail = "^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$";
+  assert.equal(re2SafePattern(resendEmail), true);
+  assert.equal(re2SafePattern('^[a-z0-9_-]+$'), true);
+  assert.equal(re2SafePattern('^\\(?!not-a-lookahead\\)$'), true);
+  assert.equal(re2SafePattern('[(?!)]+'), true);
+
+  const schema = {
+    type: 'object',
+    properties: {
+      url: { type: 'string', pattern: canva, description: 'Public HTTPS URL' },
+      email: { type: 'string', pattern: resendEmail },
+      // A property literally named "pattern" is a schema, not a regex keyword.
+      pattern: { type: 'string', pattern: '^[a-z]+$' },
+      nullItems: { type: 'array', items: null },
+    },
+    patternProperties: {
+      '^(?!bad_).*': { type: 'string' },
+      '^ok_': { type: 'array' },
+    },
+  };
+  const safe = engineSafeSchema(schema) as {
+    properties: Record<string, Record<string, unknown>>;
+    patternProperties: Record<string, Record<string, unknown>>;
+  };
+  assert.deepEqual(safe.properties.url, { type: 'string', description: 'Public HTTPS URL' });
+  assert.deepEqual(safe.properties.email, { type: 'string', pattern: resendEmail });
+  assert.deepEqual(safe.properties.pattern, { type: 'string', pattern: '^[a-z]+$' });
+  assert.deepEqual(safe.properties.nullItems, { type: 'array', items: {} });
+  assert.deepEqual(safe.patternProperties, { '^ok_': { type: 'array', items: {} } });
 });

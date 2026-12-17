@@ -36,3 +36,13 @@ test('undo of an idle task puts back its state as before', async () => {
   const t = await undoArchive('input', 'done');
   assert.deepEqual([t.status, t.pending], ['input', 'done']);
 });
+
+test('undo of an archive puts back the reminder\'s follow-up and its card (#3662)', async () => {
+  const until = Date.now() + 3_600_000;
+  const t = store.createTask({ prompt: 'x', cwd: dir, model: 'opus' });
+  const remindThen = { reply: 'Check the ticket again', askId: 'ask-42' };
+  store.updateTask(t.id, { status: 'input', pending: 'ask', remindAt: until, remindThen });
+  await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/archive`, {});
+  await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/restore`, { status: 'input', pending: 'ask', remindAt: until, remindThen, resume: false });
+  assert.deepEqual(store.getTask(t.id)!.remindThen, remindThen);
+});

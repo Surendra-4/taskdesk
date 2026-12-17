@@ -18,7 +18,7 @@ process.env.TASKDESK_RETRO = 'off';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 const STATUS = path.join(dir, 'status.json');
 process.env.TASKDESK_SECURITY_STATUS = STATUS;
-const person = (id: string, admin: boolean) => ({ id, name: id, logins: [`${id}@example.com`], linuxUser: `td-${id}`, admin, git: { name: id, email: `${id}@example.com` }, gateway: { port: 7400 }, accountOrder: [], allowAgentWake: 'no' });
+const person = (id: string, admin: boolean) => ({ id, name: id, linuxUser: `td-${id}`, admin, git: { name: id, email: `${id}@example.com` }, gateway: { port: 7400 }, accountOrder: [], allowAgentWake: 'no' });
 fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify({ people: [person('ann', true), person('bob', false)] }));
 
 const s = await import('./serversecurity.ts');
@@ -36,7 +36,8 @@ test('parseSecurity: missing = not installed; odd values left out; seconds becom
   assert.equal(p.firewall, undefined);
   assert.equal(p.updates, true);
   assert.equal(p.revertAt, 1700000600000);
-  assert.deepEqual(p.ports, [{ proto: 'tcp', port: 22, addr: '0.0.0.0', exposure: 'open', what: 'sshd' }]);
+  assert.deepEqual(p.ports, [{ proto: 'tcp', port: 22, addr: '0.0.0.0', exposure: 'open', what: 'sshd' }]);  assert.equal(p.network, 'mesh');
+  assert.equal(s.parseSecurity(JSON.stringify({ network: 'tailscale' })).network, undefined, 'only the Taskdesk network');
 });
 
 test('securityRequest and securityDone', () => {

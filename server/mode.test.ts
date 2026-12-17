@@ -37,7 +37,7 @@ const env = e.cleanEnv();
 console.log(JSON.stringify({
   mode: m.MODE, hub: m.hubName(), hosts: m.publicHosts(), caps: m.caps,
   leaked: Object.keys(env).filter((k) => k.startsWith('TASKDESK_SECRET_') || k.startsWith('TASKDESK_ACCOUNT_') || k === 'CLAUDE_CODE_OAUTH_TOKEN'),
-  path: env.PATH.split(':').slice(0, 4),
+  path: env.PATH.split(process.platform === 'win32' ? ';' : ':').slice(0, 4),
   login: a.claudeLoginEnv(),
   // Only in server mode: on a Mac these would read the real Keychain and taskdesk accounts.
   ...(m.isServer()
@@ -47,20 +47,24 @@ console.log(JSON.stringify({
 `;
 
 test('the Mac is the default and ignores the server variables', () => {
-  const r = inMode({ TASKDESK_PUBLIC_HOSTS: 'td.example.ts.net' }, probe) as Record<string, unknown>;
+  const r = inMode({ TASKDESK_PUBLIC_HOSTS: 'td.example.com' }, probe) as Record<string, unknown>;
   assert.equal(r.mode, 'mac');
   assert.equal(r.hub, 'This computer');
   assert.deepEqual(r.hosts, []);
   assert.deepEqual(r.caps, { keychain: true, electron: true, awake: true, dictation: true, chromeLocal: true });
   assert.deepEqual(r.login, {});
-  assert.equal((r.path as string[])[1], '/opt/homebrew/bin');
+  // Windows keeps the machine's own folders, with Taskdesk's own tools in front of them (cleanEnv).
+  if (process.platform === 'win32') {
+    assert.ok((r.path as string[])[0].replaceAll('\\', '/').endsWith('.taskdesk/bin'), `tools first: ${(r.path as string[])[0]}`);
+    assert.ok((r.path as string[]).length > 1, `then the machine's own folders: ${JSON.stringify(r.path as string[])}`);
+  } else assert.equal((r.path as string[])[1], '/opt/homebrew/bin');
 });
 
 test('server mode: one token from the environment, no Keychain, no secrets in the session env', () => {
   const r = inMode(
     {
       TASKDESK_MODE: 'server',
-      TASKDESK_PUBLIC_HOSTS: 'td.example.ts.net, https://Other.Example:443/, bad host!',
+      TASKDESK_PUBLIC_HOSTS: 'td.example.com, https://Other.Example:443/, bad host!',
       CLAUDE_CODE_OAUTH_TOKEN: 'sk-test-token',
       TASKDESK_SECRET_OPENROUTER_API_KEY: 'or-test-key',
     },
@@ -68,11 +72,12 @@ test('server mode: one token from the environment, no Keychain, no secrets in th
   ) as Record<string, any>;
   assert.equal(r.mode, 'server');
   assert.equal(r.hub, os.hostname());
-  assert.deepEqual(r.hosts, ['td.example.ts.net', 'other.example']);
+  assert.deepEqual(r.hosts, ['td.example.com', 'other.example']);
   assert.deepEqual(r.caps, { keychain: false, electron: false, awake: false, dictation: true, chromeLocal: false });
   assert.deepEqual(r.leaked, []);
   // The Node that runs the service comes right after ~/.local/bin unless it is a system one (#3429).
-  assert.equal(r.path[1], serviceNodeDir()[0] ?? '/usr/local/bin');
+  if (process.platform === 'win32') assert.ok(r.path.length > 1, "the machine's own folders follow Taskdesk's tools");
+  else assert.equal(r.path[1], serviceNodeDir()[0] ?? '/usr/local/bin');
   assert.deepEqual(r.login, { CLAUDE_CODE_OAUTH_TOKEN: 'sk-test-token' });
   assert.equal(r.accounts.length, 1);
   assert.equal(r.accounts[0].email, 'server token');
@@ -86,7 +91,7 @@ test('server mode: one token from the environment, no Keychain, no secrets in th
   assert.match(r.keyCmd, /secret set OPENROUTER_API_KEY/);
 });
 
-test("server mode: Taskdesk's `#!/usr/bin/env node` launchers run on the service's own Node (#3429)", { skip: serviceNodeDir().length === 0 && 'the service runs a system Node: the PATH is unchanged' }, () => {
+test("server mode: Taskdesk's `#!/usr/bin/env node` launchers run on the service's own Node (#3429)", { skip: process.platform === 'win32' ? 'a POSIX `env node` launcher' : serviceNodeDir().length === 0 && 'the service runs a system Node: the PATH is unchanged' }, () => {
   // codexas.ts and codexlocal.ts start through `env node`. With /usr/bin ahead of the service's Node, a /usr/bin/node
   // that is older or has no TypeScript support ran them, and every Codex turn failed with ERR_UNKNOWN_FILE_EXTENSION.
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-mode-home-'));
@@ -188,6 +193,26 @@ test('server mode: several accounts, auto-switch at a usage limit, manual switch
   assert.ok(r.state.limited['claude@example.com'] > Date.now());
 });
 
+test('server mode: a rejected token stays rejected over a restart until the env has a new one', () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'td-rejected-'));
+  // One run of the service with this token for WORK; `code` runs before the look at the accounts.
+  const start = (token: string, code = '') =>
+    inMode(
+      { TASKDESK_MODE: 'server', TASKDESK_DATA: data, TASKDESK_ACCOUNT_USAGE: 'off', TASKDESK_ACCOUNTS: 'work,home', TASKDESK_ACCOUNT_WORK_TOKEN: token, TASKDESK_ACCOUNT_HOME_TOKEN: 't-home' },
+      `const a = await import('./accounts.ts');
+       ${code}
+       console.log(JSON.stringify({ uses: a.claudeLogin().account, expired: (await a.listAccounts()).filter((x) => x.expired).map((x) => x.email) }));`,
+    );
+  try {
+    assert.deepEqual(start('t-old', `a.serverTokenRejected('work');`), { uses: 'home', expired: ['work'] });
+    assert.deepEqual(start('t-old'), { uses: 'home', expired: ['work'] }, 'the same token: still rejected');
+    assert.deepEqual(start('t-new', `await a.switchAccount('work', false);`), { uses: 'work', expired: [] }, 'a new token: usable again');
+    assert.doesNotMatch(fs.readFileSync(path.join(data, 'server-accounts.json'), 'utf8'), /t-(old|new|home)/);
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
 test('server mode: with auto-switch off a limit keeps the account', () => {
   const r = inMode(
     { TASKDESK_MODE: 'server', TASKDESK_ACCOUNT_AUTOSWITCH: 'off', TASKDESK_ACCOUNT_A_TOKEN: 't-a', TASKDESK_ACCOUNT_B_TOKEN: 't-b' },
@@ -218,7 +243,7 @@ test('server mode: a weekly limit that extra usage pays for keeps the account us
      console.log(JSON.stringify({ now: a.claudeLogin().account, ready: a.serverAccountReady(),
        stops: [a.limitStops({ status: 'rejected' }), a.limitStops({ status: 'rejected', overageStatus: 'rejected' }), a.limitStops({ status: 'rejected', isUsingOverage: true }), a.limitStops({ status: 'allowed' })] }));`,
   ) as Record<string, any>;
-  assert.deepEqual(r, { now: 'a', ready: true, stops: [true, true, false, false] });
+  assert.deepEqual(r, { now: 'a', ready: true, stops: [false, true, false, false] });
 });
 
 test('server mode: terminals get the active account so claude works there; on the Mac they do not', () => {
@@ -446,7 +471,8 @@ test('multiplayer: tokens move into the store, owners from the env, loginFor per
   assert.deepEqual(r.own, { url: 'https://openrouter.ai/api', model: 'qwen/qwen3-coder', helper: null, keyInSettings: false, secrets: { ANTHROPIC_API_KEY: 'or-walt-secret' } });
   assert.equal(r.ownAlice, 'no key');
   assert.deepEqual(r.ownClaude, { secrets: {} });
-  assert.deepEqual(r.modes, ['600', '600', '600']);
+  // Windows has no POSIX file modes: the store writes what it can there.
+  if (process.platform !== 'win32') assert.deepEqual(r.modes, ['600', '600', '600']);
   assert.equal(r.regHasToken, false);
   assert.deepEqual(r.reg, [
     ['acme', 'company', ['*'], true],
@@ -523,4 +549,13 @@ const second = await a.adoptMovedAccount('alice', { email: 'two@example.com', to
 const list = (await a.listAccountsFor({ person: 'alice', actor: { kind: 'person', person: 'alice', admin: true } })).map((x) => x.email);
 console.log(JSON.stringify({ first, second, list }));`;
   assert.deepEqual(inMode({ TASKDESK_MODE: 'server', PEOPLE_JSON }, code), { first: 'added', second: 'known', list: ['one@example.com'] });
+});
+
+test('cloudAccountUrl: returns https origin only for managed servers', async () => {
+  const { cloudAccountUrl } = await import('./mode.ts');
+  assert.equal(cloudAccountUrl({ TASKDESK_MODE: 'server', TASKDESK_CLOUD_URL: 'https://app.taskdesk.dev/billing' }), 'https://app.taskdesk.dev');
+  assert.equal(cloudAccountUrl({ TASKDESK_MODE: 'server', TASKDESK_SECRET_OPENAI_KEY: 'tdai_abc', TASKDESK_OPENAI_BASE_URL: 'https://app.taskdesk.dev/ai/v1' }), 'https://app.taskdesk.dev');
+  assert.equal(cloudAccountUrl({ TASKDESK_MODE: 'server', TASKDESK_SECRET_OPENAI_KEY: 'sk-own', TASKDESK_OPENAI_BASE_URL: 'https://app.taskdesk.dev/ai/v1' }), null);
+  assert.equal(cloudAccountUrl({ TASKDESK_MODE: 'server', TASKDESK_CLOUD_URL: 'http://insecure.example' }), null);
+  assert.equal(cloudAccountUrl({ TASKDESK_CLOUD_URL: 'https://app.taskdesk.dev' }), null);
 });

@@ -375,3 +375,13 @@ test('doctor budget lines in a fresh home: no crash, hooks off, MCP counted, mis
   assert.match(r.stdout, /abcdef12 reached 85% of 400k without compacting \(expected by 65%\)/)
   fs.rmSync(home, { recursive: true, force: true })
 })
+
+test('doctor budget skips directory imports without losing later files', (t) => {
+  const home = tmp()
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+  const config = path.join(home, '.claude')
+  fs.mkdirSync(path.join(config, 'notes'), { recursive: true })
+  fs.writeFileSync(path.join(config, 'CLAUDE.md'), '@notes\n@guide.md\n')
+  fs.writeFileSync(path.join(config, 'guide.md'), '# Project guide\n')
+  assert.deepEqual(claudeMdFiles(home).map(f => path.basename(f.file)), ['CLAUDE.md', 'guide.md'])
+})

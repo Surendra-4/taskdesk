@@ -190,6 +190,8 @@ class DockTest {
     @Test fun firstSentence() {
         assertEquals("Removed the old demo tasks.", Cards.firstSentence("**Removed the old demo tasks.** Then more."))
         assertEquals("No dot here", Cards.firstSentence("No dot here\nsecond line"))
+        assertEquals("Fixed the parse_date helper in date_utils.ts.", Cards.firstSentence("Fixed the `parse_date` helper in date_utils.ts. 3 tests fixed."))
+        assertEquals("Done, all tests pass.", Cards.firstSentence("_Done_, **all** tests __pass__."))
     }
 
     /** Every case of web/cardfold.cases.json (the test resources include web/): the open card folds to one line once

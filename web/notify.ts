@@ -1,4 +1,4 @@
-// Browser notifications (the web UI in a browser, for example a server over Tailscale): one system notification
+// Browser notifications (the web UI in a browser, for example a server over the Taskdesk network): one system notification
 // when a task newly lands in Needs you while the tab is in the background. Needs HTTPS or localhost.
 import type { Task } from './api.ts';
 import { t as tr } from './i18n.ts';

@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { UPDATE_COMMAND, oldServiceNotice, dueOnce, isLocal } = require('./serverversion.cjs');
 
-const remote = 'https://taskdesk.tailXXXX.ts.net';
+const remote = 'https://taskdesk.example.com';
 
 test('a server without /api/version is older than the app', () => {
   const n = oldServiceNotice(remote, 404, { error: 'Not found' });

@@ -167,7 +167,7 @@ test('an approval on the phone hands over exactly the approved items it read its
 });
 
 test('an item with nothing to type (passkey only) ends the request with that reason, not "not handed over"', async () => {
-  const { grant } = sl.requestLogin({ person: PERSON, taskId: 't-empty', taskTitle: 'Tailnet', reason: 'Sign in', site: 'tk.de', host: 'tk.de', vaults: ['privat'] });
+  const { grant } = sl.requestLogin({ person: PERSON, taskId: 't-empty', taskTitle: 'Network', reason: 'Sign in', site: 'tk.de', host: 'tk.de', vaults: ['privat'] });
   const view = sl.phoneView(PERSON).grants.find((g) => g.id === grant.id) as unknown as { signText: string };
   const opened = Object.fromEntries(grant.items.map((i) => [`privat/${i.id}`, {}]));
   const after = await onServer.approveOnPhone(PERSON, grant.id, { rev: grant.rev, items: opened, text: view.signText, signature: shownSign(view.signText) });
@@ -390,6 +390,13 @@ test('vault ids drop accents instead of splitting the word', async () => {
   const { slugOf } = await import('./onepass.ts');
   assert.equal(slugOf('Privat · geschützt'), 'privat-geschutzt');
   assert.equal(slugOf('Acme (Freigabe)'), 'acme-freigabe');
+});
+
+test('a vault whose name only gives the same id is another vault, not the same one set up again', async () => {
+  const { slugOf, sameVaultName } = await import('./onepass.ts');
+  assert.equal(slugOf('Личное'), slugOf('Работа'));
+  assert.equal(sameVaultName('Личное', 'Работа'), false);
+  assert.equal(sameVaultName('Privat', ' privat '), true);
 });
 
 // ---------- what is shown is what is signed (review of #367, 28.11.) ----------
@@ -897,8 +904,8 @@ test('1Password not reachable (Power Nap, offline): a family vault tries again n
 test('vaultops: a login with nothing to type (passkey only) is marked fill: false, and lists from before read logins once more', async () => {
   const require = (await import('node:module')).createRequire(import.meta.url);
   const ops = require('./vaultops.cjs');
-  const passkey = ops.loginOf({ id: 'pppppppppp00000001', title: 'Tailscale', websites: [{ url: 'https://login.tailscale.com' }], fields: [{ id: 'notesPlain', fieldType: 'Text', value: '' }] });
-  assert.deepEqual(passkey.meta, { id: 'pppppppppp00000001', title: 'Tailscale', hosts: ['login.tailscale.com'], fill: false });
+  const passkey = ops.loginOf({ id: 'pppppppppp00000001', title: 'Okta', websites: [{ url: 'https://login.okta.com' }], fields: [{ id: 'notesPlain', fieldType: 'Text', value: '' }] });
+  assert.deepEqual(passkey.meta, { id: 'pppppppppp00000001', title: 'Okta', hosts: ['login.okta.com'], fill: false });
   assert.deepEqual(passkey.secrets, {});
   // A username alone, a password alone or a one-time code alone is something to type.
   for (const f of [{ id: 'username', fieldType: 'Text', value: 'me' }, { id: 'password', fieldType: 'Concealed', value: 'pw' }, { id: 'x', fieldType: 'Totp', value: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP' }])
@@ -917,26 +924,26 @@ test('vaultops: a login with nothing to type (passkey only) is marked fill: fals
 test('vaultops: login_list and login_fill say up front that a passkey-only item has nothing to fill, and nobody is asked', async () => {
   const PK = 'pppppppppptailsc01';
   const before = sl.vaultsOf(PERSON).find((x) => x.slug === 'privat')!.index ?? [];
-  sl.setIndex(PERSON, { name: 'Privat', index: [...before, { id: PK, title: 'Tailscale', hosts: ['login.tailscale.com'], fill: false }] });
+  sl.setIndex(PERSON, { name: 'Privat', index: [...before, { id: PK, title: 'Okta', hosts: ['login.okta.com'], fill: false }] });
   try {
     assert.equal(sl.vaultsOf(PERSON).find((x) => x.slug === 'privat')!.index!.find((i) => i.id === PK)?.fill, false, 'the server keeps the mark');
-    const ctx = { person: PERSON, taskId: 'pk1', taskTitle: 'Tailnet', name: 'Alice' };
+    const ctx = { person: PERSON, taskId: 'pk1', taskTitle: 'Network', name: 'Alice' };
     const fills: unknown[] = [];
-    const deps = { tab: async () => ({ url: 'https://login.tailscale.com/login', profile: 'default', targetId: 't' }), fill: async (...a: unknown[]) => (fills.push(a), { ok: true, filled: ['password'] }), waitMs: 50 } as never;
-    const list = await flow.loginList(ctx, 'login.tailscale.com', deps);
-    assert.match(list.text, /Tailscale \(login\.tailscale\.com\) · Privat \(vault privat\), passkey only, nothing to fill/);
+    const deps = { tab: async () => ({ url: 'https://login.okta.com/login', profile: 'default', targetId: 't' }), fill: async (...a: unknown[]) => (fills.push(a), { ok: true, filled: ['password'] }), waitMs: 50 } as never;
+    const list = await flow.loginList(ctx, 'login.okta.com', deps);
+    assert.match(list.text, /Okta \(login\.okta\.com\) · Privat \(vault privat\), passkey only, nothing to fill/);
     const grants = sl.loginGrantsOf(PERSON).length;
     for (const args of [{ reason: 'Sign in to the admin console' }, { reason: 'Sign in to the admin console', item_id: PK }]) {
       const r = await flow.loginFill(ctx, args, 'login', deps);
       assert.equal(r.isError, true);
-      assert.match(r.text, /"Tailscale" holds no username, password or one-time code/);
+      assert.match(r.text, /"Okta" holds no username, password or one-time code/);
       assert.match(r.text, /passkey/);
       assert.match(r.text, /Sign in with Google/);
     }
     assert.equal(sl.loginGrantsOf(PERSON).length, grants, 'no approval was asked for');
     assert.equal(fills.length, 0);
     // A request for the site (another item of it) never names the passkey-only item.
-    assert.throws(() => sl.requestLogin({ person: PERSON, taskId: 'pk2', taskTitle: 'x', reason: 'Sign in', site: 'tailscale.com', host: 'login.tailscale.com', vaults: ['privat'] }), /No login for tailscale\.com/);
+    assert.throws(() => sl.requestLogin({ person: PERSON, taskId: 'pk2', taskTitle: 'x', reason: 'Sign in', site: 'okta.com', host: 'login.okta.com', vaults: ['privat'] }), /No login for okta\.com/);
     // A free item with nothing to type (its list cannot tell): the fill says the same instead of filling nothing.
     const pk = flow.passkeyOnly('Alice', ['A', 'B'], 'example.com');
     assert.match(pk, /The logins for example\.com \("A", "B"\) hold no username/);

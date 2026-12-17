@@ -43,6 +43,9 @@ object Demo {
      * Where web/demo.json comes from: the app's assets (the build copies the one file there, app/build.gradle.kts
      * `demoAssets`; [init] points here), else the class path (unit tests have web/ as a test resource folder).
      */
+    /** Extra settings-list samples (screenshots, `--ez demoLists true`): off by default so DemoTest sees the shared sample set. */
+    @Volatile var lists = false
+
     private var source: () -> String? = { Demo::class.java.classLoader?.getResourceAsStream("demo.json")?.use { it.bufferedReader().readText() } }
     private var parsed: JsonObject? = null
 
@@ -314,7 +317,13 @@ object Demo {
                 url == "/api/places" -> encode(listOf(mapOf("id" to "auto", "name" to "Auto", "default" to true), mapOf("id" to "mac", "name" to "This server", "default" to false, "tasks" to 3, "status" to mapOf("ok" to true, "memAvailableMb" to 41000, "memTotalMb" to 64000)), mapOf("id" to "laptop", "name" to "Your computer", "mac" to true, "default" to false, "tasks" to 1, "status" to mapOf("ok" to true, "memAvailableMb" to 9000, "memTotalMb" to 16000)), mapOf("id" to "build", "name" to "Build server", "ssh" to "ci@build.example.com", "default" to false, "tasks" to 0, "status" to mapOf("ok" to true, "memAvailableMb" to 30000, "memTotalMb" to 32000)), mapOf("id" to "old", "name" to "Old box", "ssh" to "me@old.example.com", "default" to false, "tasks" to 0, "status" to mapOf("ok" to false, "error" to "Not reachable"))))
                 url == "/api/mesh" -> encode(mapOf("on" to true, "devices" to listOf(mapOf("id" to "1", "name" to "work-laptop", "ip" to "100.64.0.2", "online" to true), mapOf("id" to "2", "name" to "phone", "kind" to "phone", "ip" to "100.64.0.3", "online" to false, "lastSeen" to "2026-12-01T09:00:00Z"))))
                 p.size == 4 && p[1] == "tasks" && p[3] == "events" -> { if (p[2] == "t12") askToPay(s, now); encode(s.events[p[2]] ?: emptyList<Any>()) }
-                url == "/api/vault" -> encode(mapOf("logins" to mapOf("person" to "demo", "grants" to s.grants)))
+                url == "/api/vault" -> encode(mapOf("logins" to mapOf("person" to "demo", "minutes" to 120,
+                    "vaults" to if (lists) listOf(mapOf("slug" to "op-work", "name" to "Work", "tier" to "free", "items" to 48, "manager" to "onepassword")) else emptyList<Any>(),
+                    "grants" to s.grants)))
+                url == "/api/secrets" && lists -> secretsDemo(now)
+                url == "/api/mac" && lists -> macDemo(now)
+                url == "/api/passwords" && lists -> passwordsDemo()
+                url == "/api/vault/passwords" && lists -> encode(mapOf("person" to "demo", "vaults" to ownVaultsDemo()))
                 else -> throw dev.taskdesk.mobile.api.ApiException(404, tr("Not in the demo"))
             }
         }
@@ -339,7 +348,7 @@ object Demo {
             url == "/api/settings/favorites" -> { s.me["favorites"] = b["favorites"] ?: emptyList<Any>(); return encode(mapOf("favorites" to s.me["favorites"])) }
             url == "/api/settings/name" -> { s.me["name"] = (b["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: s.me["name"]; return encode(mapOf("name" to s.me["name"])) }
             url == "/api/settings/names-in-app-language" -> { s.me["namesInAppLanguage"] = b["on"] == true; return encode(mapOf("on" to s.me["namesInAppLanguage"])) }
-            url == "/api/settings/language" -> { s.me["language"] = if (b["language"] == "de") "de" else "en"; return encode(mapOf("language" to s.me["language"])) }
+            url == "/api/settings/language" -> { s.me["language"] = I18n.langOf(b["language"] as? String).code; return encode(mapOf("language" to s.me["language"])) }
             // Accounts and connectors: the switch and a key change work here; a sign-in page needs a real Taskdesk.
             url == "/api/accounts/switch" -> { s.active = if (b["account"] == "a2") "a2" else "a1"; return OK }
             url.startsWith("/api/accounts/") && url.endsWith("/relogin") -> return OK
@@ -499,6 +508,12 @@ object Demo {
                     else -> work()
                 }
             }
+            // Scheduled › Delete: the schedule goes, the chat stays.
+            "unschedule" -> {
+                @Suppress("UNCHECKED_CAST") val wf = t["workflow"] as? MutableMap<String, Any?>
+                @Suppress("UNCHECKED_CAST") val jobs = (wf?.get("jobs") as? List<Obj>).orEmpty()
+                wf?.set("jobs", jobs.filter { it["id"] != b["jobId"] })
+            }
             // "?" on an option, a next step or a stack card (server/cardqaflow.ts askOnCard): the question goes onto the
             // card, nothing is picked, and the demo agent answers into the card a moment later (answerQuestions).
             "explain", "stack-ask" -> {
@@ -637,29 +652,92 @@ object Demo {
         fun iso(ago: Long) = java.time.Instant.ofEpochMilli(now - ago).toString()
         val stripe = mapOf("service" to "taskdesk", "name" to "STRIPE_API_KEY", "updatedAt" to iso(40 * 86_400_000L),
             "check" to mapOf("ok" to s.stripeKeyOk, "at" to iso(if (s.stripeKeyOk) 0 else 3_600_000L), "detail" to if (s.stripeKeyOk) null else "401 expired key"))
+        val connectors = if (!lists) listOf(
+            mapOf("name" to "github", "kind" to "oauth", "state" to "ok", "canLogin" to true, "group" to "login", "refreshedAt" to iso(2 * 3_600_000L)),
+            mapOf("name" to "linear", "kind" to "oauth", "state" to "ok", "canLogin" to true, "group" to "login", "refreshedAt" to iso(26 * 3_600_000L)),
+            mapOf("name" to "stripe", "kind" to "key", "state" to "ok", "canLogin" to false, "group" to "key", "keys" to listOf("taskdesk/STRIPE_API_KEY")),
+            mapOf("name" to "google-work", "kind" to "google", "state" to "ok", "canLogin" to true, "group" to "account", "email" to "alice@example.com"),
+            mapOf("name" to "playwright", "kind" to "local", "state" to "ok", "canLogin" to false, "group" to "server"),
+        ) else listOf(
+            mapOf("name" to "google-work", "kind" to "google", "state" to "ok", "canLogin" to true, "group" to "login", "email" to "alice@example.com", "refreshedAt" to iso(2 * 3_600_000L), "level" to "free", "levels" to listOf("free", "approval", "never")),
+            mapOf("name" to "stripe", "kind" to "key", "state" to "ok", "canLogin" to false, "group" to "key", "keys" to listOf("taskdesk/STRIPE_API_KEY"), "level" to "approval", "sealed" to true, "levels" to listOf("free", "approval", "never")),
+            mapOf("name" to "github", "kind" to "oauth", "state" to "ok", "canLogin" to true, "group" to "login", "refreshedAt" to iso(2 * 3_600_000L), "level" to "free", "levels" to listOf("free", "approval", "never")),
+            mapOf("name" to "sentry", "kind" to "mcp", "state" to "ok", "canLogin" to false, "group" to "key", "keys" to listOf("taskdesk/SENTRY_TOKEN"), "level" to "never", "levels" to listOf("free", "approval", "never")),
+            mapOf("name" to "notion", "kind" to "oauth", "state" to "error", "error" to "notion: the refresh token was revoked", "canLogin" to true, "group" to "login", "level" to "free"),
+        )
+        val secrets = if (!lists) listOf(stripe, mapOf("service" to "taskdesk", "name" to "CLOUDFLARE_API_TOKEN", "updatedAt" to iso(9 * 86_400_000L),
+            "check" to mapOf("ok" to true, "at" to iso(5 * 3_600_000L))))
+        else listOf(
+            mapOf("service" to "taskdesk", "name" to "STRIPE_API_KEY", "updatedAt" to iso(9 * 86_400_000L), "check" to mapOf("ok" to true, "at" to iso(3_600_000L))),
+            mapOf("service" to "taskdesk", "name" to "SENTRY_TOKEN", "level" to "approval", "updatedAt" to iso(30 * 86_400_000L)),
+        )
+        val broken = if (!lists) (if (s.stripeKeyOk) emptyList<Any>() else listOf(mapOf("kind" to "secret", "id" to "secret:taskdesk/STRIPE_API_KEY", "name" to "STRIPE_API_KEY", "reason" to "The key check failed: 401 expired key")))
+        else listOf(mapOf("kind" to "connector", "id" to "connector:notion", "name" to "notion", "reason" to "Sign-in broken: the refresh token was revoked"))
         return encode(mapOf(
             "available" to true,
-            "connectors" to listOf(
-                mapOf("name" to "github", "kind" to "oauth", "state" to "ok", "canLogin" to true, "group" to "login", "refreshedAt" to iso(2 * 3_600_000L)),
-                mapOf("name" to "linear", "kind" to "oauth", "state" to "ok", "canLogin" to true, "group" to "login", "refreshedAt" to iso(26 * 3_600_000L)),
-                mapOf("name" to "stripe", "kind" to "key", "state" to "ok", "canLogin" to false, "group" to "key", "keys" to listOf("taskdesk/STRIPE_API_KEY")),
-                mapOf("name" to "google-work", "kind" to "google", "state" to "ok", "canLogin" to true, "group" to "account", "email" to "alice@example.com"),
-                mapOf("name" to "playwright", "kind" to "local", "state" to "ok", "canLogin" to false, "group" to "server"),
-            ),
-            "secrets" to listOf(stripe, mapOf("service" to "taskdesk", "name" to "CLOUDFLARE_API_TOKEN", "updatedAt" to iso(9 * 86_400_000L),
-                "check" to mapOf("ok" to true, "at" to iso(5 * 3_600_000L)))),
-            "broken" to if (s.stripeKeyOk) emptyList<Any>() else listOf(mapOf("kind" to "secret", "id" to "secret:taskdesk/STRIPE_API_KEY", "name" to "STRIPE_API_KEY", "reason" to "The key check failed: 401 expired key")),
+            "connectors" to connectors,
+            "secrets" to secrets,
+            "broken" to broken,
             // Connect a service (server/routes/logins.ts `catalogFor`): the catalog's popular services.
             "catalog" to listOf(
-                mapOf("id" to "google", "title" to "Google Workspace", "about" to "Gmail, Calendar, Drive, Docs, Sheets", "connected" to "google-work"),
-                mapOf("id" to "ms365", "title" to "Microsoft 365", "about" to "Outlook mail and calendar, OneDrive, To Do", "connected" to null),
-                mapOf("id" to "slack", "title" to "Slack", "about" to "Read, search and post messages as you", "connected" to null),
-                mapOf("id" to "notion", "title" to "Notion", "about" to "Search, read and edit pages and databases", "connected" to null),
-                mapOf("id" to "github", "title" to "GitHub", "about" to "Repos, issues, pull requests and Actions", "connected" to "github"),
-                mapOf("id" to "linear", "title" to "Linear", "about" to "Issues, projects and cycles", "connected" to "linear"),
-                mapOf("id" to "hubspot", "title" to "HubSpot", "about" to "Contacts, deals and companies", "connected" to null),
+                mapOf("id" to "google", "title" to "Google Workspace", "about" to "Gmail, Calendar, Drive, Docs, Sheets", "how" to "oauth", "connected" to "google-work"),
+                mapOf("id" to "ms365", "title" to "Microsoft 365", "about" to "Outlook mail and calendar, OneDrive, To Do", "how" to "oauth", "connected" to null),
+                mapOf("id" to "slack", "title" to "Slack", "about" to "Read, search and post messages as you", "how" to "oauth", "connected" to null),
+                mapOf("id" to "notion", "title" to "Notion", "about" to "Search, read and edit pages and databases", "how" to "oauth", "connected" to null),
+                mapOf("id" to "github", "title" to "GitHub", "about" to "Repos, issues, pull requests and Actions", "how" to "app", "connected" to "github"),
+                mapOf("id" to "linear", "title" to "Linear", "about" to "Issues, projects and cycles", "how" to "oauth", "connected" to "linear"),
+                mapOf("id" to "hubspot", "title" to "HubSpot", "about" to "Contacts, deals and companies", "how" to "key", "connected" to null),
             ),
         ))
+    }
+
+    private fun secretsDemo(now: Long): String {
+        fun row(name: String, title: String, part: String, level: String, used: List<Map<String, Any?>>, check: Map<String, Any?>?, checkable: Boolean = true) = buildMap<String, Any?> {
+            put("name", name); put("service", "taskdesk"); put("title", title); put("part", part); put("level", level)
+            put("usedBy", used); put("checkable", checkable); put("updatedAt", now - 86_400_000L)
+            if (check != null) put("check", check)
+        }
+        return encode(mapOf("secrets" to listOf(
+            row("OPENAI_API_KEY", "OpenAI", "needs", "free", listOf(mapOf("kind" to "provider", "label" to "OpenAI model provider", "id" to "openai")),
+                mapOf("ok" to false, "at" to (now - 7_200_000L), "detail" to "401: the key was revoked")),
+            row("STRIPE_API_KEY", "Stripe", "used", "free", listOf(mapOf("kind" to "connector", "label" to "stripe connector", "id" to "stripe")),
+                mapOf("ok" to true, "at" to (now - 3_600_000L))),
+            row("SENTRY_TOKEN", "Sentry", "used", "approval", listOf(mapOf("kind" to "connector", "label" to "sentry connector", "id" to "sentry"), mapOf("kind" to "agent", "label" to "Release agent")), null),
+            row("DEPLOY_SSH_KEY", "DEPLOY_SSH_KEY", "agents", "never", emptyList(), null, checkable = false),
+        ), "devices" to true))
+    }
+
+    private fun macDemo(now: Long): String = encode(mapOf(
+        "side" to "server",
+        "paired" to mapOf("name" to "alice-mbp", "label" to "Alice's MacBook Pro"),
+        "online" to true, "host" to "alice-mbp", "label" to "Alice's MacBook Pro",
+        "macs" to listOf(
+            mapOf("id" to "m1", "platform" to "mac", "name" to "alice-mbp", "label" to "Alice's MacBook Pro", "online" to true, "primary" to true, "since" to (now - 3 * 3_600_000L).toDouble(), "info" to mapOf("cpuPct" to 23.0)),
+            mapOf("id" to "m2", "platform" to "windows", "name" to "studio-pc", "label" to "Studio PC", "online" to true, "primary" to false, "info" to mapOf("cpuPct" to 61.0)),
+            mapOf("id" to "m3", "platform" to "linux", "name" to "lab", "label" to "Lab workstation", "online" to false, "primary" to false),
+        ),
+    ))
+
+    private fun passwordsDemo(): String = encode(mapOf(
+        "available" to true, "phone" to true,
+        "computers" to listOf(
+            mapOf("publicKey" to "k1", "host" to "alice-mbp", "label" to "Alice's MacBook Pro", "mac" to "m1", "online" to true, "linked" to true, "toShare" to 0, "platform" to "mac"),
+            mapOf("publicKey" to "k2", "host" to "studio-pc", "label" to "Studio PC", "mac" to "m2", "online" to true, "linked" to true, "toShare" to 2, "platform" to "windows"),
+            mapOf("publicKey" to "k3", "host" to "lab", "label" to "Lab workstation", "online" to false, "linked" to false, "toShare" to 0, "platform" to "linux"),
+        ),
+        "toSetUp" to emptyList<Any>(), "anyComputer" to true,
+        "connected" to listOf(mapOf("slug" to "op-work", "name" to "Work", "manager" to "onepassword", "tier" to "free", "items" to 48)),
+    ))
+
+    private fun ownVaultsDemo(): List<Map<String, Any?>> {
+        fun item(i: Int, kind: String) = mapOf("id" to "$kind$i", "kind" to kind, "title" to "$kind $i", "urls" to emptyList<String>(), "hosts" to emptyList<String>(), "updatedAt" to 0, "archived" to false, "fields" to emptyMap<String, Any>())
+        fun items(l: Int, c: Int, n: Int) = (0 until l).map { item(it, "login") } + (0 until c).map { item(it, "card") } + (0 until n).map { item(it, "note") }
+        val keep = mapOf("v" to 1, "epk" to "", "box" to "", "kid" to "")
+        return listOf(
+            mapOf("slug" to "personal", "name" to "Personal", "level" to "approval", "publicKey" to "", "keep" to keep, "items" to items(24, 2, 5)),
+            mapOf("slug" to "shared", "name" to "Shared with agents", "level" to "free", "publicKey" to "", "keep" to keep, "items" to items(12, 0, 1), "from" to mapOf("vault" to "op-work", "sync" to true, "at" to 0)),
+            mapOf("slug" to "private", "name" to "Private notes", "level" to "never", "publicKey" to "", "keep" to keep, "items" to items(0, 0, 9)),
+        )
     }
     private fun model(provider: String, id: String, label: String) = mapOf("provider" to provider, "id" to id, "label" to label)
 

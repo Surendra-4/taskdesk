@@ -1,4 +1,4 @@
-// Addresses that are this machine or a network behind it (loopback, private, CGNAT/tailnet, link-local, multicast):
+// Addresses that are this machine or a network behind it (loopback, private, CGNAT/the Taskdesk network, link-local, multicast):
 // a request the service makes for a person must not reach them (email.ts's mail servers, a custom speech address).
 import net from 'node:net';
 

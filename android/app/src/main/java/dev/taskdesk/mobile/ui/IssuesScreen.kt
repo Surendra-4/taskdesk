@@ -57,7 +57,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -111,6 +110,9 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** Groups made with + since the app was opened: Mine shows them while they are still empty (web/Issues.tsx `madeGroups`). */
+private var madeGroupsCache: List<String> = emptyList()
 
 /** What the To-dos tab does. */
 class IssueActions(
@@ -179,10 +181,11 @@ fun IssuesScreen(
     val shownLanes = IssueRules.boardLanes(view.who, team)
     val byTaskId = remember(tasks) { tasks.associateBy { it.id } }
     // The group chips: under Mine with several people only the groups with a to-do of mine on screen, Done counted
-    // while it shows (web/Issues.tsx `tabs`, IssueRules.mineGroupIds); else every group. A picked group whose chip is
-    // gone falls back to All.
+    // while it shows, plus groups just made with + in this session (web/Issues.tsx `tabs`, IssueRules.mineGroupIds);
+    // else every group. A picked group whose chip is gone falls back to All.
+    var madeGroups by remember { mutableStateOf(madeGroupsCache) }
     val mineIds = IssueRules.mineGroupIds(list.issues, view.who, list.me, team, simple,
-        windowMs = if (!simple && showOlder) Double.POSITIVE_INFINITY else doneMs)
+        windowMs = if (!simple && showOlder) Double.POSITIVE_INFINITY else doneMs, made = madeGroups)
     val chipGroups = list.groups.filter { mineIds?.contains(it.id) ?: true }
     val noGroup = mineIds?.contains("none") ?: list.issues.any { it.group.isNullOrEmpty() }
     val validGroup = group?.takeIf { id -> if (id == "none") noGroup else chipGroups.any { it.id == id } }
@@ -192,8 +195,9 @@ fun IssuesScreen(
     if (newGroup) NewGroupDialog(tr("Name"), onDismiss = { newGroup = false }) { name ->
         newGroup = false
         actions.newGroup(name) { id ->
-            if (mineIds == null) group = id
-            else { draft = IssueDefaults("todo", list.me, id); adding = true }
+            if (id !in madeGroupsCache) madeGroupsCache = madeGroupsCache + id
+            madeGroups = madeGroupsCache
+            group = id
         }
     }
 
@@ -218,7 +222,7 @@ fun IssuesScreen(
                         // Display (Linear's Display options on the phone): grouping, ordering.
                         TextButton(onClick = { display = true }) {
                             Text(tr("Display"), color = p.ink, maxLines = 1)
-                            Icon(Icons.Filled.ArrowDropDown, null, tint = p.inkMuted, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.ArrowDropDown, null, tint = p.inkMuted, modifier = Modifier.size(IconSize.row))
                         }
                     }
                 },
@@ -234,15 +238,15 @@ fun IssuesScreen(
             // The groups (once there are any); whose to-dos is the filter menu in the top bar.
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (chipGroups.isNotEmpty() || noGroup) {
-                    FilterChip(selected = group == null, onClick = { group = null }, label = { Text(tr("All")) })
+                    Chip(on = group == null, onClick = { group = null }, label = tr("All"))
                     chipGroups.forEach { g ->
-                        FilterChip(
-                            selected = group == g.id, onClick = { group = if (group == g.id) null else g.id },
-                            label = { Text(g.name) },
-                            leadingIcon = { Box(Modifier.size(8.dp).background(groupColor(g.color, p.inkFaint), CircleShape)) },
+                        Chip(
+                            on = group == g.id, onClick = { group = if (group == g.id) null else g.id },
+                            label = g.name,
+                            leading = { Dot(groupColor(g.color, p.inkFaint), PartSize.sm) },
                         )
                     }
-                    if (noGroup) FilterChip(selected = group == "none", onClick = { group = "none" }, label = { Text(tr("No group")) })
+                    if (noGroup) Chip(on = group == "none", onClick = { group = "none" }, label = tr("No group"))
                 }
                 if (!offline) {
                     IconButton(onClick = { newGroup = true }) { Icon(Icons.Filled.Add, tr("New group")) }
@@ -282,7 +286,7 @@ fun IssuesScreen(
                         item("h-$b") {
                             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(TodoRules.bucketName(b), style = MaterialTheme.typography.labelLarge, color = if (b == "Overdue") p.danger else p.ink, fontWeight = FontWeight.SemiBold)
-                                Text("${rows.size}", style = MaterialTheme.typography.labelLarge, color = p.inkFaint)
+                                Count(rows.size)
                             }
                         }
                         items(rows, key = { "$b/${it.id}" }) { simpleRow(it) }
@@ -294,8 +298,8 @@ fun IssuesScreen(
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(tr("Done"), style = MaterialTheme.typography.labelLarge, color = p.ink, fontWeight = FontWeight.SemiBold)
-                                Text("${done.size}", style = MaterialTheme.typography.labelLarge, color = p.inkFaint)
-                                if (!searching) Icon(if (openDone) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight, if (openDone) tr("Hide done to-dos") else tr("Show done to-dos"), tint = p.inkFaint, modifier = Modifier.size(18.dp))
+                                Count(done.size)
+                                if (!searching) Icon(if (openDone) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight, if (openDone) tr("Hide done to-dos") else tr("Show done to-dos"), tint = p.inkFaint, modifier = Modifier.size(IconSize.row))
                             }
                         }
                         if (doneExpanded) items(done, key = { "done/${it.id}" }) { simpleRow(it) }
@@ -384,12 +388,12 @@ private fun SimpleIssueRow(i: Issue, list: IssueList, ticked: Boolean, showGroup
                 due?.let { d ->
                     val (text, tone) = TodoRules.label(d)
                     Text(text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = toneColor(tone))
-                    if (!i.remind.isNullOrEmpty()) Icon(Icons.Filled.Notifications, tr("Reminders"), tint = toneColor(tone), modifier = Modifier.size(12.dp))
+                    if (!i.remind.isNullOrEmpty()) Icon(Icons.Filled.Notifications, tr("Reminders"), tint = toneColor(tone), modifier = Modifier.size(IconSize.inline))
                 }
                 g?.let {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(6.dp).background(groupColor(it.color, p.inkFaint), CircleShape))
-                        Text(it.name, style = MaterialTheme.typography.labelSmall, color = p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 3.dp))
+                        Dot(groupColor(it.color, p.inkFaint), PartSize.sm)
+                        Text(it.name, style = MaterialTheme.typography.labelSmall, color = p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = DOT_GAP))
                     }
                 }
                 if (others) Text(IssueRules.assigneeName(i.assignee, list.me, list.people), style = MaterialTheme.typography.labelSmall, color = p.inkMuted, maxLines = 1)
@@ -416,33 +420,33 @@ private fun DisplaySheet(view: Store.IssueView, onDismiss: () -> Unit, onSimple:
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
             Text(tr("Display"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = p.ink)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!view.board, { onChange(view.copy(board = false)) }, { Text(tr("List")) })
-                FilterChip(view.board, { onChange(view.copy(board = true)) }, { Text(tr("Board")) })
+                Chip(role = androidx.compose.ui.semantics.Role.RadioButton, on = !view.board, onClick = { onChange(view.copy(board = false)) }, label = tr("List"))
+                Chip(role = androidx.compose.ui.semantics.Role.RadioButton, on = view.board, onClick = { onChange(view.copy(board = true)) }, label = tr("Board"))
             }
             head(tr("Grouping"))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 IssueRules.GroupBy.forLayout(view.board).forEach { g ->
-                    FilterChip(selected = view.groupBy == g, onClick = { onChange(if (view.board) view.copy(boardGrouping = g) else view.copy(listGrouping = g)) }, label = { Text(g.label) })
+                    Chip(role = androidx.compose.ui.semantics.Role.RadioButton, on = view.groupBy == g, onClick = { onChange(if (view.board) view.copy(boardGrouping = g) else view.copy(listGrouping = g)) }, label = g.label)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { head(tr("Ordering")) }
                 if (view.order.hasDirection) TextButton(onClick = { onChange(view.copy(desc = !view.desc)) }) {
-                    Icon(if (view.desc) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = p.inkMuted, modifier = Modifier.size(18.dp))
+                    Icon(if (view.desc) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = p.inkMuted, modifier = Modifier.size(IconSize.row))
                     Spacer(Modifier.width(4.dp))
                     Text(if (view.desc) tr("Descending") else tr("Ascending"), color = p.ink)
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 IssueRules.OrderBy.entries.forEach { o ->
-                    FilterChip(selected = view.order == o, onClick = { onChange(view.copy(order = o)) }, label = { Text(o.label) })
+                    Chip(role = androidx.compose.ui.semantics.Role.RadioButton, on = view.order == o, onClick = { onChange(view.copy(order = o)) }, label = o.label)
                 }
             }
             head(tr("Display properties"))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 mapOf("priority" to tr("Priority"), "status" to tr("Status"), "labels" to tr("Labels"), "due" to tr("Due date"),
                     "group" to tr("Group"), "assignee" to tr("Who does it"), "task" to tr("Chat")).forEach { (id, label) ->
-                    FilterChip(id !in view.hidden, { onChange(view.copy(hidden = if (id in view.hidden) view.hidden - id else view.hidden + id)) }, { Text(label) })
+                    Chip(on = id !in view.hidden, onClick = { onChange(view.copy(hidden = if (id in view.hidden) view.hidden - id else view.hidden + id)) }, label = label)
                 }
             }
             val default = Store.IssueView(who = view.who, board = view.board)
@@ -468,8 +472,8 @@ private fun GroupGlyph(by: IssueRules.GroupBy, key: String, list: IssueList) {
             else -> Icon(Icons.Filled.Person, null, tint = LocalPalette.current.inkMuted, modifier = Modifier.size(14.dp))
         }
         IssueRules.GroupBy.PRIORITY -> PriorityGlyph(key.toIntOrNull() ?: 0)
-        IssueRules.GroupBy.GROUP -> Box(Modifier.size(8.dp).background(groupColor(list.groups.firstOrNull { it.id == key }?.color.orEmpty(), LocalPalette.current.inkFaint), CircleShape))
-        IssueRules.GroupBy.LABEL -> if (key != IssueRules.NO_LABEL) Box(Modifier.size(8.dp).background(groupColor(list.labels.firstOrNull { it.name.lowercase() == key }?.color.orEmpty(), LocalPalette.current.inkFaint), CircleShape))
+        IssueRules.GroupBy.GROUP -> Dot(groupColor(list.groups.firstOrNull { it.id == key }?.color.orEmpty(), LocalPalette.current.inkFaint))
+        IssueRules.GroupBy.LABEL -> if (key != IssueRules.NO_LABEL) Dot(groupColor(list.labels.firstOrNull { it.name.lowercase() == key }?.color.orEmpty(), LocalPalette.current.inkFaint))
         else -> {}
     }
 }
@@ -551,12 +555,12 @@ fun IssueRow(i: Issue, list: IssueList, hidden: Set<String> = emptySet(), onStat
                 if (!closed && "due" !in hidden) i.due?.let { d ->
                     val (text, tone) = TodoRules.label(d)
                     Text(text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = toneColor(tone))
-                    if (!i.remind.isNullOrEmpty()) Icon(Icons.Filled.Notifications, tr("Reminders"), tint = toneColor(tone), modifier = Modifier.size(12.dp))
+                    if (!i.remind.isNullOrEmpty()) Icon(Icons.Filled.Notifications, tr("Reminders"), tint = toneColor(tone), modifier = Modifier.size(IconSize.inline))
                 }
                 if ("labels" !in hidden) i.labels.take(3).forEach { l ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(6.dp).background(groupColor(list.labels.firstOrNull { it.name == l }?.color.orEmpty(), p.inkFaint), CircleShape))
-                        Text(l, style = MaterialTheme.typography.labelSmall, color = p.inkFaint, maxLines = 1, modifier = Modifier.padding(start = 3.dp))
+                        Dot(groupColor(list.labels.firstOrNull { it.name == l }?.color.orEmpty(), p.inkFaint), PartSize.sm)
+                        Text(l, style = MaterialTheme.typography.labelSmall, color = p.inkFaint, maxLines = 1, modifier = Modifier.padding(start = DOT_GAP))
                     }
                 }
                 if ("group" !in hidden) list.groups.firstOrNull { it.id == i.group }?.let { g ->
@@ -614,7 +618,7 @@ fun StatusGlyph(status: String, size: Int = 14) {
 fun PriorityGlyph(priority: Int) {
     val p = LocalPalette.current
     val desc = IssueRules.priorityName(priority)
-    Canvas(Modifier.size(14.dp).semantics { contentDescription = desc }) {
+    Canvas(Modifier.size(IconSize.inline).semantics { contentDescription = desc }) {
         val s = size.minDimension
         when (priority) {
             1 -> {
@@ -747,19 +751,19 @@ private fun IssueEditor(
                     Picker(tr("Who does it"), IssueRules.assigneeName(assignee, list.me, list.people), null, who)
                 }
                 Picker(tr("Group"), list.groups.firstOrNull { it.id == group }?.name ?: tr("None"), null,
-                    listOf(Choice(tr("None")) { group = null }) + list.groups.map { g -> Choice(g.name, { Box(Modifier.size(8.dp).background(groupColor(g.color, p.inkFaint), CircleShape)) }) { group = g.id } } + Choice(tr("New group…")) { newGroup = true })
+                    listOf(Choice(tr("None")) { group = null }) + list.groups.map { g -> Choice(g.name, { Dot(groupColor(g.color, p.inkFaint)) }) { group = g.id } } + Choice(tr("New group…")) { newGroup = true })
                 DueAndReminders(due, { due = it }, remind) { remind = it }
 
                 val allLabels = (list.labels.map { it.name } + labels).distinct()
                 if (!simple) {
                     Text(tr("Tags"), style = MaterialTheme.typography.labelLarge, color = p.inkMuted)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = false, enabled = !offline && labels.size < 12, onClick = { newTag = true }, label = { Text(tr("New tag")) })
+                        ActionChip(label = tr("New tag"), onClick = { newTag = true }, enabled = !offline && labels.size < 12)
                         allLabels.forEach { l ->
                             val on = l in labels
-                            FilterChip(
-                                selected = on, enabled = on || labels.size < 12, onClick = { labels = if (on) labels - l else labels + l }, label = { Text(l) },
-                                leadingIcon = { Box(Modifier.size(8.dp).background(groupColor(list.labels.firstOrNull { it.name == l }?.color.orEmpty(), p.inkFaint), CircleShape)) },
+                            Chip(
+                                on = on, enabled = on || labels.size < 12, onClick = { labels = if (on) labels - l else labels + l }, label = l,
+                                leading = { Dot(groupColor(list.labels.firstOrNull { it.name == l }?.color.orEmpty(), p.inkFaint), PartSize.sm) },
                             )
                         }
                     }
@@ -771,7 +775,7 @@ private fun IssueEditor(
                 } else if (issue != null && !IssueRules.closed(issue)) {
                     HorizontalDivider(color = p.line)
                     TextButton(enabled = onHandOff != null && !offline, onClick = { onHandOff?.invoke(notes.takeIf { it.trim() != issue.notes.orEmpty().trim() && it.isNotBlank() }) }) {
-                        Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp).padding(end = 4.dp))
+                        Icon(Icons.Filled.PlayArrow, null, Modifier.padding(end = 4.dp).size(IconSize.inline))
                         Text(tr("Let an agent do it"))
                     }
                     Text(tr("A new chat does this to-do and ticks it when done."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
@@ -942,7 +946,7 @@ private fun AdvancedIssues(columns: List<IssueColumn>, list: IssueList, view: St
                 Icon(if (key in folded) Icons.Filled.KeyboardArrowRight else Icons.Filled.KeyboardArrowDown, null, Modifier.size(16.dp))
                 GroupGlyph(by, key, list)
                 Text(col.name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Text(col.rows.size.toString(), color = p.inkFaint, style = MaterialTheme.typography.labelLarge)
+                Count(col.rows.size)
                 if (!offline) IconButton(onClick = { add(col) }) { Icon(Icons.Filled.Add, tr("Add to {name}", "name" to col.name)) }
             }
         }

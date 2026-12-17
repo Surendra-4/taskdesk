@@ -89,7 +89,7 @@ export const shareLink = (id: string) => `taskdesk://netshare/${id}`;
 /**
  * Where this web page (the desktop app or a browser) opens a share: the desktop app on the Taskdesk network talks to
  * its proxy on 127.0.0.1, which gives each share its own origin (`<id>.share.localhost:<port>`); everywhere else the
- * server's `/s/<id>/` on this page's own origin, which sends it on to the share's own origin, its tailnet address, or
+ * server's `/s/<id>/` on this page's own origin, which sends it on to the share's own origin or
  * serves it in a sandbox (index.ts).
  */
 export function shareUrlHere(id: string, path: string, origin: string): string {

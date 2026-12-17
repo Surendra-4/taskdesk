@@ -19,7 +19,7 @@ import { personHome } from './authz.ts';
 import { uploadMayGo, writeUnique } from './routes/media.ts';
 import { runAs } from './runas.ts';
 import { type Place, type PlaceStatus, httpsOrigin, setMacPlaces, sq } from './places.ts';
-import { execOnMac, macCanSpawn, macStatus, sameComputer, spawnOnMac } from './macchannel.ts';
+import { execOnMac, macCanSpawn, macStatusOf, sameComputer, spawnOnMac } from './macchannel.ts';
 import { uploadCopyName, uploadPaths } from './uploadpaths.ts';
 import { taskVoiceFiles } from './voice.ts';
 import { type Provider, engineOf } from './providers.ts';
@@ -29,7 +29,7 @@ import { notReadyOn } from './agentready.ts';
 export const MAC_PLACE = 'my-mac';
 
 export function macPlace(person: string | null): Place | null {
-  const st = macStatus(person);
+  const st = macStatusOf(person);
   if (!st.paired) return null;
   // A computer that runs commands only (Windows) is no place for task sessions.
   if (st.online && !macCanSpawn(person)) return null;
@@ -39,7 +39,7 @@ export function macPlace(person: string | null): Place | null {
 /** Why `p`'s agent cannot run on the person's computer now (not installed or signed in there, as the computer said in
  *  its stats, agentready.ts), in one line; null when it can, or the computer is offline or did not say. */
 export function macAgentProblem(p: Provider, person: string | null): string | null {
-  const st = macStatus(person);
+  const st = macStatusOf(person);
   if (!st.online) return null;
   return notReadyOn(engineOf(p), p.agent, p.name, st.paired ? st.label : 'your computer', st.info);
 }
@@ -51,19 +51,18 @@ export function macAgentProblem(p: Provider, person: string | null): string | nu
 export function placeOfDevice(person: string | null, deviceName: string, deviceId?: string): string | null {
   const place = macPlace(person);
   if (!place) return null;
-  const st = macStatus(person);
-  const primary = st.macs.find((m) => m.primary) ?? st.macs[0];
-  if (!primary) return null;
-  if (deviceId && primary.id === deviceId) return MAC_PLACE;
-  return sameComputer({ name: primary.name, hostName: primary.hostName ?? st.host ?? undefined }, { name: deviceName }) ? MAC_PLACE : null;
+  const st = macStatusOf(person);
+  if (!st.paired) return null;
+  if (deviceId && st.paired.id === deviceId) return MAC_PLACE;
+  return sameComputer({ name: st.paired.name, hostName: st.paired.hostName ?? st.host ?? undefined }, { name: deviceName }) ? MAC_PLACE : null;
 }
 
 export function macPlaceStatus(p: Place, person: string | null): PlaceStatus {
-  const st = macStatus(person);
+  const st = macStatusOf(person);
   const now = Date.now();
   if (!st.online) return { ok: false, error: `${p.name} is offline. Open Taskdesk on it (it connects by itself while the computer is awake).`, checkedAt: now };
   const i = st.info;
-  return { ok: true, memTotalMb: i?.memTotalMb, memAvailableMb: i?.memAvailableMb, cpus: i?.cpus, load: i?.load, cpuPct: i?.cpuPct, diskFree: i?.diskFree, diskTotal: i?.diskTotal, git: true, checkedAt: now };
+  return { ok: true, memTotalMb: i?.memTotalMb, memAvailableMb: i?.memAvailableMb, cpus: i?.cpus, load: i?.load, cpuPct: i?.cpuPct, diskFree: i?.diskFree, diskTotal: i?.diskTotal, git: true, checkedAt: i?.statsAt ?? 0 };
 }
 
 /** The server folder's home: the owner's Linux user (multiplayer), else the service's. */
@@ -74,7 +73,7 @@ const serverHome = (person: string | null) => {
 
 /** The folder on the Mac for a task folder on the server: the same path below the home folder (else the Mac's home). */
 export function macCwd(person: string | null, serverCwd: string): string {
-  const home = macStatus(person).info?.home;
+  const home = macStatusOf(person).info?.home;
   if (!home) throw new Error('The computer is not connected.');
   const rel = path.relative(serverHome(person), serverCwd);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return home;
@@ -185,7 +184,7 @@ export async function sendUploadsToMac(person: string | null, taskId: string, me
   const root = path.join(DATA_DIR, 'uploads') + path.sep;
   const isFile = (p: string) => path.resolve(p).startsWith(root) && !!fs.statSync(p, { throwIfNoEntry: false })?.isFile() && uploadMayGo(p, writers);
   const files = [...uploadPaths(message, root, isFile), ...taskVoiceFiles(message, taskId)];
-  const home = macStatus(person).info?.home;
+  const home = macStatusOf(person).info?.home;
   if (!files.length || !home) return message;
   let out = message;
   for (const from of files) {

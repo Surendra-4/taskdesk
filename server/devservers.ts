@@ -6,8 +6,7 @@
 // file. They stop when their task is archived or deleted. Tasks on another place (SSH, the person's computer through
 // the channel) are not supported yet: the call says so and the agent starts the server itself as before.
 // On a server with the Taskdesk network (docs/mesh.md) a dev server shows through a network-only share link
-// (meshshare.ts, `taskdesk://netshare/<id>`), which every app opens; with Tailscale too, the share also keeps the page's
-// tailnet address, so a device on Tailscale opens that (index.ts `/s/`). Without the Taskdesk network: the tailnet.
+// (meshshare.ts, `taskdesk://netshare/<id>`), which every app opens.
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -109,7 +108,8 @@ export function safeRel(p: string): boolean {
 /** One shell word. */
 export const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** The bash script of a dev server: into the project (`root`), tailnet step (best effort, before custom env), into its
+/** The bash script of a dev server: into the project (`root`), the server's own expose step (TASKDESK_PREVIEW_COMMAND,
+ *  best effort, before custom env), into its
  *  folder, its env and PORT, then the server. The script runs in a login shell (`bash -l`), whose profile may change
  *  folder (a GitHub Codespace's /etc/profile.d goes to the workspace): the `cd` to the root comes first, so the server
  *  always starts in its own project. */
@@ -127,16 +127,16 @@ export function devScript(c: DevConfig, port: number | undefined, opts: { expose
 /** The unit (and log name) of one dev server of a task. */
 export const devUnit = (taskId: string, name: string) => `td-dev-${createHash('sha256').update(`${taskId}\0${name}`).digest('hex').slice(0, 16)}`;
 
-/** The address a dev server shows at: its own `url` (with the port it got), else on a server the tailnet name. */
-export function devUrl(c: DevConfig, port: number | undefined, host: string | null): string | null {
+/** The address a dev server shows at without a share link: its own `url` (with the port it got), else localhost. */
+export function devUrl(c: DevConfig, port: number | undefined): string | null {
   if (c.url) return port && c.port && port !== c.port ? c.url.replace(`:${c.port}`, `:${port}`) : c.url;
   if (!port) return null;
-  return host ? `https://${host}:${port}` : `http://localhost:${port}`;
+  return `http://localhost:${port}`;
 }
 
 /** Taskdesk network: the share link of a task's dev server on `port` (made once, the same id across restarts, so the
- *  preview keeps its page), with its tailnet address when the server has one; null without the network. */
-export function devShare(task: Pick<Task, 'id' | 'owner'>, name: string, port: number | undefined, host: string | null, opts: { create?: boolean; env?: NodeJS.ProcessEnv } = {}): string | null {
+ *  preview keeps its page); null without the network. */
+export function devShare(task: Pick<Task, 'id' | 'owner'>, name: string, port: number | undefined, opts: { create?: boolean; env?: NodeJS.ProcessEnv } = {}): string | null {
   if (!port || !meshConfig(opts.env ?? process.env)) return null;
   const owner = task.owner ?? '';
   const multi = isMultiplayer();
@@ -145,7 +145,7 @@ export function devShare(task: Pick<Task, 'id' | 'owner'>, name: string, port: n
     return s ? shareDeepLink(s.id) : null;
   }
   const blocked = [Number(process.env.TASKDESK_PORT || 5270), Number(process.env.TASKDESK_MOBILE_PORT || 5272)].filter((p) => Number.isInteger(p) && p > 0);
-  const share = createShare({ port, label: name, owner, task: task.id, blockedPorts: blocked, multi, ...(host ? { tailnet: `https://${host}:${port}` } : {}) });
+  const share = createShare({ port, label: name, owner, task: task.id, blockedPorts: blocked, multi });
   return shareDeepLink(share.id);
 }
 
@@ -195,27 +195,6 @@ function checkPlace(task: Task) {
   if (task.incognito) throw new DevError(409, 'unsupported: an incognito chat has no folder on this server.');
   const place = getPlace(task.place, task.owner ?? null);
   if (isRemote(place) || isMacPlace(place)) throw new DevError(409, 'unsupported: this chat runs on another computer; dev servers run only where Taskdesk runs. Start the server yourself.');
-}
-
-let hostCache: { at: number; host: string | null } | null = null;
-/** This server's tailnet name (Tailscale's Self.DNSName); null on a computer or without Tailscale. */
-async function serverHost(): Promise<string | null> {
-  if (!isServer()) return null;
-  if (process.env.TASKDESK_DEV_HOST) return process.env.TASKDESK_DEV_HOST;
-  if (hostCache && Date.now() - hostCache.at < 10 * 60_000) return hostCache.host;
-  const host = await new Promise<string | null>((resolve) => {
-    execFile(process.env.TASKDESK_TAILSCALE_BIN || 'tailscale', ['status', '--json'], { timeout: 5000, maxBuffer: 8 << 20 }, (err, out) => {
-      if (err) return resolve(null);
-      try {
-        const n = (JSON.parse(String(out)) as { Self?: { DNSName?: string } }).Self?.DNSName;
-        resolve(n ? n.replace(/\.$/, '') : null);
-      } catch {
-        resolve(null);
-      }
-    });
-  });
-  hostCache = { at: Date.now(), host };
-  return host;
 }
 
 const READ_MARK = '@@taskdesk-launch-root ';
@@ -348,14 +327,13 @@ export type DevServerView = { name: string; port: number | null; url: string | n
 /** A task's dev servers: every configured one with its state, plus ones still running whose config is gone. */
 export async function listDevServers(task: Task): Promise<{ root: string | null; servers: DevServerView[]; errors: string[] }> {
   const launch = await readLaunch(task);
-  const host = await serverHost();
   const mine = load().filter((e) => e.taskId === task.id);
   const servers: DevServerView[] = [];
   for (const c of launch?.configs ?? []) {
     const e = mine.find((x) => x.name === c.name);
     const on = (e ? await running(e) : false) || (c.port ? await portAnswers(c.port, 200) : false);
     const port = (on && e?.port) || c.port || null;
-    const url = on && e ? e.url : (c.url ? null : devShare(task, c.name, port ?? undefined, host)) ?? devUrl(c, port ?? undefined, host);
+    const url = on && e ? e.url : (c.url ? null : devShare(task, c.name, port ?? undefined)) ?? devUrl(c, port ?? undefined);
     servers.push({ name: c.name, port, url, running: on, startedAt: on && e ? e.startedAt : null, configured: true });
   }
   for (const e of mine) if (!servers.some((s) => s.name === e.name)) servers.push({ name: e.name, port: e.port ?? null, url: e.url, running: await running(e), startedAt: e.startedAt, configured: false });
@@ -396,17 +374,15 @@ export async function startDevServer(task: Task, name: string, waitMs = 45_000):
       if (!p) return { ok: false, name, url: null, port, error: `No free port after ${port}.` };
       port = p;
     }
-    const host = await serverHost();
     let shared: string | null = null;
     try {
-      shared = c.url ? null : devShare(task, name, port, host, { create: true });
+      shared = c.url ? null : devShare(task, name, port, { create: true });
     } catch (e) {
       return { ok: false, name, url: null, port: port ?? null, error: (e as Error).message };
     }
-    const url = shared ?? devUrl(c, port, host);
-    // The tailnet step only where the tailnet is (or the server names its own command): a server with only the
-    // Taskdesk network has no `tailscale serve` to run.
-    const expose = isServer() && port && (!shared || host || process.env.TASKDESK_PREVIEW_COMMAND?.trim()) ? previewCommand() : undefined;
+    const url = shared ?? devUrl(c, port);
+    // A server's own expose command (TASKDESK_PREVIEW_COMMAND), when it names one; none by default.
+    const expose = (isServer() && port && previewCommand()) || undefined;
     const script = devScript(c, port, { expose, root: launch.root });
     const entry: DevEntry = { taskId: task.id, name, unit, port, url, root: launch.root, startedAt: Date.now() };
     if (owner) {

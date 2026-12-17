@@ -293,7 +293,7 @@ class LiveBrowser(private val api: Api, startUrl: String?, private val demo: Boo
     }
 
     companion object {
-        /** No read timeout: a quiet page sends nothing for a while. Pings keep the tailnet path open. */
+        /** No read timeout: a quiet page sends nothing for a while. Pings keep the network path open. */
         private val client: OkHttpClient by lazy {
             Api.http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(20, TimeUnit.SECONDS).build()
         }

@@ -139,7 +139,8 @@ export function baseName(p: string): string {
 export function hostOf(url: string): string {
   const u = url.trim();
   try {
-    const p = new URL(/^[a-z][a-z0-9+.-]*:/i.test(u) ? u : `https://${u}`);
+    // "localhost:3000/x" has no scheme: a scheme is never followed by a digit, a port always is.
+    const p = new URL(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(u) ? u : `https://${u}`);
     if (p.protocol === 'file:') return baseName(decodeURIComponent(p.pathname));
     if (p.protocol === 'about:' || p.protocol === 'data:' || p.protocol === 'chrome:') return cut(u, 40);
     return p.host.replace(/^www\./, '') || cut(u, 60);

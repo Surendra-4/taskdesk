@@ -62,7 +62,7 @@ enum ConnectionRules {
         case .cannotConnectToHost: return .refused
         case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive: return .noNetwork
         case .cannotFindHost, .dnsLookupFailed: return .unreachable
-        default: return .noAnswer // timedOut, networkConnectionLost, cancelled (API.resetConnections), …
+        default: return .noAnswer // timedOut, networkConnectionLost, cancelled, …
         }
     }
 

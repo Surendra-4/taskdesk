@@ -297,7 +297,7 @@ internal fun LazyListScope.asksYouSection(vm: VaultModel, pg: VaultPage, busy: S
             val p = LocalPalette.current
             Row(Modifier.fillMaxWidth().clickable(onClick = onEarlier).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr(dev.taskdesk.mobile.SettingsTree.Connectors.EARLIER_ACCESSES), color = p.ink, modifier = Modifier.weight(1f))
-                Text("${past.size}", color = p.inkFaint, modifier = Modifier.padding(end = 4.dp))
+                Count(past.size, modifier = Modifier.padding(end = 4.dp))
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint)
             }
         }
@@ -490,12 +490,18 @@ private fun ConnectedManagers(vm: VaultModel, page: LoginsPage, busy: String?) {
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (connected.isEmpty()) Text(tr("None connected"), color = p.inkFaint)
         connected.forEach { v ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                    Text(v.name)
-                    Text((if (v.tier == "free") tr("Fills at once") else tr("Needs your approval here")) + (v.items?.let { " · " + tr("{n} logins", "n" to it) } ?: if (page.listTokens?.get(v.slug) != null) " · " + tr("list not read yet") else ""), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+            // A connected manager's row (web Passwords.tsx): its logo and name, then its logins and its level as icon
+            // columns (the words on a long press), Remove at the end.
+            val app = PW_APPS.firstOrNull { it.id == when (v.manager) { "bitwarden" -> "bitwarden"; "keepassxc" -> "keepassxc"; else -> "1password" } }
+            val unread = v.items == null && page.listTokens?.get(v.slug) != null
+            CellRow(v.name, sub = if (unread) tr("list not read yet") else null, lead = app?.let { a -> { PwAppLogo(a, 22.dp) } }) {
+                NumCell(v.items?.takeIf { it > 0 }?.toString(), tr("{n} logins", "n" to (v.items ?: 0)), LineIcons.Key)
+                IconCell(if (v.tier == "free") tr("Fills at once") + " · " + tr("Free: agents use these logins without asking you")
+                    else tr("Needs your approval here") + " · " + tr("On request: you approve on your phone or computer (fingerprint or face)"),
+                    if (v.tier == "free") LineIcons.Zap else LineIcons.Fingerprint)
+                Tip(tr("Remove {name}", "name" to v.name)) {
+                    IconButton(onClick = { removing = v }, modifier = Modifier.size(40.dp)) { Icon(LineIcons.Trash, tr("Remove {name}", "name" to v.name), Modifier.size(Cell.ICON), tint = p.inkMuted) }
                 }
-                TextButton(onClick = { removing = v }) { Text(tr("Remove"), color = p.danger) }
             }
         }
         if (!page.listTokens.isNullOrEmpty()) TextButton(onClick = vm::syncLists, enabled = busy == null) { Text(tr("Read the lists from 1Password"), modifier = Modifier.busy(busy == "lists")) }
@@ -912,25 +918,41 @@ fun ComputerScreen(vm: VaultModel, offline: Boolean = false, onBack: () -> Unit)
     )
 }
 
-/** A paired computer: its name, platform word, state and Default; its menu has Make default and Forget this computer. */
+/** A paired computer (web Mac.tsx, iOS MacView.swift): a state dot (since when on a long press), the platform's icon
+ *  and its name ("Offline" under it only when it is), then a star for the default computer and its CPU in use, in
+ *  fixed icon columns; its menu has Make default and Forget this computer. */
 @Composable
 private fun ComputerRow(vm: VaultModel, c: MacPage.Paired, several: Boolean, busy: String?, onForget: () -> Unit) {
     val p = LocalPalette.current
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Dot(if (c.online == true) DotTone.ok else DotTone.wait)
-        Column(Modifier.weight(1f).padding(start = 10.dp)) {
-            Text(c.label)
-            val parts = listOfNotNull(ComputerCheck.word(c.platform ?: "mac"), if (c.online == true) tr("Connected") else tr("Offline"), if (several && c.primary == true) tr("Default") else null)
-            Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-        }
+    val on = c.online == true
+    val dotTip = if (on) c.since?.let { tr("Connected for {when}", "when" to connectedSpan(it)) } ?: tr("Connected") else tr("Offline")
+    val cpu = if (on) c.info?.cpuPct else null
+    CellRow(
+        c.label,
+        Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        sub = if (on) null else tr("Offline"),
+        lead = { Tip(dotTip) { Dot(if (on) DotTone.ok else DotTone.wait, label = dotTip) } },
+    ) {
+        IconCell(ComputerCheck.word(c.platform ?: "mac"), LineIcons.platform(c.platform))
+        IconCell(if (several && c.primary == true) tr("Default: agents use it when they name no computer") else null, if (several && c.primary == true) LineIcons.Star else null)
+        NumCell(cpu?.let { "${Math.round(it)}%" }, cpu?.let { tr("{n} % of its CPU in use", "n" to Math.round(it)) }, LineIcons.Cpu)
         Box {
-            IconButton(onClick = { menu = true }, enabled = busy == null) { Icon(Icons.Filled.MoreVert, tr("Computer")) }
+            IconButton(onClick = { menu = true }, enabled = busy == null, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.MoreVert, tr("Computer"), tint = p.inkMuted) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 if (several && c.primary != true) DropdownMenuItem(text = { Text(tr("Make default")) }, onClick = { menu = false; vm.makeDefault(c) })
                 DropdownMenuItem(text = { Text(tr("Forget this computer"), color = p.danger) }, onClick = { menu = false; onForget() })
             }
         }
+    }
+}
+
+private fun connectedSpan(ms: Double): String {
+    val mins = maxOf(1L, ((System.currentTimeMillis() - ms.toLong()) / 60_000L))
+    return when {
+        mins >= 1440L -> "${mins / 1440L}d"
+        mins >= 60L -> "${mins / 60L}h"
+        else -> "${mins}m"
     }
 }
 

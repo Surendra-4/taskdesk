@@ -102,9 +102,9 @@ import kotlinx.serialization.Serializable
 
 /** Settings › Team (GET /api/people-admin): who is on this server and how far adding the last person got. */
 /** `invited`: added here and not joined yet (no sign-in, no device); `setup`: root is still at it ("account", "gateway",
- *  "invite"); `invite`: their invite link while it is valid (Taskdesk network servers). */
+ *  "invite"); `invite`: their invite link while it is valid. */
 @Serializable data class AdminPerson(
-    val id: String = "", val name: String = "", val admin: Boolean = false, val login: String = "",
+    val id: String = "", val name: String = "", val admin: Boolean = false,
     val invited: Boolean = false, val setup: String? = null, val invite: AdminInvite? = null,
 )
 /** An invite link and when it ends (ms). */

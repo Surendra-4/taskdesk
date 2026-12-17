@@ -104,9 +104,26 @@ test('the relay forwards the v2 pair call and bridge WebSocket to the server\'s 
     assert.equal(p.seen.filter((x) => x.url !== '/chromebridge?v=2' && x.url !== '/chromebridge/pair').length, 0, 'nothing else reached the proxy');
 
     up = null;
-    assert.equal((await fetch(`http://127.0.0.1:${port}/chromebridge/v2/pair`, { method: 'POST', headers: { origin: EXT }, body: '{}' })).status, 503, 'network down');
+    const down = await fetch(`http://127.0.0.1:${port}/chromebridge/v2/pair`, { method: 'POST', headers: { origin: EXT }, body: '{}' });
+    assert.equal(down.status, 503, 'network down');
+    // The confirm page reads why (CORS for the extension), instead of a bare "Failed to fetch".
+    assert.equal(down.headers.get('access-control-allow-origin'), EXT);
+    assert.match((await down.json()).error, /desktop app is not connected to your Taskdesk server/);
   } finally {
     await relay.close();
     p.s.close();
   }
+});
+
+test('both official store items (stable and beta) pass the relay; their pair errors are readable', () => {
+  // server/chromestore.ts CHROME_STORE_ID, CHROME_BETA_ID: the relay is not tied to one of them (issue #4672).
+  for (const id of ['ljjadddbmdjmcoiiekinpfhlcpadgmeh', 'dfeojnioajkkdadpppibnlepejjamhia']) {
+    const origin = `chrome-extension://${id}`;
+    assert.equal(r.kindOf({ method: 'POST', url: '/chromebridge/v2/pair', headers: { origin } }), 'pair', id);
+    assert.equal(r.kindOf({ method: 'GET', url: '/chromebridge/v2', headers: { origin, upgrade: 'websocket' } }), 'ws', id);
+    assert.equal(r.ownReply(origin, 503, 'x').headers['access-control-allow-origin'], origin);
+  }
+  const page = r.ownReply('https://evil.example', 503, 'x');
+  assert.equal(page.headers['access-control-allow-origin'], undefined, 'never CORS for a web page');
+  assert.deepEqual(JSON.parse(page.body), { error: 'x' });
 });

@@ -43,6 +43,9 @@ export type KeyAction = {
   group: KeyGroup;
   label: string;
   keys: string[];
+  /** Keys that reach the page only in the desktop app: a browser keeps them for itself (⌘N opens a browser window), so
+   *  a browser tab does not show them. */
+  desktop?: string[];
   fixed?: string;
   note?: string;
   where?: string;
@@ -87,7 +90,7 @@ const COMPUTER = 'body[data-settings="mac"]'; // Your computer (⇧D)
 
 export const KEYMAP: KeyAction[] = [
   // ---------- Tasks ----------
-  { id: 'tasks.new', group: 'Chats', label: 'New chat', keys: ['⌘N', 'C'] },
+  { id: 'tasks.new', group: 'Chats', label: 'New chat', keys: ['⌘N', 'C'], desktop: ['⌘N'] },
   { id: 'tasks.search', group: 'Chats', label: 'Search', keys: ['/'] },
   { id: 'tasks.todos', group: 'Chats', label: 'To-dos: board and list', keys: ['G T'] },
   { id: 'tasks.new-todo', group: 'Chats', label: 'New to-do', keys: ['⇧T'] },
@@ -96,11 +99,12 @@ export const KEYMAP: KeyAction[] = [
   { id: 'tasks.palette', group: 'Chats', label: 'All commands', keys: ['⌘K'] },
   { id: 'tasks.switch-server', group: 'Chats', label: 'Switch server: your saved servers', keys: ['G S'] },
   { id: 'tasks.server-n', group: 'Chats', label: 'Switch to your first to ninth saved server', keys: [], fixed: '⌥⌘1 – ⌥⌘9' },
-  { id: 'tasks.needs-you', group: 'Chats', label: 'Needs you', keys: ['⌘1', 'G I'] },
-  { id: 'tasks.working', group: 'Chats', label: 'Working', keys: ['⌘2', 'G W'] },
-  { id: 'tasks.show-archive', group: 'Chats', label: 'Archive', keys: ['⌘3', 'G A'] },
-  { id: 'tasks.later', group: 'Chats', label: 'Later', keys: ['⌘4', 'G R'] },
-  { id: 'tasks.scheduled', group: 'Chats', label: 'Scheduled: chats that repeat', keys: ['⌘5', 'G F'] },
+  { id: 'tasks.open-n', group: 'Chats', label: 'Open your first to ninth chat or Bot (hold ⌘ to see numbers)', keys: [], fixed: '⌘1 – ⌘9' },
+  { id: 'tasks.needs-you', group: 'Chats', label: 'Needs you', keys: ['G I'] },
+  { id: 'tasks.working', group: 'Chats', label: 'Working', keys: ['G W'] },
+  { id: 'tasks.show-archive', group: 'Chats', label: 'Archive', keys: ['G A'] },
+  { id: 'tasks.later', group: 'Chats', label: 'Later', keys: ['G R'] },
+  { id: 'tasks.scheduled', group: 'Chats', label: 'Scheduled: chats that repeat', keys: ['G F'] },
   { id: 'tasks.design', group: 'Chats', label: 'Design system: tokens and shared parts', keys: ['G D'] },
   { id: 'tasks.load', group: 'Chats', label: 'Load: is this machine big enough?', keys: ['G L'] },
   { id: 'tasks.passwords', group: 'Chats', label: 'Passwords: website logins of your vaults', keys: ['G P'], feature: 'passwords' },
@@ -230,6 +234,7 @@ export const KEYMAP: KeyAction[] = [
   { id: 'task.newest', group: 'This chat', label: 'Go to the newest message', keys: ['⌘↓'] },
   { id: 'task.export', group: 'This chat', label: 'Export as Markdown', keys: ['M'] },
   { id: 'task.archive', group: 'This chat', label: 'Archive / unarchive', keys: ['E'] },
+  { id: 'task.rename', group: 'This chat', label: 'Rename the open chat', keys: ['⌥R'] },
   { id: 'task.undo', group: 'This chat', label: 'Undo archive or reminder', keys: ['Z'] },
   { id: 'task.remind', group: 'This chat', label: 'Remind me later…', keys: ['H'] },
   { id: 'task.stop', group: 'This chat', label: 'Stop the agent, or resume it when it stopped', keys: ['X'] },

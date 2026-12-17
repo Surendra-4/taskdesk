@@ -194,11 +194,11 @@ fun BotsScreen(
                                 Modifier.fillMaxWidth().clickable { showEnded = true }.padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Glyphs.Archive, null, tint = p.inkMuted, modifier = Modifier.size(20.dp))
+                                Icon(Glyphs.Archive, null, tint = p.inkMuted, modifier = Modifier.size(IconSize.row))
                                 Spacer(Modifier.width(12.dp))
                                 Text(tr("Ended Bots"), color = p.ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                                Text("${ended.size}", color = p.inkFaint, style = MaterialTheme.typography.labelMedium)
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint, modifier = Modifier.padding(start = 4.dp).size(18.dp))
+                                Count(ended.size)
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint, modifier = Modifier.padding(start = 4.dp).size(IconSize.row))
                             }
                         }
                     }
@@ -218,14 +218,14 @@ private fun FolderRow(f: Bots.Folder, folded: Boolean, onClick: () -> Unit) {
             .padding(start = (12 + f.depth * 16).dp, top = if (f.depth == 0) 14.dp else 8.dp, bottom = 6.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(if (folded) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Filled.KeyboardArrowDown, null, tint = p.inkMuted, modifier = Modifier.size(18.dp))
-        Icon(Glyphs.Folder, null, tint = p.inkMuted, modifier = Modifier.padding(start = 4.dp).size(18.dp))
+        Icon(if (folded) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Filled.KeyboardArrowDown, null, tint = p.inkMuted, modifier = Modifier.size(IconSize.row))
+        Icon(Glyphs.Folder, null, tint = p.inkMuted, modifier = Modifier.padding(start = 4.dp).size(IconSize.row))
         Text(
             name, style = if (f.depth == 0) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false).padding(start = 8.dp),
         )
-        Text("${f.count}", style = MaterialTheme.typography.labelMedium, color = p.inkFaint, modifier = Modifier.padding(start = 6.dp))
+        Count(f.count, modifier = Modifier.padding(start = 6.dp))
     }
 }
 

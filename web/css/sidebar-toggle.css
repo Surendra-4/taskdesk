@@ -2,7 +2,7 @@
 /* Sidebar toggle and back/forward, top left like Claude's (App.tsx frame-nav; ⌘B, ⌘[ ⌘]). They sit right of the
    Mac app's window buttons, in the sidebar's top strip; with the sidebar hidden the top bars make room for them. */
 .frame-nav { position: fixed; top: 8px; left: calc(var(--mac-buttons) + 8px); z-index: 30; display: flex; gap: 2px; -webkit-app-region: no-drag; }
-.frame-nav .icon-btn { width: 28px; height: 28px; }
+
 .frame-nav .icon-btn:disabled { opacity: 0.35; background: none; cursor: default; }
 .app:not(.phone) .side-top { height: 44px; }
 .app.side-off { --side-w: 0px; }
@@ -27,7 +27,12 @@
 /* To-dos beside the task (with-split) has its own columns: the hidden sidebar takes no room there too. */
 .app.side-off.with-split { grid-template-columns: 0 minmax(380px, var(--chat-col, 1fr)) minmax(420px, var(--side-col, 1fr)); }
 /* The app's name with its icon, right of the sidebar toggle and back/forward (frame-nav: 3 × 28px + gaps). */
+.app > .side { container: side / inline-size; }
 .btn.sm.side-brand { margin-left: 94px; margin-right: auto; min-width: 0; flex-shrink: 1; justify-content: flex-start; overflow: hidden; padding-inline: 5px; font-weight: 600; cursor: pointer; -webkit-app-region: no-drag; }
+/* At the sidebar's 200 px minimum the brand tightens so "Taskdesk" still fits beside frame-nav instead of "Taskd…". */
+@container side (max-width: 220px) {
+  .btn.sm.side-brand { margin-left: 88px; padding-inline: 2px; gap: 3px; }
+}
 .side-brand .side-logo { flex: none; width: 16px; height: 16px; color: var(--ink); }
 .side-brand > span { overflow: hidden; text-overflow: ellipsis; }
 /* The Mac app's window made narrower than 700 px gets the phone layout: no sidebar and no frame-nav, and its top
@@ -36,3 +41,23 @@
    page, no per-bar padding. */
 .electron.mac-app .app.phone { padding-top: var(--mac-titlebar); }
 .electron.mac-app .app.phone::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: var(--mac-titlebar); -webkit-app-region: drag; }
+/* Full screen: macOS hides the window buttons, so their room goes and the sidebar toggle sits at the left edge
+   (electron/window.cjs markFullScreen sets .mac-full). */
+.electron.mac-app.mac-full { --mac-buttons: 0px; --mac-titlebar: 0px; }
+/* Hiding and showing the sidebar (⌘B) glides with the columns (right-panel.css, 280 ms). While it runs
+   (body.side-anim, App.tsx toggleSide) the sidebar's content keeps its open width and the column clips it, so nothing
+   in it reflows or spills over the chat; on the way out it stays visible until the column is closed; and the top bars'
+   room for the window buttons and frame-nav grows and shrinks with it, so a title never slides under the buttons. */
+:root { --side-open-w: min(var(--side-w, 304px), 40vw); }
+@media (max-width: 980px) { :root { --side-open-w: min(var(--side-w, 260px), 34vw); } }
+.app:not(.phone) > .side { overflow: clip; }
+/* The open content width: the column less the sidebar's 1px right border; the views row less its 10px margins too
+   (styles.css .seg-row), or it would push the filter button out of view until the glide ends. --side-glide-w: the
+   column as it was last open (App.tsx sideGlide; the docked browser can squeeze it below --side-open-w). */
+body.side-anim .app:not(.phone) > .side > * { min-width: calc(var(--side-glide-w, var(--side-open-w)) - 1px); }
+body.side-anim .app:not(.phone) > .side > .seg-row { min-width: calc(var(--side-glide-w, var(--side-open-w)) - 21px); }
+@media (prefers-reduced-motion: no-preference) {
+  .app:not(.phone) > .side { transition: visibility 0s; }
+  .app.side-off:not(.phone) > .side { transition: visibility 0s linear 280ms; }
+  body.side-anim .app:not(.phone) :is(.chat-head, .preview-head, .page-top, .is-top, .ib-head, .ib-thread-head, .ns-head) { transition: padding-left 280ms cubic-bezier(0.22, 1, 0.36, 1); }
+}

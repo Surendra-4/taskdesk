@@ -197,5 +197,8 @@ export function loadTour(person: string | null): Tour {
 export function saveTour(person: string | null, t: Tour) {
   const f = fileOf(person);
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, JSON.stringify(t, null, 2));
+  // A file of its own, then renamed over: a crash mid-write must not leave a cut-off file (loadTour reads it as a fresh tour).
+  const tmp = `${f}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(t, null, 2));
+  fs.renameSync(tmp, f);
 }

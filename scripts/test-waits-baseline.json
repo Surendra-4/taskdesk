@@ -24,7 +24,7 @@
   "server/drain.test.ts": 2,
   "server/googlesignin.test.ts": 1,
   "server/heavy.test.ts": 5,
-  "server/idempotency.test.ts": 5,
+  "server/idempotency.test.ts": 4,
   "server/joinhandover.test.ts": 3,
   "server/judge.test.ts": 2,
   "server/kit.test.ts": 1,

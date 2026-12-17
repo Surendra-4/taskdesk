@@ -12,6 +12,11 @@
 // Linux: the service runs as a child of the app while the app runs (an AppImage's files exist only while it runs). The
 // app starts at sign-in (electron/linux.cjs), so it is there whenever the person is.
 //
+// An AppImage is mounted at a new random folder (/tmp/.mount_…) on every start, so nothing that outlives the app may name
+// a path in it. ~/.local/share/taskdesk/service links to the current mount's service (`linkService`, at every start), and
+// the kit writes that path into Claude Code's settings (kit/lib/util.mjs). Paths an older build wrote are moved to the
+// link at start (`repairMounts`).
+//
 // Data stays where every Taskdesk keeps it: ~/.taskdesk (TASKDESK_DATA), never inside the app.
 // The pure parts are tested in localservice.test.cjs.
 
@@ -29,6 +34,112 @@ function bundleOf(resourcesPath, exists = fs.existsSync) {
   const node = path.join(root, 'runtime', 'bin', 'node');
   if (!exists(path.join(root, 'server', 'index.ts')) || !exists(node)) return null;
   return { root, node, bin: path.join(root, 'bin'), index: path.join(root, 'server', 'index.ts') };
+}
+
+/** The path of the AppImage's service that stays the same over restarts and updates (kit/lib/util.mjs reads it too). */
+const serviceLink = (home) => path.join(home, '.local', 'share', 'taskdesk', 'service');
+
+/**
+ * Points the stable link at this start's mount. The new link replaces the old one in one step, so a connector that
+ * starts meanwhile never finds it missing. Something there that is not a link is left alone. Returns whether the link
+ * leads to `root` now.
+ */
+function linkService({ home, root, pid = process.pid, fs: fsx = fs }) {
+  const link = serviceLink(home);
+  const st = fsx.lstatSync(link, { throwIfNoEntry: false });
+  if (st && !st.isSymbolicLink()) return false;
+  if (st && fsx.readlinkSync(link) === root) return true;
+  fsx.mkdirSync(path.dirname(link), { recursive: true });
+  replaceLink(link, root, { pid, fs: fsx });
+  return true;
+}
+
+/** Points a link somewhere else in one step. unlinkSync, not rmSync: newer Node refuses a link to a folder there. */
+function replaceLink(link, target, { pid = process.pid, fs: fsx = fs } = {}) {
+  const tmp = `${link}.${pid}.tmp`;
+  if (fsx.lstatSync(tmp, { throwIfNoEntry: false })) fsx.unlinkSync(tmp);
+  fsx.symlinkSync(target, tmp);
+  fsx.renameSync(tmp, link);
+}
+
+/**
+ * The service folder of a Taskdesk AppImage mount, where it is followed by something the kit starts or links to. Only at
+ * the start of a value or after a quote or an @ (a shell command, an import in CLAUDE.md), so never inside other text.
+ */
+const IN_MOUNT = /(?<=^|['"@])\/(?:[^/'"\n]*[^/'"\n ]\/)*\.mount_[^/'"\n]+\/taskdesk\/resources\/service(?=\/(?:runtime\/bin\/node|kit\/))/gm;
+
+/**
+ * Moves what a build from before the stable link wrote (paths in a mount that is gone) to the link: connectors in
+ * ~/.claude.json, hooks and the status line in ~/.claude/settings.json, the profiles' rules in ~/.claude/CLAUDE.md, the
+ * skills' links and ~/.local/bin/taskdesk. Only the folder in those paths changes, so own options and logins stay. Call
+ * it before the service starts. A file Claude Code is saving right now is left for the next start. Returns what changed.
+ */
+function repairMounts({ home, pid = process.pid, fs: fsx = fs, log = () => {} }) {
+  const link = serviceLink(home);
+  const fix = (s) => (typeof s === 'string' ? s.replace(IN_MOUNT, () => link) : s);
+  const changed = [];
+  const step = (what, run) => {
+    try {
+      if (run()) changed.push(what);
+    } catch (err) {
+      if (err.code !== 'ENOENT') log(`${what}: ${err.message}`);
+    }
+  };
+  const rewrite = (what, change) =>
+    step(what, () => {
+      const file = fsx.realpathSync(path.join(home, what)); // the file itself when it is a link (dotfiles)
+      const before = fsx.statSync(file);
+      const text = fsx.readFileSync(file, 'utf8');
+      const next = change(text);
+      if (next === text) return false;
+      const tmp = `${file}.${pid}.tmp`;
+      try {
+        fsx.writeFileSync(tmp, next, { mode: before.mode & 0o777 });
+        const now = fsx.statSync(file);
+        if (now.ino !== before.ino || now.mtimeMs !== before.mtimeMs || now.size !== before.size || fsx.existsSync(`${file}.lock`)) {
+          log(`${what} is being saved: its old AppImage paths are repaired at the next start`);
+          return false;
+        }
+        fsx.renameSync(tmp, file);
+      } finally {
+        fsx.rmSync(tmp, { force: true });
+      }
+      return true;
+    });
+  const rewriteJson = (what, change) =>
+    rewrite(what, (text) => {
+      const data = JSON.parse(text);
+      const had = JSON.stringify(data);
+      change(data);
+      return JSON.stringify(data) === had ? text : `${JSON.stringify(data, null, 2)}\n`;
+    });
+  const relink = (what) =>
+    step(what, () => {
+      const at = path.join(home, what);
+      if (!fsx.lstatSync(at).isSymbolicLink()) return false;
+      const target = fsx.readlinkSync(at);
+      if (fix(target) === target) return false;
+      replaceLink(at, fix(target), { pid, fs: fsx });
+      return true;
+    });
+
+  rewriteJson('.claude.json', (data) => {
+    for (const s of Object.values(data?.mcpServers ?? {})) {
+      if (s?.command) s.command = fix(s.command);
+      if (s?.headersHelper) s.headersHelper = fix(s.headersHelper);
+      if (Array.isArray(s?.args)) s.args = s.args.map(fix);
+    }
+  });
+  rewriteJson('.claude/settings.json', (data) => {
+    const hooks = Object.values(data?.hooks ?? {}).flatMap((groups) => (Array.isArray(groups) ? groups.flatMap((g) => g?.hooks ?? []) : []));
+    for (const h of [...hooks, data?.statusLine]) if (h?.command) h.command = fix(h.command);
+  });
+  rewrite('.claude/CLAUDE.md', (text) => text.replace(/^@.*$/gm, fix));
+  let skills = [];
+  step('.claude/skills', () => void (skills = fsx.readdirSync(path.join(home, '.claude', 'skills'))));
+  for (const s of skills) relink(`.claude/skills/${s}`);
+  relink('.local/bin/taskdesk');
+  return changed;
 }
 
 /** The port of the app's address (the service listens there), 5270 by default. */
@@ -176,12 +287,13 @@ function shouldStart({ bundle, selfService, platform = process.platform, beside,
 
 /**
  * Starts and keeps the app's service. `canReplace(url)` checks that the current launchd service can be restarted.
+ * `appImage`: the app runs from an AppImage, whose paths are gone after it quits (`linkService`).
  * Returns { mode, retry(), stop() }: retry() (the start page's retry loop) starts a child again that ended; stop()
  * ends a child (launchd's job keeps running, like install.sh's).
  */
 const LOAD_TRIES = 5;
 
-function start({ bundle, url, version, home, platform = process.platform, appPath, env: base = process.env, uid, deps }) {
+function start({ bundle, url, version, home, platform = process.platform, appPath, appImage = false, env: base = process.env, uid, deps }) {
   const { spawn, execFile, log } = deps;
   const fsx = deps.fs || fs;
   const port = portOf(url);
@@ -308,6 +420,19 @@ function start({ bundle, url, version, home, platform = process.platform, appPat
     return { mode: action === 'foreign' ? 'install.sh' : 'launchd', retry, busy: () => loading || checking, stop: () => { stopped = true; } };
   }
 
+  // Before the service starts: its kit already writes the stable path then, and no session has read the old ones yet.
+  // Without the link the service runs all the same.
+  if (platform === 'linux' && appImage) {
+    try {
+      if (linkService({ home, root: bundle.root, fs: fsx })) {
+        const changed = repairMounts({ home, fs: fsx, log });
+        if (changed.length) log(`moved paths of an old AppImage mount to ${serviceLink(home)}: ${changed.join(', ')}`);
+      } else log(`${serviceLink(home)} is not a link: left alone, hooks and connectors break when the app restarts`);
+    } catch (err) {
+      log(`could not link the service: ${err.message}`);
+    }
+  }
+
   // A child of the app.
   let child = null;
   let quitting = false;
@@ -354,4 +479,4 @@ function start({ bundle, url, version, home, platform = process.platform, appPat
   };
 }
 
-module.exports = { LABEL, DEFAULT_PORT, bundleOf, portOf, serviceEnv, launchdPlist, plistAction, macWhere, mayRestart, ownsListener, shouldStart, start };
+module.exports = { LABEL, DEFAULT_PORT, bundleOf, serviceLink, linkService, repairMounts, portOf, serviceEnv, launchdPlist, plistAction, macWhere, mayRestart, ownsListener, shouldStart, start };

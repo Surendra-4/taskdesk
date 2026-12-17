@@ -90,10 +90,13 @@ class AccountMenuTest {
         assertTrue(AccountMenu.capValid(""))
         assertTrue(AccountMenu.capValid(" 1 "))
         assertTrue(AccountMenu.capValid("99"))
-        assertFalse(AccountMenu.capValid("0"))
-        assertFalse(AccountMenu.capValid("100"))
+        assertTrue(AccountMenu.capValid("0"))
+        assertTrue(AccountMenu.capValid("100"))
+        assertFalse(AccountMenu.capValid("101"))
+        assertFalse(AccountMenu.capValid("-1"))
         assertFalse(AccountMenu.capValid("5.5"))
-        assertNull(AccountMenu.capValue(" "))
+        // Empty, 0 and 100 all save as no cap, as on the web and in the server's normalizeCap.
+        listOf(" ", "0", "00", "100").forEach { assertNull(it, AccountMenu.capValue(it)) }
         assertEquals(80, AccountMenu.capValue("80"))
         assertEquals("Usage cap (5 h 80 %)", AccountMenu.capLabel(AccountUsage(cap = AccountUsage.Cap(80, null))))
         assertEquals("Usage cap", AccountMenu.capLabel(AccountUsage()))

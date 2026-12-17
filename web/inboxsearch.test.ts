@@ -101,6 +101,21 @@ test("matchThread: a domain in from:/to: matches the address's own domain, not l
   }
 });
 
+test("matchThread: from:/to: with a first.last local part finds that person, a lookalike sender does not", () => {
+  const jane = th("j", { people: ["Jane Doe"], messages: [{ id: "1", from: "Jane Doe", addr: "jane.doe@example.com", at: now, text: "hi", to: "Tim Berg <tim.berg@example.com>" }] });
+  assert.ok(matchThread(jane, parseSearch("from:jane.doe"), now));
+  assert.ok(matchThread(jane, parseSearch("from:Jane.Doe"), now));
+  assert.ok(!matchThread(jane, parseSearch("-from:jane.doe"), now), "-from: excludes her thread");
+  assert.ok(matchThread(jane, parseSearch("to:tim.berg"), now));
+  assert.ok(!matchThread(jane, parseSearch("from:tim.berg"), now), "from: is the sender only");
+  assert.ok(!matchThread(jane, parseSearch("from:doe.jane"), now), "not the whole local part");
+  const doeFirst = th("d", { people: ["Doe, Jane"], messages: [{ id: "1", from: "Doe, Jane", addr: "jane.doe@example.com", at: now, text: "hi" }] });
+  assert.ok(matchThread(doeFirst, parseSearch("from:jane.doe"), now));
+  // A local part that only looks like a domain still needs the name: github.com@evil.example is not from:github.com.
+  const spoof = th("s", { people: ["Security Team"], messages: [{ id: "1", from: "Security Team", addr: "github.com@evil.example", at: now, text: "hi" }] }); // private-scan: allow made-up lookalike address
+  assert.ok(!matchThread(spoof, parseSearch("from:github.com"), now));
+});
+
 test("searchThreads: -in:later preserves the selected view in either order", () => {
   const rows = [th("active"), th("done", { state: "done" }), th("later", { snoozeUntil: now + 60_000 })];
   for (const [scope, expected] of [["in:done", ["done"]], ["in:inbox", ["active"]], ["in:later", []]] as const) {

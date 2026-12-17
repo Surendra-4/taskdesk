@@ -32,3 +32,22 @@ test('googlePlan: asks with the sign-in, renews a stale token first, null withou
   assert.equal(readAgyToken(fs.mkdtempSync(path.join(os.tmpdir(), 'td-none-'))), null)
   assert.equal(await googlePlan({ home: fresh, fetcher: async () => new Response('no', { status: 401 }) }), null)
 })
+
+test('googlePlan waits for renewal and sends only the replacement token', async (t) => {
+  const stale = home(new Date(0).toISOString())
+  t.after(() => fs.rmSync(stale, { recursive: true, force: true }))
+  const headers = []
+  const fetcher = async (_url, opts) => {
+    headers.push(opts.headers.Authorization)
+    return Response.json({ paidTier: { id: 'pro' } })
+  }
+  const renew = async () => {
+    await new Promise((resolve) => setImmediate(resolve))
+    const file = path.join(stale, '.gemini', 'antigravity-cli', 'antigravity-oauth-token')
+    fs.writeFileSync(file, JSON.stringify({ token: 'replacement' }))
+  }
+  assert.equal(await googlePlan({ home: stale, fetcher, renew: async () => {} }), null)
+  assert.deepEqual(headers, [])
+  assert.equal((await googlePlan({ home: stale, fetcher, renew }))?.id, 'pro')
+  assert.deepEqual(headers, ['Bearer replacement'])
+})

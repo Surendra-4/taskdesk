@@ -7,13 +7,24 @@ final class PhoneConnectionUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testOpenIdlePersonalAssistantFromBots() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demoApp", "1", "-demoTeam", "1", "-demoAssistant", "1", "-demoTab", "bots"]
+        app.launch()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Personal Assistant")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.tap()
+        // Only the single-task endpoint supplies this title.
+        XCTAssertTrue(app.buttons["Personal Assistant chat"].waitForExistence(timeout: 10))
+    }
+
     func testDemoReopenAndNotificationOpenStayAlive() {
         let app = XCUIApplication()
         app.launchArguments = ["-demoApp", "1"]
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
 
-        // Background and immediately reopen (exercises #1003 foreground/resetConnections lifecycle).
+        // Background and immediately reopen (exercises the #1003 foreground lifecycle).
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
         app.activate()

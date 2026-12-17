@@ -62,6 +62,7 @@ const file = process.env.FAKE_LOG + '/held';
 const { id, sessionId, text } = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { id: 4, sessionId: 'kiro-1', text: 'Finished after the restart.' };
 out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
 out({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+if (id === 4) out({ jsonrpc: '2.0', id: 5, result: { stopReason: 'end_turn' } }); // a message steered into the turn
 process.stdin.resume();
 `,
 );
@@ -133,6 +134,17 @@ test('recover: an ACP agent turn under the relay is attached again and ends with
   await until('the reattached turn ended', () => !store.getTask(t.id)?.busy && store.getEvents(t.id).some((e) => e.kind === 'assistant' && e.text.includes('Finished after the restart.')), 20_000, { detail: () => calls() + JSON.stringify(store.getEvents(t.id).map((e) => [e.kind, (e as { text?: string }).text?.slice(0, 120)])) + ' busy=' + store.getTask(t.id)?.busy });
   assert.ok(calls().includes(`attach ${unit} 100`), calls());
   assert.deepEqual(store.getEvents(t.id).filter((e) => e.kind === 'error'), []);
+});
+
+test('recover: a message steered into the turn before the restart does not start another turn', async () => {
+  fs.rmSync(path.join(log, 'prompts'), { force: true });
+  const t = newTask();
+  const snap = snapOf(unitForTask(t.id));
+  const relay = { ...snap, run: { ...snap.run, unread: [['uuid-1', { text: 'also mail Bob', evIds: [] }]] }, engine: { ...snap.engine, steeredPromptIds: [5], nextId: 6 } };
+  store.updateTask(t.id, { busy: true, status: 'working', sessionId: 'kiro-1', sessionProvider: 'kiro', relay: relay as never });
+  recover();
+  await until('the turn and its check ended', () => !store.getTask(t.id)?.busy && store.getTask(t.id)?.status !== 'working', 20_000);
+  assert.ok(!fs.readFileSync(path.join(log, 'prompts'), 'utf8').includes('also mail Bob'));
 });
 
 // Detach in a separate process so its in-memory job map cannot survive into recover().

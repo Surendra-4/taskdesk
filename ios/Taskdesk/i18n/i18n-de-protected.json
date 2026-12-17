@@ -598,5 +598,18 @@
   "The provider no longer accepts this sign-in (invalid_grant): sign the connector in again (Settings › Connectors).": "Der Anbieter akzeptiert diese Anmeldung nicht mehr (invalid_grant): Melde den Konnektor erneut an (Einstellungen › Konnektoren).",
   "The provider refused the refresh ({why}).": "Der Anbieter hat das Erneuern abgelehnt ({why}).",
   "The vault key does not fit this request.": "Der Tresorschlüssel passt nicht zu dieser Anfrage.",
-  "The target vault key does not fit this request.": "Der Ziel-Tresorschlüssel passt nicht zu dieser Anfrage."
+  "The target vault key does not fit this request.": "Der Ziel-Tresorschlüssel passt nicht zu dieser Anfrage.",
+  "{n} cards": "{n} Karten",
+  "{n} passkeys": "{n} Passkeys",
+  "{n} notes": "{n} Notizen",
+  "Kept in sync with {name} · the last copy failed": "Wird mit {name} synchron gehalten · die letzte Kopie ist fehlgeschlagen",
+  "Kept in sync with {name}": "Wird mit {name} synchron gehalten",
+  "Not set up: open Passwords in the phone app": "Nicht eingerichtet: Öffne Passwörter in der Handy-App",
+  "Set up: opens your vaults with Face ID and approves": "Eingerichtet: öffnet deine Tresore mit Face ID und gibt frei",
+  "Linked with your phone": "Mit deinem Handy verbunden",
+  "On its own: link it on the phone (Settings › Your computer)": "Allein: am Handy verbinden (Einstellungen › Dein Computer)",
+  "Offline now": "Gerade offline",
+  "Remove {host}": "{host} entfernen",
+  "Free: agents use these logins without asking you": "Frei: Agenten nutzen diese Logins, ohne dich zu fragen",
+  "On request: you approve on your phone or computer (fingerprint or face)": "Auf Anfrage: du gibst am Handy oder Computer frei (Fingerabdruck oder Gesicht)"
 }

@@ -10,8 +10,6 @@ final class ServerInfoTests: XCTestCase {
         var update: [Update]
         var behind: [BehindCase]
         var summary: [Summary]
-        var connection: [Connection]
-        var tailscaleNotice: [TailscaleNotice]
         var appVersion: [AppVersion]
         var serverVersion: [ServerVersion]
         struct AppVersion: Decodable { struct In: Decodable { var version: String?; var build: String? }; var name: String; var `in`: In; var out: String? }
@@ -22,8 +20,6 @@ final class ServerInfoTests: XCTestCase {
             struct In: Decodable { var offline: Bool?; var update: Facts?; var behind: Behind? }
             var name: String; var `in`: In; var out: String
         }
-        struct Connection: Decodable { var name: String; var `in`: Bool; var out: String }
-        struct TailscaleNotice: Decodable { var name: String; var `in`: Bool; var out: String? }
     }
 
     private func cases() throws -> Cases {
@@ -48,14 +44,6 @@ final class ServerInfoTests: XCTestCase {
             let b = c.in.behind.map { VersionInfo.Behind(commits: $0.commits ?? 0, stale: $0.stale) }
             XCTAssertEqual(ServerInfo.summary(offline: c.in.offline ?? false, update: update(c.in.update), behind: b), c.out, c.name)
         }
-    }
-
-    func testConnectionCases() throws {
-        for c in try cases().connection { XCTAssertEqual(ServerInfo.connectionWord(mesh: c.in), c.out, c.name) }
-    }
-
-    func testTailscaleNoticeCases() throws {
-        for c in try cases().tailscaleNotice { XCTAssertEqual(ServerInfo.tailscaleNotice(tailscale: c.in), c.out, c.name) }
     }
 
     func testVersionCases() throws {

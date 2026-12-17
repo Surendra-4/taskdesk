@@ -92,8 +92,11 @@ final class AccountMenuTests: XCTestCase {
     }
 
     func testCapValidation() {
-        for ok in ["", " ", "1", "50", "99", " 7 "] { XCTAssertTrue(AccountMenu.capValid(ok), ok) }
-        for bad in ["0", "00", "100", "5.5", "-1", "x", "١٢"] { XCTAssertFalse(AccountMenu.capValid(bad), bad) }
+        for ok in ["", " ", "0", "1", "50", "99", "100", " 7 "] { XCTAssertTrue(AccountMenu.capValid(ok), ok) }
+        for bad in ["101", "1000", "5.5", "-1", "x", "١٢"] { XCTAssertFalse(AccountMenu.capValid(bad), bad) }
+        // Empty, 0 and 100 all save as no cap, as on the web and in the server's normalizeCap.
+        for none in ["", " ", "0", "00", "100"] { XCTAssertNil(AccountMenu.capValue(none), none) }
+        XCTAssertEqual(AccountMenu.capValue(" 80 "), 80)
         XCTAssertNil(AccountMenu.capValue(""))
         XCTAssertEqual(AccountMenu.capValue(" 42 "), 42)
     }

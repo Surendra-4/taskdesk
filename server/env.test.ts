@@ -26,7 +26,7 @@ test('sessions and terminals never get the service sockets', () => {
   }
 });
 
-test("a Mac without Apple's Command Line Tools: the git wrappers' folder stays before /usr/bin for sessions and terminals", { skip: isServer() && 'a Mac only path (a server puts /usr/bin first)' }, () => {
+test("a Mac without Apple's Command Line Tools: the git wrappers' folder stays before /usr/bin for sessions and terminals", { skip: process.platform === 'win32' ? "the Mac's own PATH" : isServer() && 'a Mac only path (a server puts /usr/bin first)' }, () => {
   const saved = process.env.PATH;
   try {
     const shims = '/Users/x/.taskdesk/bin-shims';
@@ -39,6 +39,25 @@ test("a Mac without Apple's Command Line Tools: the git wrappers' folder stays b
     assert.ok(parts.indexOf('/opt/homebrew/bin') < parts.indexOf(shims));
   } finally {
     process.env.PATH = saved;
+  }
+});
+
+test("Windows: the machine's own PATH, one entry under the name the code reads, Taskdesk's tools first", { skip: process.platform !== 'win32' ? 'Windows hands out `Path`' : false }, () => {
+  const savedPath = process.env.PATH;
+  const savedTools = process.env.TASKDESK_TOOLS;
+  try {
+    process.env.Path = 'C:\\Windows\\system32;C:\\node';
+    process.env.TASKDESK_TOOLS = 'C:\\td\\bin';
+    const env = cleanEnv();
+    // One name for it: a second one in the block would never be read (and the POSIX folders a Mac or a server puts
+    // on a session's PATH do not exist here).
+    assert.equal(env.Path, undefined);
+    assert.deepEqual(env.PATH.split(';'), ['C:\\td\\bin', 'C:\\Windows\\system32', 'C:\\node']);
+  } finally {
+    if (savedPath === undefined) delete process.env.Path;
+    else process.env.Path = savedPath;
+    if (savedTools === undefined) delete process.env.TASKDESK_TOOLS;
+    else process.env.TASKDESK_TOOLS = savedTools;
   }
 });
 

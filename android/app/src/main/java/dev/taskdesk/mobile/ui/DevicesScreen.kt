@@ -48,7 +48,6 @@ import dev.taskdesk.mobile.api.MeshPage
 import dev.taskdesk.mobile.api.Place
 import dev.taskdesk.mobile.EnvMap
 import dev.taskdesk.mobile.Pairing
-import dev.taskdesk.mobile.ServerInfo
 import dev.taskdesk.mobile.tr
 import kotlinx.coroutines.launch
 
@@ -64,6 +63,8 @@ fun DevicesScreen(
     var mesh by remember { mutableStateOf<MeshPage?>(null) }
     var places by remember { mutableStateOf<List<Place>?>(null) }
     var removing by remember { mutableStateOf<MeshDevice?>(null) }
+    var renaming by remember { mutableStateOf<MeshDevice?>(null) }
+    var renameText by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var addingPlace by remember { mutableStateOf(false) }
@@ -106,10 +107,25 @@ fun DevicesScreen(
     val picked = devices.firstOrNull { it.id == selected }
     val canForget: (String) -> Boolean = { it != servers?.current }
     fun select(id: String) { selected = if (selected == id) null else id }
+    fun actionsForUi(device: EnvMap.EnvDevice): List<String> {
+        val list = EnvMap.actionsFor(device, admin, canForget).toMutableList()
+        if (device.device != null) {
+            val rmIdx = list.indexOf("remove")
+            if (rmIdx >= 0) list.add(rmIdx, "rename") else list.add("rename")
+        }
+        return list
+    }
     fun act(device: EnvMap.EnvDevice, action: String) {
         when (action) {
             "use" -> device.place?.let { id -> placeAction { api.defaultPlace(id) } }
             "switch" -> device.server?.let { id -> fullMap = false; servers?.onSwitch?.invoke(id) }
+            "rename" -> {
+                fullMap = false
+                mesh?.devices?.firstOrNull { it.id == device.device }?.let { d ->
+                    renameText = device.name
+                    renaming = d
+                }
+            }
             "remove" -> {
                 fullMap = false
                 when (EnvMap.removeTarget(device, admin, canForget)) {
@@ -122,7 +138,6 @@ fun DevicesScreen(
     }
 
     Page(tr(dev.taskdesk.mobile.SettingsTree.section("places").key), onBack, list) {
-        if (!pairing.isDemo) ServerInfo.tailscaleNotice(pairing.overTailscale)?.let { t -> item { TailscaleNote(t) } }
         error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
         item {
             Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
@@ -148,7 +163,7 @@ fun DevicesScreen(
         } else {
             item { EnvMapView(devices, selected, ::select, Modifier.padding(horizontal = 16.dp), onExpand = { fullMap = true }) }
             picked?.let { device ->
-                item { EnvDeviceRows(device, EnvMap.actionsFor(device, admin, canForget), { act(device, it) }, detail = true) }
+                item { EnvDeviceRows(device, actionsForUi(device), { act(device, it) }, detail = true) }
             }
             EnvMap.GROUPS.forEach { kind ->
                 val group = devices.filter { it.kind == kind }
@@ -156,7 +171,7 @@ fun DevicesScreen(
                     item { Head(tr(groupName(kind))) }
                     group.forEach { device ->
                         item(key = device.id) {
-                            EnvDeviceRows(device, EnvMap.actionsFor(device, admin, canForget), { act(device, it) },
+                            EnvDeviceRows(device, actionsForUi(device), { act(device, it) },
                                 onSelect = { select(device.id) })
                         }
                     }
@@ -183,7 +198,7 @@ fun DevicesScreen(
             TextButton(onClick = { fullMap = false }) { Text(tr("Close")) }
             EnvMapView(devices, selected, ::select, Modifier.weight(1f), full = true)
             picked?.let { device ->
-                EnvDeviceRows(device, EnvMap.actionsFor(device, admin, canForget), { act(device, it) }, detail = true)
+                EnvDeviceRows(device, actionsForUi(device), { act(device, it) }, detail = true)
             }
         }
     }
@@ -236,6 +251,26 @@ fun DevicesScreen(
             dismissButton = { TextButton(onClick = { removing = null }) { Text(tr("Cancel")) } },
         )
     }
+    renaming?.let { d ->
+        AlertDialog(
+            onDismissRequest = { if (!busy) renaming = null },
+            title = { Text(tr("Rename {name}", "name" to d.name)) },
+            text = { OutlinedTextField(renameText, { renameText = it }, label = { Text(tr("Name")) }, singleLine = true) },
+            confirmButton = {
+                TextButton(enabled = !busy && renameText.isNotBlank() && renameText.trim() != d.name, onClick = {
+                    val next = renameText.trim()
+                    scope.launch {
+                        busy = true
+                        runCatching { api.meshRename(d.id, next) }
+                            .onSuccess { renaming = null; loadMesh(); loadPlaces() }
+                            .onFailure { error = it.message }
+                        busy = false
+                    }
+                }) { Text(tr("Rename")) }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }, enabled = !busy) { Text(tr("Cancel")) } },
+        )
+    }
 }
 
 private fun groupName(kind: String): String = when (kind) {
@@ -255,22 +290,55 @@ private fun EnvDeviceRows(
     fun label(action: String): String = when (action) {
         "use" -> if (device.isDefault) tr("Used for new chats") else tr("Use for new chats")
         "switch" -> tr("Switch to {name}", "name" to device.name)
+        "rename" -> tr("Rename")
         else -> tr("Remove")
     }
+    // The web's icon columns (web/Places.tsx): a state dot, the name with under it only what is wrong (red) or since
+    // when a device is away, then fixed cells: new chats start here, runs agents, free memory, running chats; a long
+    // press on a cell says it in words.
+    val offline = device.state == "offline"
+    val sub = when {
+        device.error != null -> tr("Not reachable") + (device.error.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+        device.me -> device.netName
+        device.place == null && offline -> tr("Offline")
+        else -> device.ssh ?: device.host
+    }
+    val stateTip = when (device.state) {
+        "working" -> if (device.tasks == 1) tr("Working · 1 chat") else tr("Working · {n} chats", "n" to device.tasks)
+        "online" -> tr("Online")
+        "offline" -> tr("Offline")
+        else -> null
+    }
     Panel {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).then(if (detail) Modifier else Modifier.clickable(onClick = onSelect))) {
-                EnvDeviceLabel(device)
-            }
+        CellRow(
+            if (device.me) tr("This device") else device.name,
+            modifier = if (detail) Modifier else Modifier.clickable(onClick = onSelect),
+            sub = sub, bad = device.error != null,
+            lead = {
+                Tip(stateTip) {
+                    Dot(when { device.error != null -> DotTone.bad; device.state == "working" || device.state == "online" -> DotTone.ok; offline -> DotTone.wait; else -> DotTone.muted },
+                        label = stateTip)
+                }
+            },
+        ) {
+            IconCell(if (device.isDefault) tr("New chats start here") else null, if (device.isDefault) LineIcons.Plus else null)
+            val runs = device.kind == "computer" && device.place != null && !offline && device.error == null
+            IconCell(if (runs) tr("Runs agents") else null, if (runs) LineIcons.Play else null)
+            val mem = device.memMb
+            NumCell(mem?.let { tr("{n} GB", "n" to Math.round(it / 1024)) },
+                mem?.let { tr("{n} GB free", "n" to String.format(java.util.Locale.US, "%.1f", it / 1024)) }, LineIcons.Memory)
+            val chats = device.place != null && device.error == null
+            NumCell(if (chats) device.tasks.toString() else null,
+                if (device.tasks == 1) tr("1 chat") else tr("{n} chats", "n" to device.tasks), LineIcons.Message)
             if (!detail && actions.isNotEmpty()) Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, tr("Actions")) }
+                IconButton(onClick = { menu = true }, Modifier.size(Cell.SIZE)) { Icon(Icons.Filled.MoreVert, tr("Actions"), Modifier.size(18.dp)) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     actions.forEach { action ->
                         DropdownMenuItem(text = { Text(label(action), color = if (action == "remove") p.danger else p.ink) },
                             enabled = action != "use" || !device.isDefault, onClick = { menu = false; onAction(action) })
                     }
                 }
-            }
+            } else Box(Modifier.size(Cell.SIZE))
         }
         if (detail) actions.forEach { action ->
             TextButton(onClick = { onAction(action) }, enabled = action != "use" || !device.isDefault) {

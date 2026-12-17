@@ -69,6 +69,9 @@ test('edge means asking the team, stable the store', () => {
   assert.match((joinActions('android', 'edge')[0] as { url: string }).url, /discussions$/);
   assert.match((joinActions('android', 'stable')[0] as { url: string }).url, /play\.google\.com/);
   assert.match((joinActions('ios', 'stable')[0] as { url: string }).url, /^https:/);
+  // the iPhone app is on the App Store: stable opens its page (unless a fork sets its own), beta the public TestFlight
+  if (!process.env.TASKDESK_APP_STORE_URL) assert.match((joinActions('ios', 'stable')[0] as { url: string }).url, /^https:\/\/apps\.apple\.com\/app\/id\d+$/);
+  assert.match((joinActions('ios', 'beta')[0] as { url: string }).url, /testflight\.apple\.com\/join\//);
 });
 
 test('desktop stable keeps the public phone beta above its stable builds', () => {

@@ -1,12 +1,12 @@
 // Adding people to a shared server from the app (addperson.ts). An admin's own click only: an agent never adds a person.
 //   GET  /api/people-admin        → { people, mesh, status, me }  (admins; me: who looks). Each person: { id, name,
-//                                   admin, login, invited?, setup?, invite? }: `invited` until they joined (invites.ts),
+//                                   admin, invited?, setup?, invite? }: `invited` until they joined (invites.ts),
 //                                   `setup` (account | gateway | invite) while root sets them up (they are not in
 //                                   people.json yet), `invite` { code, expires } while their invite link is valid.
-//   POST /api/people-admin {name, login?, admin?} → { rid, id }  (admins; login only on a Tailscale server). The person
+//   POST /api/people-admin {name, admin?} → { rid, id }  (admins; only with the Taskdesk network set up). The person
 //                                   shows at once with `setup`; root needs seconds, no restart.
 //   POST /api/people-admin/:id/invite → { code, expires }  a new invite link for a person who has not joined
-//                                   (Taskdesk network servers; the person's next ones they make themselves)
+//                                   (the person's next ones they make themselves)
 //   POST /api/people-admin/:id {admin} → { id, admin }  a person's role (never your own, never the last admin)
 //   DELETE /api/people-admin/:id → { id, name, rid?, stopped, paused, devices, note? }  remove from the server
 //                                   (never yourself, never the last admin; removeperson.ts says what goes and stays)
@@ -23,7 +23,7 @@ import { broadcast } from '../store.ts';
 import { dropInvited, invitedList, isInvited, noteInvited, setInviteCode, syncAddStatus } from '../invites.ts';
 
 /** One row of the Team page. */
-type Row = { id: string; name: string; admin: boolean; login: string; invited?: true; setup?: AddStep; invite?: { code: string; expires: number } };
+type Row = { id: string; name: string; admin: boolean; invited?: true; setup?: AddStep; invite?: { code: string; expires: number } };
 
 /** Who joined already among the invited (a device of theirs on the network): off the invited list. Headscale away: as
  *  it was. */
@@ -63,7 +63,7 @@ export function register(router: Router) {
       const id = parts[2];
       if (parts.length === 4) {
         if (method !== 'POST') return false;
-        if (!meshConfig()) return json(res, 409, { error: 'Invite links are for a server on the Taskdesk network. On this server the person signs in with their Tailscale login.' });
+        if (!meshConfig()) return json(res, 409, { error: 'Invite links are for a server on the Taskdesk network. Set the network up first (scripts/server/mesh.sh, docs/mesh.md).' });
         if (!getPerson(id)) return json(res, 404, { error: 'This person is not on this server.' });
         await noteDevices(true);
         if (!isAdmin(ctx)) return json(res, 403, { error: 'Only an admin changes people, with their own click.' });
@@ -119,17 +119,17 @@ export function register(router: Router) {
         const e = inv[id];
         return e?.code && e.expires && e.expires > now ? { invite: { code: e.code, expires: e.expires } } : {};
       };
-      const people: Row[] = listPeople().map((p) => ({ id: p.id, name: p.name, admin: p.admin, login: p.logins[0] ?? '', ...(inv[p.id] ? { invited: true as const, ...invite(p.id) } : {}) }));
+      const people: Row[] = listPeople().map((p) => ({ id: p.id, name: p.name, admin: p.admin, ...(inv[p.id] ? { invited: true as const, ...invite(p.id) } : {}) }));
       // Added, and root is still at it: the row shows the step (a request not picked up yet: the account).
       for (const [id, e] of Object.entries(inv)) {
         if (people.some((p) => p.id === id)) continue;
         const step = status.rid === e.rid && status.state === 'running' ? (status.step ?? 'account') : 'account';
-        people.push({ id, name: e.name, admin: e.admin, login: '', invited: true, setup: step });
+        people.push({ id, name: e.name, admin: e.admin, invited: true, setup: step });
       }
       return json(res, 200, { people, mesh, status, ...(ctx.person ? { me: ctx.person } : {}) });
     }
     if (method === 'POST') {
-      const body = (await readBody(req, 4096)) as { name?: unknown; login?: unknown; admin?: unknown };
+      const body = (await readBody(req, 4096)) as { name?: unknown; admin?: unknown };
       if (!isAdmin(ctx)) return json(res, 403, { error: 'Only an admin adds people, with their own click.' });
       if (removing) return json(res, 409, { error: 'Another change to the people on this server is running. Wait until it is done.' });
       const status = addStatus();
@@ -138,9 +138,9 @@ export function register(router: Router) {
       if (status.state === 'running' && Date.now() - (status.at ?? 0) < 30 * 60_000) return json(res, 409, { error: 'Another person is being added. Wait until it is done.' });
       const rid = crypto.randomBytes(8).toString('hex');
       const checked = checkNewPerson(
-        { name: String(body.name ?? ''), login: typeof body.login === 'string' ? body.login : undefined, admin: body.admin === true },
+        { name: String(body.name ?? ''), admin: body.admin === true },
         // Also the people still being set up (not in people.json yet): never the same id or name twice.
-        [...listPeople().map((p) => ({ id: p.id, name: p.name, logins: p.logins })), ...Object.entries(invitedList()).filter(([id]) => !getPerson(id)).map(([id, e]) => ({ id, name: e.name })), ...archivedIds()],
+        [...listPeople().map((p) => ({ id: p.id, name: p.name })), ...Object.entries(invitedList()).filter(([id]) => !getPerson(id)).map(([id, e]) => ({ id, name: e.name })), ...archivedIds()],
         mesh,
         rid,
       );

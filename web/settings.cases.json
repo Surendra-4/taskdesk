@@ -196,8 +196,7 @@
     "browser": [
       { "title": "", "rows": [
         { "label": "Live view" },
-        { "label": "Home IP" },
-        { "label": "Network exit per site" },
+        { "label": "Residential IP" },
         { "label": "Sign out after each chat" }
       ] },
       { "title": "Your Chrome", "rows": [

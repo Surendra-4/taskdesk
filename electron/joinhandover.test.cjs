@@ -21,10 +21,10 @@ test('movesSetup: only when the app showed its own service, never a mesh server'
   assert.equal(h.movesSetup({ url: 'http://127.0.0.1:5270', mesh: null }), true);
   assert.equal(h.movesSetup({ url: 'http://localhost:5271/', mesh: null }), true);
   assert.equal(h.movesSetup({ url: 'http://127.0.0.1:41000', mesh: { control: 'x' } }), false);
-  assert.equal(h.movesSetup({ url: 'https://box.tailXXXX.ts.net', mesh: null }), false);
+  assert.equal(h.movesSetup({ url: 'https://taskdesk.example.com', mesh: null }), false);
   assert.equal(h.movesSetup({ url: 'not a url', mesh: null }), false);
   assert.equal(h.localBase('http://127.0.0.1:5271/x'), 'http://127.0.0.1:5271');
-  assert.equal(h.localBase('https://box.tailXXXX.ts.net'), h.LOCAL_SERVICE);
+  assert.equal(h.localBase('https://taskdesk.example.com'), h.LOCAL_SERVICE);
 });
 
 test('moveSetup reads here, posts to the server with its secret, then marks it done here', async () => {

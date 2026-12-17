@@ -3,13 +3,12 @@
 // gone when the app quits): { url: the proxy http://127.0.0.1:<port>, secret: the proxy's per-start secret, ssh: the
 // loopback SSH forward 127.0.0.1:<port> to the server's sshd, name: the server's name on the network, hostKeys: the
 // server's public SSH host keys, pid: the app }. Any program of this OS user can read it; other users cannot.
-// The kit's commands that talk to the server use it on every platform, while Tailscale setups go on as before:
+// The kit's commands that talk to the server use it on every platform (the Taskdesk network is the one way to a server):
 //   - ssh (export-to, use-server, memory sync): a host whose name is the server's network name, and that the person's
 //     ssh config does not send elsewhere, goes to the forward (HostName/Port as -o overrides, so the person's User,
 //     IdentityFile … still apply), with the server's host keys pinned under that name (never trust on first use);
-//   - the connector gateway: Tailscale when it reaches the server (works without the app), else
-//     <proxy>/gateway/u/<person> (server/gatewayroute.ts) with the secret, and the gateway key goes to that loopback
-//     address only while the app that owns it runs.
+//   - the connector gateway: <proxy>/gateway/u/<person> (server/gatewayroute.ts) with the secret, and the gateway key
+//     goes to that loopback address only while the app that owns it runs.
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'

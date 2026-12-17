@@ -28,10 +28,10 @@ import { personHome } from './authz.ts';
 import { getProvider, listProviders, providerModels, tierModelsFor } from './providers.ts';
 import { defaultProvider } from './modelready.ts';
 import { openModel } from './openmodels.ts';
-import type { BotStats } from './bots.ts';
+import { aiLimitState, budgetState, spentThisMonth, type BotStats } from './bots.ts';
 
 export const MANAGER_NAME = 'Inbox manager';
-export const MANAGER_FACE = 'g:inbox:blue';
+export const MANAGER_FACE = 'g:smile';
 
 /** The provider and the cheaper model the Inbox's agents run on: the person's choice, else their default provider's
  *  cheaper model (Sonnet on Claude, the fast model of a Codex or Antigravity subscription, a mini/flash-class model
@@ -161,7 +161,7 @@ export function managerTurnEnded(person: string | null) {
 }
 
 /** The Inbox manager as a row of GET /api/bots, like the Personal Assistant's (read only). Pure but for the inbox file. */
-export function managerStats(t: Task, d: Pick<ReturnType<typeof readInbox>, 'threads' | 'sources' | 'managerBatch'>, on: boolean, aiCost: number, now = Date.now()): BotStats {
+export function managerStats(t: Task, d: Pick<ReturnType<typeof readInbox>, 'threads' | 'sources' | 'managerBatch'>, on: boolean, aiCost: number, now = Date.now(), aiUsage: { subPct: number; paidUsd: number } = { subPct: 0, paidUsd: 0 }, tz?: string | null): BotStats {
   const week = now - 7 * 86_400_000;
   const looked = d.threads.filter((x) => (x.sortedAt ?? 0) >= week);
   const drafts = d.threads.filter((x) => x.state === 'draft' && x.draft?.by === 'agent' && x.draft.state === 'ready').length;
@@ -169,28 +169,42 @@ export function managerStats(t: Task, d: Pick<ReturnType<typeof readInbox>, 'thr
   const archived = looked.filter((x) => x.state === 'done').length;
   const waiting = managerQueue(d, now, 1000).length;
   const last = looked.length ? Math.max(...looked.map((x) => x.sortedAt ?? 0)) : null;
+  const limitState = aiLimitState(t.bot?.aiLimit, aiUsage);
+  const spent = t.bot ? spentThisMonth(t.bot, now, tz) : 0;
+  const budget = t.bot?.budget ?? 0;
   return {
     id: t.id,
     title: t.title,
     bot: {
-      name: MANAGER_NAME,
-      face: MANAGER_FACE,
-      job: 'Goes through every new message of your Inbox: archives what your sorting rules say, writes drafts where a reply makes sense, and sums up what you need to know.',
-      budget: 0,
-      level: 1,
-      dir: '',
-      since: t.createdAt,
+      ...(t.bot?.goal ? { goal: t.bot.goal, moreGoals: t.bot.moreGoals } : {}),
+      name: t.bot?.name || MANAGER_NAME,
+      face: t.bot?.face || MANAGER_FACE,
+      job: t.bot?.job || 'Goes through every new message of your Inbox: archives what your sorting rules say, writes drafts where a reply makes sense, and sums up what you need to know.',
+      budget,
+      level: t.bot?.level ?? 1,
+      dir: t.bot?.dir ?? '',
+      since: t.bot?.since ?? t.createdAt,
+      spends: t.bot?.spends ?? [],
+      ...(t.bot?.company ? { company: t.bot.company } : {}),
+      ...(t.bot?.unit ? { unit: t.bot.unit } : {}),
+      ...(t.bot?.team?.length ? { team: t.bot.team } : {}),
+      ...(t.bot?.manager ? { manager: t.bot.manager } : {}),
+      ...(t.bot?.notify === 'team' ? { notify: 'team' as const } : {}),
+      ...(t.bot?.aiLimit ? { aiLimit: t.bot.aiLimit } : {}),
       metric: { text: `${looked.length} looked at this week · ${archived} archived · ${drafts} drafts ready`, at: now },
     },
-    spent: 0,
-    budget: 0,
-    budgetState: 'ok',
+    spent,
+    budget,
+    budgetState: budgetState(budget, spent),
     aiCost,
+    aiSubPct: aiUsage.subPct,
+    aiPaid: aiUsage.paidUsd,
+    aiLimitState: limitState,
     shipped: 0,
     lastWake: last,
     nextWake: null,
     needsYou: false,
-    stuck: !on ? { why: 'Turned off in Inbox › Channels and style', since: t.updatedAt } : t.pending === 'error' ? { why: 'error', since: t.updatedAt } : t.pending === 'limit' ? { why: 'usage limit', since: t.updatedAt } : null,
+    stuck: !on ? { why: 'Turned off in Inbox › Channels and style', since: t.updatedAt } : t.pending === 'error' ? { why: 'error', since: t.updatedAt } : t.pending === 'limit' ? { why: 'usage limit', since: t.updatedAt } : limitState === 'over' ? { why: 'AI usage limit reached', since: t.updatedAt } : null,
     working: busy(t),
     status: t.status,
     channel: 'inbox',

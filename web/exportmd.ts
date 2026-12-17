@@ -1,4 +1,5 @@
 // Export a task's chat as clean Markdown (docs, bug reports, handing a task to someone else). Pure; tested in exportmd.test.ts.
+import { marked } from 'marked';
 import type { ChatEvent, Task } from './api.ts';
 import { toItems, type Ev } from './chatitems.ts';
 import { splitCite } from './cite.ts';
@@ -54,7 +55,7 @@ function formatUserMessage(ev: Ev<'user'>): string {
   const { quote, body: rest } = splitQuote(whole);
   const chunks: string[] = [];
   if (quote) chunks.push(formatQuote(quote.excerpt));
-  const clean = rest.trim();
+  const clean = closeFence(rest.trim());
   if (clean) chunks.push(clean);
   if (!clean && picks.length) chunks.push(picks.map((p) => p.what).join(', '));
   if (files.length) chunks.push(`Attached: ${files.map((f) => `\`${f}\``).join(', ')}`);
@@ -67,9 +68,20 @@ function formatAssistantMessage(ev: Ev<'assistant'>): string {
   const chunks: string[] = [];
   if (on) chunks.push(`*On: ${on}*`);
   if (quote) chunks.push(formatQuote(quote.excerpt));
-  const clean = body.trim();
+  const clean = closeFence(body.trim());
   if (clean) chunks.push(clean);
   return chunks.join('\n\n');
+}
+
+/** Chat renders each message separately. In one file an unfinished fence would also capture later turns. */
+function closeFence(text: string): string {
+  if (!/`{3}|~{3}/.test(text)) return text;
+  // Only a top-level block can continue beyond the message, so leave lists and quotes to the chat's parser.
+  const last = marked.lexer(text).at(-1);
+  if (last?.type !== 'code') return text;
+  const open = /^ {0,3}(`{3,}|~{3,})/.exec(last.raw)?.[1];
+  const close = /\n {0,3}(`{3,}|~{3,})[ \t]*$/.exec(last.raw)?.[1];
+  return open && !close?.startsWith(open) ? `${text}\n${open}` : text;
 }
 
 function formatAskCard(ev: Ev<'ask'>, answer: CardAnswer | undefined): string[] {

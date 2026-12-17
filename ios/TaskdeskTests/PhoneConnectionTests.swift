@@ -5,7 +5,7 @@ import XCTest
 @testable import Taskdesk
 
 /// Layer 4 phone connection tests (#1058): pairing, new task with idempotent retry across a dropped connection
-/// (#891, #973, #1024), reopening while requests are in flight (#1003), and notification tap delegate (#1002).
+/// (#891, #973, #1024), and notification tap delegate (#1002).
 final class PhoneConnectionTests: XCTestCase {
     override func setUp() {
         super.setUp()
@@ -19,12 +19,14 @@ final class PhoneConnectionTests: XCTestCase {
         super.tearDown()
     }
 
-    /// Pairing links accept tailnet / Taskdesk-network hosts, reject arbitrary hosts, and API.tasks sends the bearer token and ETag.
+    /// Old `taskdesk://pair` links (straight to a host) no longer pair; they are known as old codes. API.tasks sends
+    /// the bearer token and ETag.
     func testPairingLinksAndLiveTaskList() async throws {
         let token = String(repeating: "a", count: 32)
-        XCTAssertNotNil(Pairing.from(url: URL(string: "taskdesk://pair?host=100.64.0.10&port=5272&token=\(token)")!))
-        XCTAssertNotNil(Pairing.from(url: URL(string: "taskdesk://pair?host=box.tailXXXX.ts.net&token=\(token)")!))
-        XCTAssertNil(Pairing.from(url: URL(string: "taskdesk://pair?host=example.com&token=\(token)")!))
+        let old = URL(string: "taskdesk://pair?host=100.64.0.10&port=5272&token=\(token)")!
+        XCTAssertNil(Pairing.from(url: old))
+        XCTAssertTrue(Pairing.isOldCode(old))
+        XCTAssertFalse(Pairing.isOldCode(URL(string: "taskdesk://join?control=https://hs.example.com&target=box:5272&key=k")!))
 
         let seenAuth = Locked<String?>(nil)
         let server = try LocalHTTPStub { req in
@@ -82,46 +84,6 @@ final class PhoneConnectionTests: XCTestCase {
         XCTAssertEqual(snapshot.keys, ["new-task:task-retry-1", "new-task:task-retry-1"])
     }
 
-    /// #1003: calling API.resetConnections() (reopening the app) while requests are in flight cancels old tasks
-    /// without invalidating the session out from under off-main callers, and subsequent requests succeed.
-    func testResetConnectionsDuringInFlightRequestsDoesNotCrash() async throws {
-        let token = String(repeating: "c", count: 32)
-        let gate = RequestGate(threshold: 2)
-        let body = #"[{"id":"t-open","title":"Open","cwd":"/tmp","status":"working","busy":true,"updatedAt":1700000000000}]"#
-
-        let server = try LocalHTTPStub { _ in
-            if gate.shouldHold() {
-                return .hold(gate: gate, status: 200, headers: ["Content-Type": "application/json"], body: body)
-            }
-            return .reply(status: 200, headers: ["Content-Type": "application/json"], body: body)
-        }
-        defer {
-            gate.release()
-            server.stop()
-        }
-
-        let api = API(pairing: Pairing(host: "127.0.0.1", port: server.port, token: token))
-        await withTaskGroup(of: Void.self) { group in
-            for _ in 0..<6 {
-                group.addTask {
-                    _ = try? await api.tasks()
-                }
-            }
-            group.addTask {
-                // Wait deterministically until requests are actively in flight on the server, then reset connections.
-                await gate.waitUntilReached(timeoutSeconds: 5)
-                for _ in 0..<3 {
-                    await API.resetConnections()
-                }
-                gate.release()
-            }
-        }
-
-        // After all resets settle, a fresh request succeeds on the new session.
-        let after = try await api.tasks()
-        XCTAssertEqual(after.tasks?.map(\.id), ["t-open"])
-    }
-
     /// #1002: Push.shared must implement the completion-handler UNUserNotificationCenterDelegate method (not the
     /// nonisolated async overload whose completion ran on a background thread and crashed UIKit).
     func testNotificationTapUsesCompletionHandlerDelegate() {
@@ -153,62 +115,6 @@ private final class Locked<Value>: @unchecked Sendable {
     }
 }
 
-private final class RequestGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private let threshold: Int
-    private var arrived = 0
-    private var released = false
-    private var reachedSignaled = false
-    private let reached = DispatchSemaphore(value: 0)
-    private var pending: [() -> Void] = []
-
-    init(threshold: Int) {
-        self.threshold = threshold
-    }
-
-    func shouldHold() -> Bool {
-        lock.withLock { !released }
-    }
-
-    func enqueue(_ send: @escaping () -> Void) {
-        var runNow = false
-        var signalReached = false
-        lock.withLock {
-            if released {
-                runNow = true
-            } else {
-                arrived += 1
-                pending.append(send)
-                if arrived >= threshold && !reachedSignaled {
-                    reachedSignaled = true
-                    signalReached = true
-                }
-            }
-        }
-        if signalReached { reached.signal() }
-        if runNow { send() }
-    }
-
-    func waitUntilReached(timeoutSeconds: Double) async {
-        await withCheckedContinuation { cont in
-            DispatchQueue.global(qos: .userInitiated).async { [reached] in
-                _ = reached.wait(timeout: .now() + timeoutSeconds)
-                cont.resume()
-            }
-        }
-    }
-
-    func release() {
-        let callbacks: [() -> Void] = lock.withLock {
-            released = true
-            let out = pending
-            pending.removeAll()
-            return out
-        }
-        for cb in callbacks { cb() }
-    }
-}
-
 // MARK: - Minimal local HTTP server for tests (127.0.0.1:0, Network.framework)
 
 private final class LocalHTTPStub: @unchecked Sendable {
@@ -222,7 +128,6 @@ private final class LocalHTTPStub: @unchecked Sendable {
     enum Action {
         case drop
         case reply(status: Int, headers: [String: String], body: String)
-        case hold(gate: RequestGate, status: Int, headers: [String: String], body: String)
     }
 
     let port: Int
@@ -255,12 +160,6 @@ private final class LocalHTTPStub: @unchecked Sendable {
                     conn.cancel()
                 case let .reply(status, headers, body):
                     Self.send(conn: conn, status: status, headers: headers, body: body)
-                case let .hold(gate, status, headers, body):
-                    gate.enqueue {
-                        queue.async {
-                            Self.send(conn: conn, status: status, headers: headers, body: body)
-                        }
-                    }
                 }
             }
         }

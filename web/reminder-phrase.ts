@@ -71,6 +71,8 @@ function readClock(s: string) {
     hour: h,
     minute: min,
     inferHalfDay: !m[3] && !m[1].startsWith('0'),
+    /** Said with am ("1am", "2 a.m."). */
+    am: ap === 'a',
     bare: !m[2] && !m[3],
     rest: s.slice(m[0].length).trimStart(),
   };
@@ -231,13 +233,20 @@ export function readReminder(text: string): Reminder | null {
   if (leadingBareHour && (day || relative) && !part) return null;
   const time: ClockTime | undefined = clock ? [clock.hour, clock.minute] : part;
   if (time && clock?.inferHalfDay && part && part[0] > 12 && time[0] < 12) time[0] += 12;
+  // Around noon (noon, lunch, mittag) a bare hour up to 6 is after noon: "lunch at 1" is 13:00, not 1:00 in the night;
+  // "lunch at 11:30" stays the morning.
+  if (time && clock?.inferHalfDay && part && part[0] === 12 && time[0] >= 1 && time[0] <= 6) time[0] += 12;
   // Midnight after an evening ends that evening: "tonight at 12", "tonight 12am" and "tomorrow night 0:30" are the 0:00
   // or 0:30 that follows, not noon or the small hours before. Hour 24 is 0:00 of the next day, as in ISO times.
   if (time && clock && part && part[0] >= 18 && (time[0] === 0 || (time[0] === 12 && clock.inferHalfDay))) time[0] = 24;
   // A bare hour that still falls before the evening (18:00) is the small hours after that night's midnight: "tonight 1"
-  // is 1:00 after tonight (hour 25), not 13:00; "tomorrow night 7" stays 19:00. An explicit am/pm or a leading 0
-  // ("tonight 01:00") keeps its meaning.
+  // is 1:00 after tonight (hour 25), not 13:00; "tomorrow night 7" stays 19:00. A pm or a leading 0 ("tonight 01:00")
+  // keeps its meaning.
   if (time && clock?.inferHalfDay && part && part[0] >= 18 && time[0] < 18) time[0] += 12;
+  // 1 to 5 am after an evening is that night's small hours too, as the rows "Tonight 1 AM" and "Friday evening 1 AM"
+  // say: "tonight 1am" is 1:00 after tonight (it was the 1:00 already behind, so nothing), "friday evening 1am" the
+  // Saturday 1:00. 6 am and later stay that day's morning ("tomorrow evening at 8am" is 8:00 tomorrow).
+  if (time && clock?.am && part && part[0] >= 18 && time[0] >= 1 && time[0] <= 5) time[0] += 24;
   const intent: Reminder | null = relative ? relativeReminder(relative, time) : { kind: 'wall', day, time: time ?? [9, 0] };
   if (intent?.kind === 'wall') {
     if (anchoredToday && intent.day?.kind === 'offset' && intent.day.days !== 0) return null;

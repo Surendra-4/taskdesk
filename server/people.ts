@@ -1,5 +1,5 @@
-// The people of a shared server (multiplayer): who they are, which Tailscale logins they sign in with and which
-// Linux user runs their code. Read from <DATA_DIR>/people.json. Without that file Taskdesk is single-user and
+// The people of a shared server (multiplayer): who they are and which Linux user runs their code. A person signs in
+// over the Taskdesk network (mesh.ts) as `<id>@taskdesk.invalid`, so their id is their login. Read from <DATA_DIR>/people.json. Without that file Taskdesk is single-user and
 // behaves exactly as before.
 //
 // A broken file never crashes the service and never falls back to single-user mode: invalid entries are dropped
@@ -13,8 +13,6 @@ export type PersonId = string;
 export type Person = {
   id: PersonId;
   name: string;
-  /** Tailscale logins, e.g. "someone@example.com". */
-  logins: string[];
   linuxUser: string;
   admin: boolean;
   color?: string;
@@ -29,10 +27,11 @@ export const PEOPLE_FILE = path.join(DATA_DIR, 'people.json');
 
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const LINUX_USER = /^td-[a-z0-9-]+$/;
-// A Tailscale login: no whitespace, commas or control characters (a comma would hide a second, joined header value).
-const LOGIN = /^[^\s,\u0000-\u001f\u007f]+@[^\s,\u0000-\u001f\u007f]+$/;
+// An email address (git.email): no whitespace, commas or control characters.
+const EMAIL = /^[^\s,\u0000-\u001f\u007f]+@[^\s,\u0000-\u001f\u007f]+$/;
 const COLOR = /^#[0-9a-fA-F]{3,8}$/;
 const WAKE = ['yes', 'notify', 'no'] as const;
+// `logins` (sign-in names of an older version) is still in older files: allowed and ignored.
 const KEYS = new Set(['id', 'name', 'logins', 'linuxUser', 'admin', 'color', 'git', 'gateway', 'accountOrder', 'allowAgentWake']);
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -45,14 +44,12 @@ function invalid(p: unknown): string | null {
   if (unknown.length) return `unknown field ${unknown.join(', ')}`;
   if (typeof p.id !== 'string' || !ID.test(p.id)) return 'id must be lowercase letters, digits and dashes';
   if (!line(p.name)) return 'name must be a non-empty string';
-  if (!Array.isArray(p.logins) || p.logins.length === 0) return 'logins must be a non-empty list';
-  for (const l of p.logins) if (typeof l !== 'string' || !LOGIN.test(l)) return `invalid login ${JSON.stringify(l)}`;
   if (typeof p.linuxUser !== 'string' || !LINUX_USER.test(p.linuxUser)) return 'linuxUser must match ^td-[a-z0-9-]+$';
   if (typeof p.admin !== 'boolean') return 'admin must be true or false';
   if (p.color !== undefined && (typeof p.color !== 'string' || !COLOR.test(p.color))) return 'color must be a hex color like #3b82f6';
   if (!isObj(p.git) || Object.keys(p.git).some((k) => k !== 'name' && k !== 'email')) return 'git must be { name, email }';
   if (!line(p.git.name)) return 'git.name must be a non-empty string';
-  if (typeof p.git.email !== 'string' || !LOGIN.test(p.git.email)) return 'git.email must be an email address';
+  if (typeof p.git.email !== 'string' || !EMAIL.test(p.git.email)) return 'git.email must be an email address';
   if (!isObj(p.gateway) || Object.keys(p.gateway).some((k) => k !== 'port')) return 'gateway must be { port }';
   const port = p.gateway.port;
   if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return 'gateway.port must be a port number';
@@ -75,26 +72,20 @@ export function parsePeople(text: string): { people: Person[]; errors: string[] 
   if (extra.length) errors.push(`ignored unknown field ${extra.join(', ')}`);
   const people: Person[] = [];
   const ids = new Set<string>();
-  const logins = new Set<string>();
   const users = new Set<string>();
   data.people.forEach((raw, i) => {
     const where = `entry ${i}${isObj(raw) && typeof raw.id === 'string' ? ` (${JSON.stringify(raw.id)})` : ''}`;
     const why = invalid(raw);
     if (why) return void errors.push(`${where}: ${why}`);
     const p = raw as Person;
-    const lower = p.logins.map((l) => l.toLowerCase());
     if (ids.has(p.id)) return void errors.push(`${where}: duplicate id`);
     if (users.has(p.linuxUser)) return void errors.push(`${where}: linuxUser ${p.linuxUser} is already used`);
-    const taken = lower.find((l, j) => logins.has(l) || lower.indexOf(l) !== j);
-    if (taken) return void errors.push(`${where}: login ${taken} is already used`);
     ids.add(p.id);
     users.add(p.linuxUser);
-    for (const l of lower) logins.add(l);
     people.push(
       deepFreeze({
         id: p.id,
         name: p.name.trim(),
-        logins: [...p.logins],
         linuxUser: p.linuxUser,
         admin: p.admin,
         ...(p.color !== undefined ? { color: p.color } : {}),
@@ -113,7 +104,7 @@ function deepFreeze<T>(o: T): T {
   return Object.freeze(o);
 }
 
-type State = { multiplayer: boolean; people: Person[]; byId: Map<string, Person>; byLogin: Map<string, Person> };
+type State = { multiplayer: boolean; people: Person[]; byId: Map<string, Person> };
 let state: State | null = null;
 
 function load(): State {
@@ -125,14 +116,12 @@ function load(): State {
       console.error(`taskdesk: could not read ${PEOPLE_FILE} (${(e as Error).message}); nobody can sign in until it is readable`);
     // No file: single-user. A file that exists but cannot be read: multiplayer with nobody (fail closed).
     const multiplayer = (e as NodeJS.ErrnoException).code !== 'ENOENT';
-    return { multiplayer, people: [], byId: new Map(), byLogin: new Map() };
+    return { multiplayer, people: [], byId: new Map() };
   }
   const { people, errors } = parsePeople(text);
   for (const err of errors) console.error(`taskdesk: people.json ${err}`);
   if (people.length === 0) console.error('taskdesk: people.json has no valid person; nobody can sign in');
-  const byLogin = new Map<string, Person>();
-  for (const p of people) for (const l of p.logins) byLogin.set(l.toLowerCase(), p);
-  return { multiplayer: true, people, byId: new Map(people.map((p) => [p.id, p])), byLogin };
+  return { multiplayer: true, people, byId: new Map(people.map((p) => [p.id, p])) };
 }
 
 const current = () => (state ??= load());
@@ -141,19 +130,19 @@ const current = () => (state ??= load());
 export const isMultiplayer = (): boolean => current().multiplayer;
 export const listPeople = (): Person[] => [...current().people];
 export const getPerson = (id: PersonId): Person | undefined => current().byId.get(id);
-/** The person with this Tailscale login (case-insensitive, otherwise exact). */
-/** The people as the app may see them (for owner names and colours): no logins, Linux users, git or ports. */
+/** The people as the app may see them (for owner names and colours): no Linux users, git or ports. */
 export const publicPeople = (): { id: PersonId; name: string; color?: string; admin: boolean }[] =>
   current().people.map((p) => ({ id: p.id, name: p.name, ...(p.color ? { color: p.color } : {}), admin: p.admin }));
 
+/**
+ * The person of a Taskdesk network login (mesh.ts): Taskdesk itself made the Headscale user `<id>@taskdesk.invalid`
+ * for that person, so the name is the person (case-insensitive). Any other login is nobody;
+ * `.invalid` is never a real email domain, so no outside account can look like one.
+ */
 export function personByLogin(login: string): Person | undefined {
-  if (typeof login !== 'string' || !LOGIN.test(login)) return undefined;
-  const lower = login.toLowerCase();
-  // The Taskdesk network (mesh.ts): Taskdesk itself made the Headscale user `<id>@taskdesk.invalid` for that person,
-  // so the name is the person. Only while the network is set up here (`.invalid` is never a real login anyway).
-  const mesh = process.env.TASKDESK_MESH_CONTROL ? /^([a-z0-9][a-z0-9-]{0,62})@taskdesk\.invalid$/.exec(lower) : null;
-  if (mesh) return current().byId.get(mesh[1]);
-  return current().byLogin.get(lower);
+  if (typeof login !== 'string') return undefined;
+  const mesh = /^([a-z0-9][a-z0-9-]{0,62})@taskdesk\.invalid$/.exec(login.toLowerCase());
+  return mesh ? current().byId.get(mesh[1]) : undefined;
 }
 /** Reads people.json again (after it was edited). */
 export function reloadPeople(): void {

@@ -43,11 +43,11 @@ test("a server on the Taskdesk network: the desktop app's proxy is the server, i
     const secret = 'ab'.repeat(32);
     fs.writeFileSync(path.join(dir, 'mesh-live.json'), JSON.stringify({ url: 'http://127.0.0.1:31234', secret }));
     assert.deepEqual(meshHeaders('http://127.0.0.1:31234', h), { 'X-Taskdesk-Net': secret });
-    assert.deepEqual(meshHeaders('https://myserver.tailxxxx.ts.net', h), {}, 'only for the proxy');
+    assert.deepEqual(meshHeaders('https://td.example.com', h), {}, 'only for the proxy');
     assert.equal(meshChromePort('http://127.0.0.1:31234', h), 0, 'no relay yet');
     fs.writeFileSync(path.join(dir, 'mesh-live.json'), JSON.stringify({ url: 'http://127.0.0.1:31234', secret, chromePort: 41000 }));
     assert.equal(meshChromePort('http://127.0.0.1:31234', h), 41000);
-    assert.equal(meshChromePort('https://myserver.tailxxxx.ts.net', h), 0, 'only for the proxy');
+    assert.equal(meshChromePort('https://td.example.com', h), 0, 'only for the proxy');
     fs.writeFileSync(path.join(dir, 'mesh-live.json'), JSON.stringify({ url: 'http://127.0.0.1:31234', secret, chromePort: 80 }));
     assert.equal(meshChromePort('http://127.0.0.1:31234', h), 0, 'a low port is no relay');
   } finally {

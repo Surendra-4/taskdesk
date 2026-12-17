@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  androidBuildOf, betaVersion, buildTags, desktopBuildOf, ciState, compareVersions, iosBuildOf, isGreen, newestBeta, newestStable,
+  androidBuildOf, betaVersion, buildTags, canaryGate, canarySummary, desktopBuildOf, ciState, compareVersions, iosBuildOf, isGreen, newestBeta, newestStable,
   nextBetaNumber, nextPatch, versionAfterStable, parseVersion, pickBuild, playBuildFor, releaseChangelog, setPackageVersion, statusText, unreleasedEntries,
   marketingVersionOf, setMarketingVersion, versionLabel, versionGap, buildsLine, thanksLines, trunkTags,
   betaDownloadNotes, isOff, pickStableBeta, retagAfterStable, reviewedReleaseNotes, reviewOutcome,
@@ -418,4 +418,79 @@ test('after a stable from an older beta, the newest beta is tagged again as the 
   assert.equal(retagAfterStable({ betas, version: '0.4.0', sha: 'c'.repeat(40), names }), null)
   // A newer version's beta sorts after the stable already: nothing to do.
   assert.equal(retagAfterStable({ betas: [{ tag: 'v0.5.0-beta.1', version: '0.5.0', beta: 1, sha: 'd'.repeat(40) }, ...betas], version: '0.4.0', sha: 'a'.repeat(40), names }), null)
+})
+
+test('canaryGate: requires a green canary within 24 h and no open chat-canary issue', () => {
+  const now = Date.parse('2026-12-17T10:00:00Z')
+  const fresh = now - 3 * 36e5
+  const stale = now - 30 * 36e5
+  const sha = 'a'.repeat(40)
+
+  // Missing
+  const miss = canaryGate({ now })
+  assert.equal(miss.ok, false)
+  assert.equal(miss.state, 'missing')
+  assert.match(miss.reason, /No chat canary run found within the last 24 h/)
+
+  // Green local report
+  const localOk = canaryGate({
+    report: { fullCommit: sha, ended: fresh, verdict: { pass: 22, fail: 0, skip: 2, ok: true } },
+    now,
+  })
+  assert.equal(localOk.ok, true)
+  assert.equal(localOk.state, 'green')
+  assert.equal(localOk.source, 'local')
+  assert.equal(localOk.ageHours, 3)
+  assert.match(canarySummary(localOk), /green \(aaaaaaaa, 3 h ago, Green: 22 passed, 0 failed, 2 skipped, via local\)/)
+
+  // Green GitHub status wins when newer than stale local report
+  const ghWins = canaryGate({
+    report: { fullCommit: 'b'.repeat(40), ended: stale, verdict: { pass: 10, fail: 0, skip: 0, ok: true } },
+    commitStatus: { sha, state: 'success', updated_at: new Date(fresh).toISOString(), description: 'Green: 22 passed, 0 skipped' },
+    now,
+  })
+  assert.equal(ghWins.ok, true)
+  assert.equal(ghWins.source, 'github')
+  assert.equal(ghWins.commit, sha)
+
+  // Red run blocks
+  const red = canaryGate({
+    report: { fullCommit: sha, ended: fresh, verdict: { pass: 10, fail: 1, skip: 0, ok: false } },
+    now,
+  })
+  assert.equal(red.ok, false)
+  assert.equal(red.state, 'red')
+  assert.match(red.reason, /failed/)
+
+  // 0 passed (all skipped) blocks: no live model verified
+  const allSkipped = canaryGate({
+    report: { fullCommit: sha, ended: fresh, verdict: { pass: 0, fail: 0, skip: 10, ok: true } },
+    now,
+  })
+  assert.equal(allSkipped.ok, false)
+  assert.equal(allSkipped.state, 'skipped')
+  assert.match(allSkipped.reason, /0 passed/)
+
+  // Stale (> 24 h) blocks
+  const old = canaryGate({
+    commitStatus: { sha, state: 'success', updated_at: new Date(stale).toISOString(), description: 'Green' },
+    now,
+  })
+  assert.equal(old.ok, false)
+  assert.equal(old.state, 'stale')
+  assert.match(old.reason, /30 h old/)
+
+  // Open chat-canary issue blocks even if latest run is green
+  const withIssue = canaryGate({
+    report: { fullCommit: sha, ended: fresh, verdict: { pass: 22, fail: 0, skip: 0, ok: true } },
+    openIssues: [{ number: 4600, title: 'Chat canary red on codex', url: 'https://github.com/o/r/issues/4600' }],
+    now,
+  })
+  assert.equal(withIssue.ok, false)
+  assert.equal(withIssue.state, 'issue')
+  assert.match(withIssue.reason, /#4600/)
+
+  // statusText prints the chat canary line when present
+  const text = statusText({ edge: null, beta: null, stable: null, edgeToBeta: [], betaToStable: [], canary: localOk })
+  assert.match(text, /chat canary: green \(aaaaaaaa, 3 h ago/)
 })

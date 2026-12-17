@@ -25,6 +25,7 @@ Now write to the Taskdesk number from your own WhatsApp.
 - Write or speak as in any chat. Voice notes are transcribed; photos and files reach the agent.
 - Questions come with numbered choices: answer `2`, or `1, 3`, or in words.
 - `/new` starts a fresh chat, `/stop` stops the agent, `/help` lists the commands.
+- Messages you send while Taskdesk is off, asleep or offline reach the agent once it is back, in the order you sent them. Messages more than 24 hours old do not run, and one line in the chat says so. Commands and numbers follow the same rule.
 - The agent can set up routines with you (a morning briefing, reminders before appointments). They are ordinary Taskdesk schedules of that chat; you can end them there.
 - That chat does not show in the chat lists or in Needs you. In the app it is the Personal Assistant under Bots (the sidebar's Bots list and All Bots); a click opens its chat, and what you type there goes to WhatsApp too.
 

@@ -183,6 +183,18 @@ for (const sh of [...shells, 'sh']) {
     assert.deepEqual(n.result, { kind: 'clean', untracked: 1, others: 3 });
   });
 
+  test(`${sh}: another task's gone folder in the same checkout still marks the checkout as shared`, () => {
+    const { dir, origin } = repo();
+    fs.writeFileSync(path.join(dir, 'b.txt'), 'base\n');
+    git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'b'); git(dir, 'push', '-q');
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'mine\n');
+    fs.writeFileSync(path.join(dir, 'b.txt'), 'theirs\n');
+    const [r] = runAll(new Map([[dir, [path.join(dir, 'a.txt')]]]), [path.join(dir, 'gone', 'sub')], 'sh-gone', sh);
+    assert.equal(r.result.kind, 'pushed');
+    assert.equal(r.result.others, 1);
+    assert.equal(git(origin, 'show', `${r.result.branch}:b.txt`), 'base');
+  });
+
   test(`${sh}: a shared folder's commits ahead go to a wip branch, never to the branch itself`, () => {
     const { dir, origin } = repo();
     git(dir, 'checkout', '-q', '-b', 'feat');

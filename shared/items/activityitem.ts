@@ -13,7 +13,7 @@ export type ActIcon = 'globe' | 'visual' | 'split' | 'kept' | 'merge' | 'closed'
 
 /** The icon of each act (server/store.ts Act); an act this table does not know: `clock`. */
 export const ACT_ICONS: Record<string, ActIcon> = {
-  page: 'globe', widget: 'visual', split: 'split', kept: 'kept', merge: 'merge', closed: 'closed', account: 'account', provider: 'model', place: 'server',
+  page: 'globe', widget: 'visual', split: 'split', kept: 'kept', merge: 'merge', closed: 'closed', account: 'account', provider: 'model', clear: 'model', place: 'server',
   schedule: 'repeat', unschedule: 'repeat', remind: 'bell', reminded: 'bell', unremind: 'bellOff', archive: 'archive', unarchive: 'unarchive', reply: 'message',
   stop: 'stop', resume: 'play', rename: 'pencil', access: 'lock', report: 'bug', clipboard: 'copy', priority: 'priority', import: 'import', overlap: 'merge',
 };

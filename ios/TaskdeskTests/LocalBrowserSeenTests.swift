@@ -6,7 +6,7 @@ import XCTest
 final class PreviewSeenTests: XCTestCase {
     func testUnseenIsTheNewestPageUntilOpened() {
         let a = TaskPreview(url: "/preview/t/a.html", label: "A", at: 200)
-        let b = TaskPreview(url: "https://box.tailXXXX.ts.net/", label: "B", at: 100)
+        let b = TaskPreview(url: "https://box.example.com/", label: "B", at: 100)
         XCTAssertEqual(PreviewSeen.unseen([a, b], seen: nil, since: 50), a)
         XCTAssertEqual(PreviewSeen.unseen([a, b], seen: 100, since: 50), a)
         XCTAssertNil(PreviewSeen.unseen([a, b], seen: 200, since: 50))
@@ -28,7 +28,7 @@ final class PreviewSeenTests: XCTestCase {
         let site = TaskPreview(url: "/preview/tok1/index.html", label: "Pricing", at: 300, path: "/home/td-alice/work/site/index.html")
         let folder = TaskPreview(url: "/preview/tok2/", label: "docs", at: 200, path: "/home/td-alice/work/docs")
         let old = TaskPreview(url: "/preview/tok3/My%20Plan.md", label: "My Plan.md", at: 100)
-        let web = TaskPreview(url: "https://box.tailXXXX.ts.net:8443/", label: "App", at: 50)
+        let web = TaskPreview(url: "https://box.example.com:8443/", label: "App", at: 50)
         let all = [site, folder, old, web]
         XCTAssertEqual(PreviewTap.of("/home/td-alice/work/site/index.html", previews: all), .open(site))
         XCTAssertEqual(PreviewTap.of("file:///home/td-alice/work/site/index.html", previews: all), .open(site))

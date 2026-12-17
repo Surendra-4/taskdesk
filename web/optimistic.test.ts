@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { pendingAdded } from "./optimistic.ts";
+import { pendingAdded, withLocal } from "./optimistic.ts";
+import type { PendingMsg } from "./unsent.ts";
 
 test("pendingAdded holds optimistic tasks until the server lists them (#1366)", () => {
   const pending = pendingAdded([{ id: "new1" }, { id: "new2" }], [{ id: "existing" }]);
@@ -14,4 +16,21 @@ test("pendingAdded drops a task as soon as the server list includes it", () => {
   assert.equal(pending.has("new1"), false);
   assert.equal(pending.has("new2"), true);
   assert.equal(pendingAdded([], [{ id: "existing" }]).size, 0);
+});
+
+test("optimistic messages carry sendState only after settle/failure and show no Sending pill while in flight", () => {
+  const mk = (id: string, state: PendingMsg["state"]): PendingMsg => ({
+    ev: { id, at: 1, kind: "user", text: "hi", by: "person", mode: "continue", local: true },
+    seen: new Set(),
+    state,
+    at: 1,
+  });
+  const out = withLocal([], { msgs: [mk("m1", "sending"), mk("m2", "sent"), mk("m3", "failed")], patches: {} });
+  assert.equal(out[0].kind === "user" && out[0].sendState, undefined);
+  assert.equal(out[1].kind === "user" && out[1].sendState, "sent");
+  assert.equal(out[2].kind === "user" && out[2].sendState, "failed");
+
+  const chatSrc = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+  assert.equal(chatSrc.includes("msg-queued"), false, "no Sending pill on optimistic messages");
+  assert.equal(chatSrc.includes('ev.local && ev.sendState === "failed"'), true, "Not sent + Retry kept on failure");
 });

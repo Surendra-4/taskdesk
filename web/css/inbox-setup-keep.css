@@ -1,0 +1,4 @@
+/* The Inbox setup card (web/InboxPage.tsx, docs/inbox.md): keep a key hint's parentheses on one line with its
+   keycap, so the line never breaks between the key and ');'. */
+
+.ib-setup .ib-keep { white-space: nowrap; }

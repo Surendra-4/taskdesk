@@ -55,3 +55,32 @@ test('the desktop app\'s own pages carry no brand orange and no warm background 
     assert.doesNotMatch(src, /#d97757|#fafaf8/i, f);
   }
 });
+
+test('full screen on the Mac marks the page so the sidebar toggle moves to the left edge; Windows and Linux leave it', async () => {
+  const { markFullScreen } = require('./window.cjs');
+  const fake = () => {
+    const on = {};
+    const ran = [];
+    const win = {
+      full: false,
+      isDestroyed: () => false,
+      isFullScreen: () => win.full,
+      on: (e, f) => { on[e] = f; },
+      webContents: { on: (e, f) => { on['wc:' + e] = f; }, executeJavaScript: (js) => { ran.push(js); return Promise.resolve(); } },
+    };
+    return { win, on, ran };
+  };
+  const mac = fake();
+  markFullScreen(mac.win, 'darwin');
+  mac.win.full = true;
+  mac.on['enter-full-screen']();
+  assert.match(mac.ran.at(-1), /toggle\('mac-full', true\)/);
+  mac.on['wc:did-finish-load']();
+  assert.match(mac.ran.at(-1), /toggle\('mac-full', true\)/, 'a reload in full screen keeps the mark');
+  mac.win.full = false;
+  mac.on['leave-full-screen']();
+  assert.match(mac.ran.at(-1), /toggle\('mac-full', false\)/);
+  const lin = fake();
+  markFullScreen(lin.win, 'linux');
+  assert.deepEqual(Object.keys(lin.on), []);
+});

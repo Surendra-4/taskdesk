@@ -32,6 +32,8 @@ export type Manager = {
   label: string;
   listItems(token: string, scope: string): Promise<ItemMeta[]>;
   getItem(token: string, scope: string, id: string): Promise<{ meta: ItemMeta | null; secrets: ItemSecrets }>;
+  /** Every login with its secrets in one read, for a copy of the whole vault (Bitwarden: each read is a sign-in). */
+  getItems?(token: string, scope: string): Promise<{ meta: ItemMeta | null; secrets: ItemSecrets }[]>;
   listCards(token: string, scope: string): Promise<CardMeta[]>;
   getCard(token: string, scope: string, id: string): Promise<{ meta: CardMeta | null; secrets: CardSecrets | null }>;
   /** Taskdesk's own vaults only: the values of these secrets (kind `secret`, pwstore.ts), for an approved key. */

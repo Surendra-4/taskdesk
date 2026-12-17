@@ -41,7 +41,7 @@ export type JobArgs = {
   about?: string;
   /** who set it up, for the activity row (activity.ts byOf) */
   by?: By;
-  /** the time zone of the app that set it up (`tz` in the request); none: the person's current one, kept with the job */
+  /** the time zone of the app that set it up (`tz` in the request); none: the existing job's own zone, else the person's current one */
   tz?: unknown;
   /** its first run is now (New task's Repeat): Scheduled shows it as its last run */
   ranNow?: boolean;
@@ -50,13 +50,14 @@ export type JobArgs = {
 /** Adds (or, for the same cron, replaces) a job of the task using the cron returned by `checkCron`. */
 export function addJob(taskId: string, args: JobArgs) {
   const t = getTask(taskId);
-  // "Every day 9:00" is 9:00 where the person is (#1170): the app's zone, else the person's current one; kept with the job.
-  const tz = zoneOrNull(args.tz) ?? personZone(t?.owner);
   const { cron } = args;
   const current = t?.workflow?.jobs ?? [];
   // A Bot's goal check keeps its own job: a schedule with the same time never takes it over (or resumes it).
   const goalIds = new Set(metrics(t?.bot).map((g) => g.id));
   const old = current.find((j) => !goalIds.has(j.id) && normalizeCron(j.cron) === cron);
+  // "Every day 9:00" is 9:00 where the person is (#1170): the app's zone, else the existing job's own zone (the same cron keeps it), else the person's current one.
+  const own = zoneOrNull(args.tz) ?? (old ? zoneOrNull(old.tz) : personZone(t?.owner));
+  const tz = own ?? personZone(t?.owner);
   const jobs = current.filter((j) => goalIds.has(j.id) || normalizeCron(j.cron) !== cron);
   const next = nextCron(cron, Date.now(), tz)!;
   const gate = args.gate?.trim() || undefined;
@@ -66,7 +67,7 @@ export function addJob(taskId: string, args: JobArgs) {
   const fresh = args.fresh !== false;
   const connectors = fresh && args.connectors ? args.connectors : null;
   // The same cron again: the same job (its id names its state file), resumed if it was paused.
-  jobs.push({ id: old?.id ?? randomUUID().slice(0, 8), ...(old?.stateTaskId ? { stateTaskId: old.stateTaskId } : {}), cron, prompt: args.prompt, ...(title ? { title } : {}), ...(about ? { about } : {}), ...(old?.last ? { last: old.last } : {}), nextRunAt: next, ...(tz ? { tz } : {}), ...(args.ranNow ? { lastRunAt: Date.now() } : {}), ...(gate ? { gate } : {}), ...(fresh ? { fresh: true } : {}), ...(model ? { model } : {}), ...(connectors ? { connectors } : {}) });
+  jobs.push({ id: old?.id ?? randomUUID().slice(0, 8), ...(old?.stateTaskId ? { stateTaskId: old.stateTaskId } : {}), cron, prompt: args.prompt, ...(title ? { title } : {}), ...(about ? { about } : {}), ...(old?.last ? { last: old.last } : {}), nextRunAt: next, ...(own ? { tz: own } : {}), ...(args.ranNow ? { lastRunAt: Date.now() } : {}), ...(gate ? { gate } : {}), ...(fresh ? { fresh: true } : {}), ...(model ? { model } : {}), ...(connectors ? { connectors } : {}) });
   updateTask(taskId, { workflow: { jobs } });
   if (!title) void nameJobs(taskId).catch(() => {});
   const extras = [gate && 'with a gate', fresh && 'fresh sessions', connectors && (connectors.length ? `connectors: ${connectors.join(', ')}` : 'no connectors'), model].filter(Boolean).join(', ');

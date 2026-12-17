@@ -16,7 +16,6 @@
   "Connect to your new server?": "Mit deinem neuen Server verbinden?",
   "Taskdesk at {control} ({ip}). Connect only to your own server.": "Taskdesk unter {control} ({ip}). Verbinde dich nur mit deinem eigenen Server.",
   "Cannot join: {error}": "Beitreten geht nicht: {error}",
-  "Scan any Taskdesk code: your server's setup code, a computer code or a phone code from Settings › Environments › Taskdesk network. Server in your tailnet instead? Press **⇧I** on your computer and scan that code with Tailscale on.": "Scanne einen beliebigen Taskdesk-Code: den Einrichtungscode deines Servers, einen Computer-Code oder einen Handy-Code aus Einstellungen › Umgebungen › Taskdesk-Netzwerk. Server stattdessen in deinem Tailnet? Drück **⇧I** auf deinem Computer und scanne diesen Code mit Tailscale an.",
   "Create my server": "Meinen Server erstellen",
   "One moment…": "Einen Moment…",
   "Taskdesk creates it for you": "Taskdesk erstellt ihn für dich",
@@ -36,7 +35,6 @@
   "Server: {name}": "Server: {name}",
   "Check its console, then forget it here.": "Prüfe die Konsole und vergiss sie dann hier.",
   "Open the console": "Konsole öffnen",
-  "Taskdesk stops supporting Tailscale with the next release. Join this server's Taskdesk network now: on a device that is in already, make a code in Settings › Environments › Taskdesk network.": "Taskdesk unterstützt Tailscale ab dem nächsten Release nicht mehr. Tritt jetzt dem Taskdesk-Netzwerk dieses Servers bei: Erstelle auf einem Gerät, das schon drin ist, einen Code unter Einstellungen › Umgebungen › Taskdesk-Netzwerk.",
   "Forget it for good": "Endgültig vergessen",
   "Keep it": "Behalten",
   "Forget it": "Vergessen",
@@ -386,5 +384,6 @@
   "Under Access Control, allow “Any IPv4” (your phone’s IP address changes with its network), then copy the key.": "Erlaube unter Access Control „Any IPv4“ (die IP-Adresse deines Handys wechselt mit dem Netz) und kopiere dann den Schlüssel.",
   "Account › API › Enable API. Under Access Control allow Any IPv4 (a phone’s IP address changes with its network), else Vultr refuses the key.": "Account › API › Enable API. Erlaube unter Access Control „Any IPv4“ (die IP-Adresse eines Handys wechselt mit dem Netz), sonst lehnt Vultr den Schlüssel ab.",
   "{provider} did not accept this API token. Check that you copied all of it, and that it is not expired or deleted. At Vultr, also allow Any IPv4 under Account › API › Access Control: a phone’s IP address changes with its network.": "{provider} hat diesen API-Token nicht angenommen. Prüfe, ob du ihn ganz kopiert hast und ob er nicht abgelaufen oder gelöscht ist. Erlaube bei Vultr außerdem „Any IPv4“ unter Account › API › Access Control: die IP-Adresse eines Handys wechselt mit dem Netz.",
-  "{provider} cannot be reached from this phone right now. Check the internet connection and try again.": "{provider} ist von diesem Handy aus gerade nicht erreichbar. Prüfe die Internetverbindung und versuch es noch einmal."
+  "{provider} cannot be reached from this phone right now. Check the internet connection and try again.": "{provider} ist von diesem Handy aus gerade nicht erreichbar. Prüfe die Internetverbindung und versuch es noch einmal.",
+  "This is an old Tailscale code. Taskdesk now connects through the Taskdesk network: make a phone code in Settings › Environments › Taskdesk network on a device that is in already.": "Das ist ein alter Tailscale-Code. Taskdesk verbindet sich jetzt über das Taskdesk-Netzwerk: Erstelle auf einem Gerät, das schon drin ist, einen Handy-Code unter Einstellungen › Umgebungen › Taskdesk-Netzwerk."
 }

@@ -33,7 +33,7 @@ test('rewound widgets, non-media files and repeated links are left out', () => {
 });
 
 test('previews of the task join the tiles', () => {
-  const items = collectArtifacts([w('a', 5, 'Designs')], [{ url: 'https://host.tailXXXX.ts.net:5173/', label: 'Dev server', at: 9 }]);
+  const items = collectArtifacts([w('a', 5, 'Designs')], [{ url: 'https://host.example.com:5173/', label: 'Dev server', at: 9 }]);
   assert.deepEqual(items.map((i) => [i.kind, i.title]), [['local-browser', 'Dev server'], ['page', 'Designs']]);
   assert.equal(artifactMeta(items[0]), 'Local browser');
 });

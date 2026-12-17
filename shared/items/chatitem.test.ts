@@ -4,6 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { engineStatus, exitCodeOf, foldEventsForWire, foldSliceForWire, ITEM_OUTPUT_MAX, originOf, toItem, withItems, type ItemEvent } from './chatitem.ts';
+import { INFO_SUMMARY_KEYS } from './infosummary.ts';
+import { THINK_MAX } from './thinking.ts';
+import { DE } from '../../web/i18n/de.ts';
+import { ES } from '../../web/i18n/es.ts';
 import { CHAT_ITEM_TYPES } from '../contracts/chatitem.gen.ts';
 
 type Schema = Record<string, unknown> & { $ref?: string; allOf?: Schema[]; oneOf?: Schema[]; properties?: Record<string, Schema>; required?: string[]; enum?: string[]; const?: string; type?: string | string[]; additionalProperties?: Schema };
@@ -189,6 +193,15 @@ test('withItems puts each item next to its event, leaves the event as it is', ()
   assert.ok(!('item' in list[0]), 'the stored event is not changed');
 });
 
+test('a reasoning item keeps the thought cap, not the output cap', () => {
+  const ev = { id: 'th', at: 1, kind: 'tool', name: 'Thinking', summary: 'Thought', input: '{}', result: 'x'.repeat(THINK_MAX + 500) };
+  const item = toItem(ev);
+  assert.equal(item?.type, 'reasoning');
+  assert.equal(item?.text?.length, THINK_MAX);
+  const shorter = toItem({ ...ev, result: 'x'.repeat(ITEM_OUTPUT_MAX + 500) });
+  assert.equal(shorter?.type === 'reasoning' ? shorter.text?.length : 0, ITEM_OUTPUT_MAX + 500);
+});
+
 test('exitCodeOf, engineStatus and originOf', () => {
   assert.equal(exitCodeOf('Exit code 127\nnot found'), 127);
   assert.equal(exitCodeOf('  Exit code 2'), 2);
@@ -354,4 +367,65 @@ test('Waiting for room status notice attaches prioritize action', () => {
   assert.ok(item && item.type === 'notice');
   assert.equal(item.labelKey, 'Waiting for room: {reason}.');
   assert.deepEqual(item.action, { key: 'prioritize' });
+});
+
+test('short info labels retain details and actions for both stored and live events', () => {
+  const wait = 'Waiting for room: the server is under high memory pressure. This chat starts automatically when memory pressure drops. You can also choose Start now in the chat.';
+  const stored: ItemEvent[] = [
+    { id: 'selection', kind: 'activity', act: 'provider', text: 'Automatic: Example AI · General 3 · Medium · Picked for reviewing the preview.' },
+    { id: 'upgrade', kind: 'activity', act: 'provider', text: 'Automatic: moved up to Example AI · Reasoner 4 · More analysis needed.' },
+    { id: 'wait', kind: 'status', text: wait },
+    { id: 'legacy-wait', kind: 'status', text: 'Waiting for room: the server is busy.' },
+    { id: 'folder', kind: 'status', text: 'Taskdesk chose the folder /tmp/demo/checkouts/preview-service: it contains the requested project.' },
+    { id: 'error', kind: 'error', text: 'Connection closed.\nTrace: https://preview.example.test/api/status' },
+    { id: 'restart', kind: 'user', by: 'system', text: 'The Taskdesk service restarted while you were working. Check where you stopped and continue.\nAgent-only context' },
+  ];
+  const backfill = withItems(stored);
+  for (const [index, label] of [
+    'Model selected automatically', 'Model upgraded', 'Waiting for room', 'Waiting for room', 'Folder selected', 'Request failed',
+  ].entries()) {
+    const live = toItem(stored[index]);
+    assert.ok(live && 'summaryKey' in live && 'text' in live);
+    assert.equal(live.summaryKey, label);
+    assert.equal(live.text, stored[index].text);
+    const history = backfill[index].item;
+    assert.ok(history && 'summaryKey' in history);
+    assert.equal(history.summaryKey, label);
+  }
+  for (const i of [2, 3]) {
+    const waiting = backfill[i].item;
+    assert.ok(waiting?.type === 'notice');
+    assert.equal(waiting.action?.key, 'prioritize');
+  }
+  const waiting = backfill[2].item;
+  assert.ok(waiting?.type === 'notice');
+  assert.equal(waiting.detail, wait);
+  const restart = backfill[6].item;
+  assert.ok(restart?.type === 'user_message');
+  assert.equal(restart.summaryKey, undefined);
+  assert.equal(restart.labelKey, 'Service restarted.');
+  assert.equal(restart.detail, String(stored[6].text).split('\n')[0]);
+});
+
+test('short activity labels leave file overlap and cards to their dedicated rows', () => {
+  for (const act of ['overlap', 'page', 'widget']) {
+    const item = toItem({ kind: 'activity', act, text: 'Details for this row include a path at /tmp/project/checkouts/some-folder/test.txt' });
+    assert.ok(item?.type === 'activity');
+    assert.equal(item.summaryKey, undefined);
+  }
+  const stop = toItem({ kind: 'activity', act: 'stop', text: 'You stopped the agent' });
+  assert.ok(stop?.type === 'activity');
+  assert.equal(stop.summaryKey, undefined);
+});
+
+test('all collapsed info labels have matching web and phone translations', () => {
+  for (const [lang, web] of [['de', DE], ['es', ES]] as const) {
+    const ios = JSON.parse(readFileSync(new URL(`../../ios/Taskdesk/i18n/i18n-${lang}-chat.json`, import.meta.url), 'utf8'));
+    const android = JSON.parse(readFileSync(new URL(`../../android/app/src/main/assets/i18n/${lang}-chat.json`, import.meta.url), 'utf8'));
+    for (const key of INFO_SUMMARY_KEYS) {
+      assert.ok(web[key], `${lang}: ${key}`);
+      assert.equal(ios[key], web[key], `iOS ${lang}: ${key}`);
+      assert.equal(android[key], web[key], `Android ${lang}: ${key}`);
+    }
+  }
 });

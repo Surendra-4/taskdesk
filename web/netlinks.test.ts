@@ -20,13 +20,13 @@ test("shareUrlHere: the desktop app on the Taskdesk network opens the share's ow
 });
 
 test("shareUrlHere: elsewhere the server's /s/ path on this origin", () => {
-  assert.equal(shareUrlHere("0123456789abcdef", "/", "https://box.tailXXXX.ts.net"), "https://box.tailxxxx.ts.net/s/0123456789abcdef/");
+  assert.equal(shareUrlHere("0123456789abcdef", "/", "https://Box.Example.com"), "https://box.example.com/s/0123456789abcdef/");
 });
 
 test("previewUrlHere: share links of any form become this page's address, other links stay", () => {
   const o = "http://127.0.0.1:23456";
   assert.equal(previewUrlHere("taskdesk://netshare/0123456789abcdef", o), "http://0123456789abcdef.share.localhost:23456/");
-  assert.equal(previewUrlHere("/s/0123456789abcdef/x", "https://box.tailXXXX.ts.net"), "https://box.tailxxxx.ts.net/s/0123456789abcdef/x");
+  assert.equal(previewUrlHere("/s/0123456789abcdef/x", "https://Box.Example.com"), "https://box.example.com/s/0123456789abcdef/x");
   assert.equal(previewUrlHere("https://example.com/", o), "https://example.com/");
   assert.equal(previewUrlHere("/preview/abc/index.html", o), "/preview/abc/index.html");
 });

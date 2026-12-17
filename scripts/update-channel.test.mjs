@@ -408,3 +408,24 @@ test('td_service_same: a web/ file the service imports counts as server code, a 
   git(dir, 'checkout', '-q', old)
   assert.notEqual(same(old, old), 0, 'a checkout without service-files.mjs (the first update to it): restart')
 })
+
+test('update-mac.sh: an update whose install stopped halfway is installed again', () => {
+  const { dir: origin } = repo()
+  git(origin, 'tag', 'v0.1.0')
+  const home = tmp()
+  assert.equal(updateMac(origin, home).code, 0)
+  const plist = path.join(home, 'Library/LaunchAgents/dev.taskdesk.service.plist')
+  fs.mkdirSync(path.dirname(plist), { recursive: true })
+  fs.writeFileSync(plist, `<string>${home}/.taskdesk/app/server/index.ts</string>\n`)
+
+  // The next release; its install stops while ~/offline is there.
+  fs.writeFileSync(path.join(origin, 'scripts/install.sh'), '#!/bin/bash\n[ ! -e "$HOME/offline" ] || exit 1\necho "installed d" >> "$HOME/installed.log"\n', { mode: 0o755 })
+  git(origin, 'commit', '-q', '-a', '-m', 'd')
+  git(origin, 'tag', 'v0.2.0')
+  fs.writeFileSync(path.join(home, 'offline'), '')
+  assert.equal(updateMac(origin, home).code, 1)
+
+  fs.rmSync(path.join(home, 'offline'))
+  const r = updateMac(origin, home)
+  assert.deepEqual(r.installed, ['installed c', 'installed d'], r.out)
+})

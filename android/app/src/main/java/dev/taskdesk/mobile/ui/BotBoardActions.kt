@@ -66,11 +66,15 @@ internal fun BotBoardDialog(
                 if (path.isNotEmpty()) Text(path.removePrefix(BotBoard.sep))
                 when (edit.kind) {
                     "delete" -> Text(tr("Bots will move to the parent folder."))
+                    "face" -> Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        BotFace(face = value.ifBlank { dev.taskdesk.mobile.BotRules.DEFAULT_FACE }, size = 48.dp)
+                        BotColorPicker(face = value.ifBlank { dev.taskdesk.mobile.BotRules.DEFAULT_FACE }, onPick = { value = it })
+                    }
                     "move" -> (listOf("") + paths).forEach { to ->
                         TextButton(onClick = { value = to }) { Text((if (to == value) "✓ " else "") + to.removePrefix(BotBoard.sep).ifEmpty { tr("No project") }) }
                     }
                     else -> OutlinedTextField(value, { value = it }, singleLine = true,
-                        label = { Text(if (edit.kind == "face") tr("Face") else tr("Name")) })
+                        label = { Text(tr("Name")) })
                 }
                 if (error != null) Text(error, color = LocalPalette.current.danger)
             }

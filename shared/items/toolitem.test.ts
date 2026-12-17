@@ -265,6 +265,9 @@ test('helpers: tildify, baseName, hostOf, prettyServer, humanize, parseInput', (
   assert.equal(baseName(''), '');
   assert.equal(hostOf('https://www.example.com/a'), 'example.com');
   assert.equal(hostOf('example.com/a'), 'example.com');
+  assert.equal(hostOf('localhost:3000/login'), 'localhost:3000');
+  assert.equal(hostOf('www.example.com:8080/x'), 'example.com:8080');
+  assert.equal(hostOf('127.0.0.1:5173/'), '127.0.0.1:5173');
   assert.equal(hostOf('file:///Users/alice/a.html'), 'a.html');
   assert.equal(hostOf('about:blank'), 'about:blank');
   assert.equal(hostOf('::not a url::'), '::not a url::');

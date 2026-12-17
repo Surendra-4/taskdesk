@@ -12,6 +12,11 @@ final class PartsTests: XCTestCase {
     private func obj(_ o: Any?) -> [String: Any] { o as? [String: Any] ?? [:] }
     private func num(_ o: Any?) -> Double? { (o as? NSNumber)?.doubleValue }
 
+    func testPhoneChatIcon() throws {
+        let sizes = obj(try spec()["iconSizes"])
+        XCTAssertEqual(Double(ChatIcon.size), num(sizes["phoneChat"]))
+    }
+
     func testDot() throws {
         let dot = obj(try spec()["dot"])
         let sizes = obj(dot["sizes"]), tones = obj(dot["tones"])
@@ -60,7 +65,11 @@ final class PartsTests: XCTestCase {
         }
     }
 
-    func testBadgeAndCount() {
+    func testBadgeAndCount() throws {
+        let count = obj(try spec()["count"])
+        XCTAssertEqual(Double(Count.Size.compact.diameter), num(count["compactHeight"]))
+        XCTAssertEqual(Double(Count.Size.regular.diameter), num(count["height"]))
+        XCTAssertEqual(Double(Count.Size.step.diameter), num(count["stepHeight"]))
         XCTAssertEqual(Badge.height(.md), 22)
         XCTAssertEqual(Badge.height(.sm), 18)
         XCTAssertEqual(Badge.radius, 6) // the xs radius token

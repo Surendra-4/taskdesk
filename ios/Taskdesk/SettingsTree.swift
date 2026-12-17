@@ -452,18 +452,17 @@ enum SettingsTree {
     /// Settings › Agent browser (`AgentBrowserView`).
     enum Browser {
         static let liveView = "Live view" // i18n-ignore
-        static let homeIp = "Home IP" // i18n-ignore
-        static let exits = "Network exit per site" // i18n-ignore
+        static let residentialIp = "Residential IP" // i18n-ignore
         static let signOut = "Sign out after each chat" // i18n-ignore
-        /// On the child pages Network exit per site and Sign out after each task (not in the spec).
+        /// On the child pages Residential IP and Sign out after each task (not in the spec).
         static let addSite = "Add a site" // i18n-ignore
-        /// On the child page Network exit per site (not in the spec, like the web's `browser-sites`).
+        /// On the child page Residential IP (not in the spec, like the web's `residential-ip`).
         static let otherSites = "All other sites" // i18n-ignore
         /// The person's own Chrome on the paired computer, and the fallback to it when the server browser fails.
         static let yourChrome = "Your Chrome" // i18n-ignore
         static let retryBrowser = "Retry failed browser steps on my computer" // i18n-ignore
         static let groups = [
-            Group(title: "", rows: [liveView, homeIp, exits, signOut]),
+            Group(title: "", rows: [liveView, residentialIp, signOut]),
             Group(title: yourChrome, rows: [yourChrome, retryBrowser]),
         ]
     }

@@ -27,7 +27,7 @@ object NetLinks {
         data object Web : Link
     }
 
-    /** `mesh`: paired over the Taskdesk network (then every `*.ts.net` page counts as the server's). `hosts`: the server's own host names. */
+    /** `mesh`: paired over the Taskdesk network (then every `*.ts.net` page, an old link in a chat, counts as the server's). `hosts`: the server's own host names. */
     data class Ctx(val mesh: Boolean, val hosts: List<String>)
 
     val NO_CTX = Ctx(false, emptyList())

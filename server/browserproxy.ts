@@ -6,7 +6,7 @@
 //
 // It speaks what Chrome sends to an HTTP proxy: CONNECT host:port (https, wss) and plain requests in absolute form
 // (http). Upstreams: socks5:// (host names go to the proxy, so DNS takes the exit's way too), http:// and https://
-// proxies (CONNECT), or direct. Loopback, the tailnet and .local always go direct (Chrome's bypass list keeps them
+// proxies (CONNECT), or direct. Loopback, the Taskdesk network and .local always go direct (Chrome's bypass list keeps them
 // away from here anyway).
 //
 // It runs in the browser host (browserhost.ts: it lives as long as the Chromes that use it, through service restarts)
@@ -29,7 +29,7 @@ export type ProxyConfig = {
   routesFile?: string | null;
 };
 
-// An upstream may carry a login (`user:pass@`, URL-encoded): the home IP set up in the app (homeip.ts) is a residential
+// An upstream may carry a login (`user:pass@`, URL-encoded): the residential IP set up in the app (homeip.ts) is a residential
 // or ISP proxy with one. It only ever lives here and in the service's own file; logs and status show it without.
 const PROXY = /^(socks5|socks5h|http|https):\/\/([A-Za-z0-9._~%-]+:[A-Za-z0-9._~%-]+@)?[A-Za-z0-9.-]+:\d{1,5}$/;
 const CONNECT_TIMEOUT_MS = 20_000;
@@ -46,10 +46,10 @@ function loginOf(p: URL): { user: string; pass: string } | null {
   return { user: decodeURIComponent(p.username), pass: decodeURIComponent(p.password) };
 }
 
-/** Hosts that never take an exit: loopback, private and tailnet addresses, *.ts.net and *.local (same as the old PAC). */
+/** Hosts that never take an exit: loopback, private and Taskdesk network (100.64.0.0/10) addresses and *.local (same as the old PAC). */
 export function isLocalHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '');
-  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h.endsWith('.ts.net') || h.endsWith('.local')) return true;
+  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h.endsWith('.local')) return true;
   return /^(127\.|10\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(h);
 }
 

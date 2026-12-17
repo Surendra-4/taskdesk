@@ -20,7 +20,7 @@ export function isWidgetPreview(url: string): boolean {
 }
 
 /** Where the iframe loads it: a task's files always from this page's own origin (each client reaches the service at
- *  its own address); other pages (a tailnet page in a browser) as they are. */
+ *  its own address); other pages as they are. */
 export function frameSrc(url: string): string {
   return isFilePreview(url) && !url.startsWith('/') ? url.replace(/^https?:\/\/[^/]+/, '') : url;
 }

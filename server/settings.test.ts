@@ -47,7 +47,11 @@ test('language defaults to en and saves per person', () => {
   assert.equal(settings.getSettings('ana').language, 'en');
   settings.saveSettings({ language: 'de' }, 'ana');
   assert.equal(settings.getSettings('ana').language, 'de');
-  assert.equal(settings.languageOf('fr'), 'en');
+  settings.saveSettings({ language: 'fr' }, 'ana');
+  assert.equal(settings.getSettings('ana').language, 'fr');
+  assert.equal(settings.languageOf('fr'), 'fr');
+  assert.equal(settings.languageOf('es'), 'es');
+  assert.equal(settings.languageOf('ja'), 'en');
   settings.saveSettings({ language: 'en' }, 'ana');
   assert.equal(settings.getSettings('ana').language, 'en');
 });
@@ -135,6 +139,12 @@ test("keybindingsOf keeps only well-formed keys of the person (Settings › Keyb
   assert.deepEqual(keybindingsOf({ "task.archive": "⇧E", "tasks.palette": "", bad: "X", "Task.Up": "X", "task.long": "x".repeat(41), "task.num": 3 }), { "task.archive": "⇧E", "tasks.palette": "" });
   assert.deepEqual(keybindingsOf(null), {});
   assert.deepEqual(keybindingsOf(["task.archive"]), {});
+});
+
+test("a person's own key for Preview stays after the rename to Local browser", async () => {
+  const { keybindingsOf } = await import("./settings.ts");
+  assert.deepEqual(keybindingsOf({ "task.preview": "⌥V", "task.preview-back": "" }), { "task.local-browser": "⌥V", "task.local-browser-back": "" });
+  assert.deepEqual(keybindingsOf({ "task.local-browser": "⌥L", "task.preview": "⌥V" }), { "task.local-browser": "⌥L" }, "a newer choice wins");
 });
 
 test("botsShown reads the person's own Show Bots, not the one of the scope it runs in", () => {

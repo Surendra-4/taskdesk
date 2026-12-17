@@ -185,8 +185,18 @@ grep -qF "<string>$APP_DIR/server/index.ts</string>" "$PLIST" 2>/dev/null && SER
 # The first-wait timestamp of an update deferred for a running agent session (below). Every path that installs or
 # leaves nothing pending clears it: a stale timestamp would make the next update's wait read as already over.
 WAIT_FILE="$HOME/.taskdesk/update-waiting"
+# An install that stopped halfway leaves the copy on the new commit while the old one still runs. This file is there
+# from before an install until it is done and holds the commit that was live: a run by hand installs again at once, the
+# job at most once an hour (like update-server.sh).
+UNFINISHED_FILE="$HOME/.taskdesk/update-unfinished"
+LIVE="$BEFORE"
+RETRY=0
+if [ -f "$UNFINISHED_FILE" ]; then
+  LIVE="$(cat "$UNFINISHED_FILE")"
+  if [ "$AUTO" = 0 ] || [ -n "$(find "$UNFINISHED_FILE" -mmin +60)" ]; then RETRY=1; fi
+fi
 
-if [ "$BEFORE" = "$NEW" ] && [ "$SERVES_HERE" = 1 ] && [ "$FIRST" = 0 ] && [ "${FORCE:-0}" != 1 ]; then
+if [ "$BEFORE" = "$NEW" ] && [ "$SERVES_HERE" = 1 ] && [ "$FIRST" = 0 ] && [ "${FORCE:-0}" != 1 ] && [ "$RETRY" = 0 ]; then
   [ "$AUTO" = 1 ] || echo "Already up to date ($(g rev-parse --short HEAD), channel $CHANNEL). FORCE=1 installs again anyway."
   # Cua Driver's own updates do not wait for one of Taskdesk (at most once a day, scripts/cua-maintain.sh).
   [ -x "$APP_DIR/scripts/cua-maintain.sh" ] && "$APP_DIR/scripts/cua-maintain.sh" >/dev/null 2>&1 || true
@@ -205,7 +215,7 @@ if [ "$AUTO" = 1 ] && [ "$SERVES_HERE" = 1 ]; then
   # with server changes waits for a moment without one, at most WAIT_MAX seconds since it first waited.
   WAIT_MAX="${TASKDESK_UPDATE_WAIT:-600}"
   # Server code includes the web/ and kit/ files the service imports; when that list cannot be made it counts as changed.
-  if ! td_service_same g "$APP_DIR" "$BEFORE" "$NEW" server electron/server.cjs package.json pnpm-lock.yaml; then
+  if ! td_service_same g "$APP_DIR" "$LIVE" "$NEW" server electron/server.cjs package.json pnpm-lock.yaml; then
     SVC_PID="$(launchctl list 2>/dev/null | awk -v l="$LABEL" '$3 == l { print $1 }')"
     if [ -n "$SVC_PID" ] && [ "$SVC_PID" != - ] && pgrep -a -P "$SVC_PID" -f '(^|/)claude ' >/dev/null 2>&1; then
       SINCE="$(cat "$WAIT_FILE" 2>/dev/null || true)"
@@ -223,7 +233,9 @@ rm -f "$WAIT_FILE"
 
 g checkout --quiet --detach "$NEW"
 rm -f "$HOME/.taskdesk/install-here"   # back to the copy (a checkout run with TASKDESK_INSTALL_HERE=1 is left)
-say "Updating $(git -C "$APP_DIR" rev-parse --short "$BEFORE") → $(g rev-parse --short HEAD) ($WHAT, channel $CHANNEL)"
+say "Updating $(git -C "$APP_DIR" rev-parse --short "$LIVE") → $(g rev-parse --short HEAD) ($WHAT, channel $CHANNEL)"
 progress installing
+printf '%s\n' "$LIVE" > "$UNFINISHED_FILE"
 TASKDESK_INSTALL_HERE=1 "$APP_DIR/scripts/install.sh"
+rm -f "$UNFINISHED_FILE"
 progress ready

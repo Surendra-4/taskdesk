@@ -55,6 +55,21 @@ test('ping check reads the exit code', async () => {
   assert.equal(await n.checkPing((_c, _a, _o, cb) => cb(new Error('100% loss')), 'linux'), false);
 });
 
+test('ping check on Windows: an unreachable answer is no answer of 1.1.1.1', async () => {
+  // Windows' ping exits 0 when a router (or this computer itself) answers "Destination host unreachable": only a line
+  // with TTL= is an echo reply of the address.
+  const win = (out) => (_c, _a, _o, cb) => cb(null, out, '');
+  const ok = '\r\nPinging 1.1.1.1 with 32 bytes of data:\r\nReply from 1.1.1.1: bytes=32 time=12ms TTL=57\r\n';
+  const unreachable = '\r\nPinging 1.1.1.1 with 32 bytes of data:\r\nReply from 192.168.1.20: Destination host unreachable.\r\n';
+  const netUnreachable = '\r\nPinging 1.1.1.1 with 32 bytes of data:\r\nReply from 192.168.1.1: Destination net unreachable.\r\n';
+  assert.equal(await n.checkPing(win(ok), 'win32'), true);
+  assert.equal(await n.checkPing(win(unreachable), 'win32'), false);
+  assert.equal(await n.checkPing(win(netUnreachable), 'win32'), false);
+  // Another language's ping says TTL= too ("Antwort von 1.1.1.1: Bytes=32 Zeit=12ms TTL=57").
+  assert.equal(await n.checkPing(win('Antwort von 1.1.1.1: Bytes=32 Zeit=12ms TTL=57'), 'win32'), true);
+  assert.equal(await n.checkPing((_c, _a, _o, cb) => cb(new Error('Request timed out.')), 'win32'), false);
+});
+
 test('runChecks: offline skips the rest', async () => {
   let ran = false;
   const r = await n.runChecks({ online: false, dnsCheck: async () => ((ran = true), true) });
@@ -89,13 +104,16 @@ const up = { network: true, dns: true, internet: true, ping: true };
 
 test('server reasons: each failure has its own words', () => {
   const t = (server) => n.reportOf({ ...up, server });
-  assert.equal(t({ ok: false, reason: 'tailscale', tailscale: false }).title, 'Tailscale is off on this computer');
+  assert.equal(t({ ok: false, reason: 'name' }).title, 'The server’s name does not resolve');
   assert.equal(t({ ok: false, reason: 'refused' }).title, 'The server refuses the connection');
   assert.equal(t({ ok: false, reason: 'http', status: 502 }).title, 'The server has a problem (HTTP 502)');
   assert.equal(t({ ok: false, reason: 'timeout' }).reason, 'timeout');
   assert.equal(t({ ok: true }).verdict, 'ok');
   assert.equal(t({ ok: true }).title, 'Live connection lost');
-  assert.ok(t({ ok: false, reason: 'tailscale', tailscale: false }).checks.some((c) => c.id === 'tailscale' && c.state === 'fail'));
+  // One row per check, and none for a way in the app no longer has.
+  assert.deepEqual(t({ ok: false, reason: 'name' }).checks.map((c) => c.id), ['network', 'dns', 'internet', 'ping', 'server']);
+  // An old reason the app no longer gives falls back to the general words.
+  assert.equal(t({ ok: false, reason: 'tailscale' }).title, 'Can’t reach the Taskdesk server');
 });
 
 test('error codes sort into reasons', () => {
@@ -107,37 +125,27 @@ test('error codes sort into reasons', () => {
   assert.equal(n.reasonOfError(Object.assign(new Error('x'), { name: 'TimeoutError' })), 'timeout');
 });
 
-test('tailnet addresses', () => {
-  assert.ok(n.onTailnet('host.tailXXXX.ts.net'));
-  assert.ok(n.onTailnet('100.64.0.5'));
-  assert.ok(!n.onTailnet('203.0.113.5'));
-  assert.ok(!n.onTailnet('taskdesk.example.com'));
-  assert.ok(n.hasTailnetAddress({ utun4: [{ family: 'IPv4', address: '100.64.0.9' }] }));
-  assert.ok(!n.hasTailnetAddress({ en0: [{ family: 'IPv4', address: '192.0.2.4' }] }));
-});
-
-test('probeServer: a tailnet server without a tailnet address here is Tailscale off', async () => {
+test('probeServer: a name that does not resolve is the address, never another way in', async () => {
   const fail = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); };
-  const r = await n.probeServer({ firewallCheck: noFirewall, url: 'https://srv.tailxxxx.ts.net', fetchFn: fail, ifaces: { en0: [{ family: 'IPv4', address: '192.0.2.4' }] } });
-  assert.deepEqual(r, { ok: false, reason: 'tailscale', tailscale: false });
-  const on = await n.probeServer({ firewallCheck: noFirewall, url: 'https://srv.tailxxxx.ts.net', fetchFn: fail, ifaces: { utun: [{ family: 'IPv4', address: '100.64.0.9' }] } });
-  assert.equal(on.reason, 'name');
+  const r = await n.probeServer({ firewallCheck: noFirewall, url: 'https://taskdesk.example.com', fetchFn: fail });
+  assert.deepEqual(r, { ok: false, reason: 'name' });
+  assert.ok(!/Tailscale|VPN/.test(n.textOf('server', r).hint));
 });
 
 test('probeServer: refused, HTTP error, ok, mesh helper down', async () => {
   const refused = async () => { throw Object.assign(new TypeError('x'), { cause: { code: 'ECONNREFUSED' } }); };
   assert.equal((await n.probeServer({ firewallCheck: noFirewall, url: 'https://taskdesk.example.com', fetchFn: refused })).reason, 'refused');
-  assert.deepEqual(await n.probeServer({ firewallCheck: noFirewall, url: 'https://taskdesk.example.com', fetchFn: async () => ({ status: 503 }) }), { ok: false, reason: 'http', status: 503, tailscale: null });
+  assert.deepEqual(await n.probeServer({ firewallCheck: noFirewall, url: 'https://taskdesk.example.com', fetchFn: async () => ({ status: 503 }) }), { ok: false, reason: 'http', status: 503 });
   assert.equal((await n.probeServer({ firewallCheck: noFirewall, url: 'https://taskdesk.example.com', fetchFn: async () => ({ status: 200 }) })).ok, true);
   const mesh = await n.probeServer({ firewallCheck: noFirewall, url: 'http://127.0.0.1:5999', mesh: true, ensureMesh: async () => { throw new Error('no helper'); } });
   assert.deepEqual(mesh, { ok: false, reason: 'mesh' });
 });
 
-test('probeServer: on the Taskdesk network no answer never blames Tailscale or a VPN', async () => {
+test('probeServer: on the Taskdesk network no answer never blames a VPN', async () => {
   const timeout = async () => { throw Object.assign(new Error('x'), { name: 'TimeoutError' }); };
   const ok = async () => {};
   const t = await n.probeServer({ firewallCheck: noFirewall, url: 'http://127.0.0.1:5999', mesh: true, ensureMesh: ok, fetchFn: timeout });
-  assert.deepEqual(t, { ok: false, reason: 'meshroute', tailscale: null });
+  assert.deepEqual(t, { ok: false, reason: 'meshroute' });
   // The helper's own 502 with X-Taskdesk-Net-Error: no way to the server (not the server's own error).
   const proxy502 = async () => ({ status: 502, headers: new Headers({ 'x-taskdesk-net-error': 'unreachable' }) });
   assert.equal((await n.probeServer({ firewallCheck: noFirewall, url: 'http://127.0.0.1:5999', mesh: true, ensureMesh: ok, fetchFn: proxy502 })).reason, 'meshroute');
@@ -146,8 +154,8 @@ test('probeServer: on the Taskdesk network no answer never blames Tailscale or a
   assert.equal((await n.probeServer({ firewallCheck: noFirewall, url: 'http://127.0.0.1:5999', mesh: true, ensureMesh: ok, fetchFn: server502 })).reason, 'http');
   const words = n.textOf('server', { ok: false, reason: 'meshroute' });
   assert.equal(words.title, 'The server does not answer over the Taskdesk network');
-  // Never Tailscale, and a VPN only as the way around a firewall of this network, not as the cause.
-  assert.ok(!/Tailscale|VPN is not connected/.test(words.title + words.hint));
+  // A VPN only as the way around a firewall of this network, not as the cause.
+  assert.ok(!/VPN is not connected/.test(words.title + words.hint));
 });
 
 // A fake node:dns that records how it was asked: `lookup` is the system resolver, `Resolver` asks the servers directly.
@@ -184,7 +192,7 @@ test('DNS check on Windows and Linux still asks the DNS servers themselves (no O
   }
 });
 
-test('runChecks: a server check that runs out of time on the Taskdesk network never blames Tailscale', async () => {
+test('runChecks: a server check that runs out of time on the Taskdesk network is its route', async () => {
   const slow = () => new Promise(() => {});
   const base = { online: true, server: slow, dnsCheck: async () => true, internetCheck: async () => true, pingCheck: async () => true };
   const [onMesh, plain] = await Promise.all([n.runChecks({ ...base, mesh: true }), n.runChecks(base)]);
@@ -202,7 +210,7 @@ test('firewallOf: names the firewall that issued a certificate, nothing for a re
 test('tlsTarget: the network’s control on the Taskdesk network, else the server, https only', () => {
   assert.deepEqual(n.tlsTarget('http://127.0.0.1:5999', 'https://1-2-3-4.sslip.io'), { host: '1-2-3-4.sslip.io', port: 443 });
   assert.deepEqual(n.tlsTarget('https://taskdesk.example.com:8443', ''), { host: 'taskdesk.example.com', port: 8443 });
-  assert.equal(n.tlsTarget('http://srv.tailxxxx.ts.net', ''), null);
+  assert.equal(n.tlsTarget('http://taskdesk.example.com', ''), null);
 });
 
 test('probeServer: a firewall that answers in the server’s place is named, and the server is not blamed', async () => {
@@ -255,6 +263,14 @@ test('checkFirewall: reads the certificate of a real handshake (a self-made "For
     srv.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('checkFirewall sends no SNI servername for an IP address, only for a host name', async () => {
+  const seen = [];
+  const sock = { authorized: false, getPeerCertificate: () => ({}), destroy() {}, on: () => sock, setTimeout: () => sock };
+  const fakeTls = { connect: (opts, cb) => (seen.push(opts), queueMicrotask(cb), sock) };
+  for (const host of ['127.0.0.1', '::1', 'taskdesk.example.com']) await n.checkFirewall({ host, port: 443 }, fakeTls);
+  assert.deepEqual(seen.map((o) => o.servername), [undefined, undefined, 'taskdesk.example.com']);
 });
 
 test('disableAsyncDns turns off Chromium AsyncDns on macOS and merges existing disable-features (#1370)', () => {

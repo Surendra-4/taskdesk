@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { Task } from './api.ts';
 import { appPage, linksInServerBrowser, localhostIsMac, plainClick, previewable, safeHref, serverBrowserUrl } from './links.ts';
 
-const o = 'https://myserver.tailxxxx.ts.net';
+const o = 'https://td.example.com';
 const t = (place?: string) => ({ id: 'a', place }) as Task;
 
 test('only my server tasks in server mode send links to the server browser', () => {
@@ -33,7 +33,7 @@ test('a modified or middle click opens on this device', () => {
   assert.equal(plainClick({ ...c, button: 1 }), false);
 });
 
-test('previewable: tailnet and claude.ai pages, localhost only when it is the Mac', () => {
+test('previewable: claude.ai pages (and an old chat\'s *.ts.net page), localhost only when it is the Mac', () => {
   assert.equal(previewable('https://box.tailXXXX.ts.net:5701/', false), true);
   assert.equal(previewable('https://box.tailXXXX.ts.net', false), true);
   assert.equal(previewable('https://claude.ai/public/artifacts/abc', false), true);

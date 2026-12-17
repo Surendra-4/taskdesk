@@ -15,6 +15,8 @@ process.env.TASKDESK_MOBILE = '0';
 
 const store = await import('./store.ts');
 const { transcript, unseenConversation } = await import('./runner.ts');
+const { callApi } = await import('./tools.ts');
+const { LOCAL_CTX } = await import('./ctx.ts');
 
 const task = (title: string) => store.createTask({ prompt: title, cwd: dir, model: 'opus', title });
 
@@ -62,4 +64,14 @@ test('a first turn that never ran: the next turn on another provider hears the f
   // Rewound to the start: the hidden events are gone for the new session too.
   store.patchEvent(t.id, first.id, { hidden: true });
   assert.equal(unseenConversation(t.id, [sw.id], 'Continue'), '');
+});
+
+test('after /clear a new session hears nothing from before it', async () => {
+  const t = task('Cleared');
+  store.updateTask(t.id, { sessionId: 'old' });
+  store.addEvent(t.id, { kind: 'user', text: 'Plan the PARSNIP launch', by: 'person', mode: 'continue' });
+  store.addEvent(t.id, { kind: 'assistant', text: 'Okay.' });
+  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/clear`, {})).status, 200);
+  const next = store.addEvent(t.id, { kind: 'user', text: 'What is 2 + 2?', by: 'person', mode: 'continue' });
+  assert.equal(unseenConversation(t.id, [next.id], 'What is 2 + 2?'), '');
 });

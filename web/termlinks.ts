@@ -13,7 +13,8 @@ export function plainText(out: string): string {
   return out.replace(ANSI, '').replace(/\r\n?/g, '\n');
 }
 
-const URL_RE = /https?:\/\/(?:\[[0-9a-f:.]+\]|[^\s"'<>`\]\)])[^\s"'<>`\]\)]*/gi;
+// Brackets count inside a link only in pairs ("…/wiki/Mercury_(planet)"), so the ")" of "(see https://…)" stays text.
+const URL_RE = /https?:\/\/(?:\[[0-9a-f:.]+\]|[^\s"'<>`\]()])(?:[^\s"'<>`\]()]|\([^\s"'<>`()]*\))*/gi;
 
 function linkMatches(text: string) {
   return Array.from(text.matchAll(URL_RE), (m) => ({ index: m.index, text: m[0].replace(/[.,;:!?]+$/, '') }));

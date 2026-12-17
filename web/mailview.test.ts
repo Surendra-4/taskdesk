@@ -32,6 +32,17 @@ test("recipientsLine: first names, me last, like Superhuman", () => {
   assert.equal(firstName({ name: "", email: "support@example.com" }), "Support");
 });
 
+test("recipientsLine: a title or degree is no first name, as in a snippet's {first_name}", () => {
+  const to = "Dr. Jane Doe <j@example.com>, Prof. Dr. Max Muster <m@example.com>, \"Lee, Ann, PhD\" <a@example.com>";
+  assert.equal(recipientsLine(to, undefined, [], "Me"), "Jane, Max & Ann");
+  assert.equal(firstName({ name: "Jane Doe, PhD", email: "j@example.com" }), "Jane");
+  assert.equal(firstName({ name: "Mr John Smith", email: "js@example.com" }), "John");
+  // the rest reads as before
+  assert.equal(firstName({ name: "Doe, Jane", email: "j@example.com" }), "Jane");
+  assert.equal(firstName({ name: "Jane (Sales)", email: "j@example.com" }), "Jane");
+  assert.equal(firstName({ name: "", email: "noreply@example.com" }), "Noreply");
+});
+
 test("trimText folds the tail after the sign-off and drops cid lines", () => {
   const t = "Guten Morgen,\n\nbitte prüfen.\n\nViele Grüße\n\n*Jakob*Founding Engineer, Example GmbH\nStraße 1\n[cid:image007.png@01DD]";
   assert.deepEqual(trimText(t), { body: "Guten Morgen,\n\nbitte prüfen.\n\nViele Grüße", rest: "*Jakob*Founding Engineer, Example GmbH\nStraße 1" });

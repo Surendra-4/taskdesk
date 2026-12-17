@@ -171,9 +171,9 @@ export function noteDef(labelKey: string): { tone: NoteTone; icon: NoteIcon; dis
 }
 
 /** Render an English template with `{name}` placeholders (used when building a note directly from a key). */
-function fillEnglish(key: string, vars?: Record<string, string>, subs?: Record<string, NotePart>): string {
+export function fillNoteEnglish(key: string, vars?: Record<string, string>, subs?: Record<string, NotePart>): string {
   const all: Record<string, string> = { ...(vars ?? {}) };
-  for (const [k, sub] of Object.entries(subs ?? {})) all[k] = fillEnglish(sub.key, sub.vars, sub.subs);
+  for (const [k, sub] of Object.entries(subs ?? {})) all[k] = fillNoteEnglish(sub.key, sub.vars, sub.subs);
   return key.replace(/\{(\w+)\}/g, (m, k: string) => (Object.hasOwn(all, k) ? all[k] : m));
 }
 
@@ -188,7 +188,7 @@ export function noteByKey(
   const tone: NoteTone = opts.tone ?? (isErr ? 'danger' : def?.tone ?? 'info');
   const rawIcon: NoteIcon = opts.icon ?? def?.icon ?? (isErr ? 'danger' : opts.kind === 'user' ? 'retry' : 'info');
   const icon: NoteIcon = isErr && rawIcon === 'warn' ? 'danger' : rawIcon;
-  const text = fillEnglish(labelKey, labelVars, opts.labelSubs);
+  const text = fillNoteEnglish(labelKey, labelVars, opts.labelSubs);
   const shownKey = def?.displayKey ?? labelKey;
   const shownVars = def?.displayKey ? pickNoteVars(shownKey, labelVars) : labelVars;
   const shownSubs = def?.displayKey ? pickNoteVars(shownKey, opts.labelSubs) : opts.labelSubs;

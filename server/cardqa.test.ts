@@ -170,6 +170,53 @@ test('turn end: queued questions wait and do not block an earlier question', () 
   assert.equal(ev2?.kind === 'ask' && ev2.qa?.[2].a, 'Snapshots every minute.');
 });
 
+test('deduplication: an identical open question on the same card and option is reused, not duplicated', () => {
+  const first = addQuestion(undefined, { q: '  Explain this card before I decide.  ' }, 10);
+  assert.equal(first.existing, undefined);
+  const dup = addQuestion(first.list, { q: 'Explain this card before I decide.' }, 20);
+  assert.equal(dup.existing, true);
+  assert.equal(dup.question.id, first.question.id);
+  assert.equal(dup.list.length, 1);
+
+  // Different option is not a duplicate.
+  const onOpt = addQuestion(dup.list, { q: 'Explain this card before I decide.', option: 0 }, 25);
+  assert.equal(onOpt.existing, undefined);
+  assert.equal(onOpt.list.length, 2);
+
+  // Once answered, asking the same question again creates a new one.
+  const answered = answerQuestion(onOpt.list, first.question.id, { text: 'Here is why.' }, 30)!;
+  const again = addQuestion(answered, { q: 'Explain this card before I decide.' }, 40);
+  assert.equal(again.existing, undefined);
+  assert.notEqual(again.question.id, first.question.id);
+  assert.equal(again.list.length, 3);
+
+  // Stack card: repeated taps reuse the open question instead of creating stuck duplicates.
+  const t = task();
+  changeStack(t.id, { title: 'PRs', add: [{ id: 'pr-2', question: '#2 Fix', options: [{ label: 'Merge' }] }] });
+  const st = store.getEvents(t.id).find((e) => e.kind === 'stack')!;
+  const s1 = askOnCard(t.id, { stack: st.id, card: 'pr-2' }, '', 'Ann')!;
+  const s2 = askOnCard(t.id, { stack: st.id, card: 'pr-2' }, 'Explain this card before I decide.', 'Ann')!;
+  assert.equal(s1.existing, undefined);
+  assert.equal(s2.existing, true);
+  assert.equal(s2.question.id, s1.question.id);
+  assert.equal(openQuestionsOf(t.id).length, 1);
+
+  // Regular ask card: same deduplication.
+  const a = ask(t.id);
+  const a1 = askOnCard(t.id, { cardId: a.id, index: 0 }, '', 'Ann')!;
+  const a2 = askOnCard(t.id, { cardId: a.id, index: 0 }, '', 'Ann')!;
+  assert.equal(a1.existing, undefined);
+  assert.equal(a2.existing, true);
+  assert.equal(a2.question.id, a1.question.id);
+  assert.equal(openQuestionsOf(t.id).length, 2);
+
+  // Answering the stack question allows asking it again later.
+  assert.ok(answerOnCard(t.id, s1.question.id, 'Looks good.').ok);
+  const s3 = askOnCard(t.id, { stack: st.id, card: 'pr-2' }, '', 'Ann')!;
+  assert.equal(s3.existing, undefined);
+  assert.notEqual(s3.question.id, s1.question.id);
+});
+
 test('the tools and the prompt: card_answer, stack media, before and after', async () => {
   const { taskdeskTools } = await import('./tools.ts');
   const tools = taskdeskTools('t1', () => ({ ask: null, done: null }));

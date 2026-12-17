@@ -8,10 +8,9 @@
    badges line up. */
 .person-acts { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .person-acts-gap { display: inline-block; width: 22px; height: 22px; }
-/* Add person: one row at the top of the list (name, login on a Tailscale server, role, Add). */
+/* Add person: one row at the top of the list (name, role, Add). */
 .person-add { gap: 8px; flex-wrap: wrap; }
 .person-add .person-add-name { flex: 1 1 12rem; min-width: 0; }
-.person-add .person-add-login { flex: 1 1 14rem; min-width: 0; }
 /* Remove from server asks once more inside the list: one sentence, Cancel, a red Remove. The list's rows draw their
    separator with a background image (settings-apple.css), so only the colour changes here. */
 .person-confirm { gap: 8px; }

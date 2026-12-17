@@ -37,7 +37,7 @@ const ev = (s) => fs.appendFileSync(L + '/' + unit + '.events', s.replace(/\\n/g
 const out = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
 const sid = 's-' + unit;
 const msg = (role, content) => ({ type: role, message: { id: 'm-' + Math.random(), type: 'message', role, model: 'x', content, stop_reason: null, usage: {} }, parent_tool_use_id: null, session_id: sid, uuid: 'u-' + Math.random() });
-const result = (subtype) => out({ type: 'result', subtype, is_error: subtype !== 'success', duration_ms: 1, duration_api_ms: 1, num_turns: 1, result: '', session_id: sid, total_cost_usd: 0, usage: {}, uuid: 'r-' + Math.random() });
+const result = (subtype, failed = subtype !== 'success') => out({ type: 'result', subtype, is_error: failed, duration_ms: 1, duration_api_ms: 1, num_turns: 1, result: '', session_id: sid, total_cost_usd: 0, usage: {}, uuid: 'r-' + Math.random() });
 // Record the read before acknowledging it. The parent can inspect the log as soon as it sees the replay.
 const read = (m) => { ev('read:' + m.message.content); out({ type: 'user', message: m.message, session_id: sid, parent_tool_use_id: null, uuid: m.uuid, isReplay: true }); };
 let busy = false, inited = false, timer = null, stepping = false;
@@ -62,7 +62,14 @@ const step = () => {
     clearInterval(timer);
     out(msg('user', [{ type: 'tool_result', tool_use_id: 'tool-1', content: 'ok' }]));
     ev('tool-done');
+    // <unit>.limit: the account's usage limit ends the turn; the background shell goes on.
+    if (fs.existsSync(L + '/' + unit + '.limit')) {
+      out({ ...msg('assistant', [{ type: 'text', text: "You've hit your session limit · resets 3pm" }]), error: 'rate_limit' });
+      busy = false;
+      return result('success', true);
+    }
     for (const p of pending.splice(0)) read(p);
+    if (fs.existsSync(L + '/' + unit + '.bg')) out({ type: 'system', subtype: 'background_tasks_changed', tasks: [], session_id: sid, uuid: 'b-' + Math.random() });
     out(msg('assistant', [{ type: 'text', text: 'done' }]));
     busy = false;
     result('success');
@@ -258,7 +265,10 @@ test('send now while background work keeps the session open: the message goes in
   assert.ok(Date.now() - at < 5_000, 'no wait for the session to end');
   assert.match(reads(unit, 0)[1], /stopped your current step to send this now.* A$/);
   assert.equal(events(unit, 1).length, 0, 'no new session');
-  stop(t.id);
+  fs.writeFileSync(path.join(log, `${unit}.0.release`), '');
+  await until('the turn ended', () => !!store.getTask(t.id)!.pending);
+  assert.deepEqual(store.getEvents(t.id).filter((e) => e.kind === 'error'), [], 'the stopped step is no error');
+  assert.equal(store.getTask(t.id)!.pending, 'reply');
 });
 
 test("a teammate's message queued in the owner's running turn names the teammate from the start", async () => {
@@ -310,4 +320,13 @@ test('send now on an orphaned queued row while a turn is running delivers it imm
   } finally {
     stop(t.id);
   }
+});
+
+// Last: the only account is at its limit from here on.
+test('a usage limit with a background shell open: the chat shows the limit at once', async () => {
+  const t = newTask();
+  const unit = unitForTask(t.id);
+  for (const f of ['bg', 'limit', 'release']) fs.writeFileSync(path.join(log, `${unit}.0.${f}`), '');
+  void send(t.id, 'start', 'continue', 'person', undefined, { person: 'sam' });
+  await until('the chat waits at the limit', () => store.getTask(t.id)!.pending === 'limit');
 });

@@ -8,8 +8,8 @@ import SwiftUI
 
 /// Settings › Profile › Profile picture (a shared server only: the person's picture everyone sees next to their tasks).
 /// One row that opens a menu (the way iOS's own Settings offers a few actions on one row), never loose text buttons side
-/// by side: the row says where the picture comes from ("From GitHub", the web's `pictureSource` in web/Settings.tsx),
-/// the menu holds Choose a picture… and Use your GitHub picture.
+/// by side: the row says where the picture comes from (your own or your initial, the web's `pictureSource` in
+/// web/Settings.tsx), the menu holds Choose a picture….
 struct ProfilePictureRow: View {
     @EnvironmentObject var store: Store
     @State private var pic: ProfilePictureState?
@@ -22,9 +22,6 @@ struct ProfilePictureRow: View {
     var body: some View {
         Menu {
             Button { choosing = true } label: { Label(tr("Choose a picture…"), systemImage: "photo.on.rectangle") }
-            if pic?.sso == true && pic?.mode != "sso" {
-                Button { Task { await save(sso: true) } } label: { Label(Self.useSignIn(pic), systemImage: "person.crop.circle") }
-            }
         } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -51,14 +48,8 @@ struct ProfilePictureRow: View {
     static func source(_ pic: ProfilePictureState) -> String {
         switch pic.mode {
         case "upload": return tr("Your own picture")
-        case "sso": return pic.from.map { tr("From {provider}", ["provider": $0]) } ?? tr("From your sign-in account")
         default: return tr("Your initial")
         }
-    }
-
-    /// The menu item that goes back to the sign-in account's picture, named after its provider (GitHub, Google).
-    static func useSignIn(_ pic: ProfilePictureState?) -> String {
-        pic?.from.map { tr("Use your {provider} picture", ["provider": $0]) } ?? tr("Use sign-in picture")
     }
 
     private func upload(_ item: PhotosPickerItem) async {
@@ -69,13 +60,13 @@ struct ProfilePictureRow: View {
         await save(jpeg: jpeg)
     }
 
-    private func save(jpeg: Data? = nil, sso: Bool = false) async {
+    private func save(jpeg: Data) async {
         guard let api = store.api else { return }
         busy = true
         defer { busy = false }
         do {
-            pic = try await api.setProfilePicture(jpeg: jpeg, sso: sso)
-            report(sso ? (pic?.from.map { tr("Using your {provider} picture", ["provider": $0]) } ?? tr("Using the picture of your sign-in account")) : tr("Profile picture saved"))
+            pic = try await api.setProfilePicture(jpeg: jpeg)
+            report(tr("Profile picture saved"))
             await store.loadMe() // the people list brings the new picture's address
         } catch {
             report(error.localizedDescription)
@@ -135,6 +126,10 @@ struct FolderSearchView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
     let current: String?
+    var title: String? = nil
+    var noneLabel: String? = nil
+    var noneValue: String? = nil
+    var initialFolders: [Folder]? = nil
     let pick: (String?) -> Void
     @State private var folders: [Folder] = []
     @State private var loaded = false
@@ -142,9 +137,11 @@ struct FolderSearchView: View {
 
     var body: some View {
         let rows = FolderSearch.rows(folders, q)
+        let topLabel = noneLabel ?? tr("No default folder")
+        let showTop = SearchMatch.terms(q).isEmpty || (noneValue != nil && SearchMatch.matches(["automatic", topLabel], q))
         List {
-            if q.isEmpty {
-                row(tr("No default folder"), nil, on: current == nil)
+            if showTop {
+                row(topLabel, noneValue, on: current == noneValue)
             }
             if let t = rows.first(where: \.typed) {
                 row(tr("Use {path}", ["path": t.path]), t.path, on: false)
@@ -158,14 +155,23 @@ struct FolderSearchView: View {
                 Section(tr("Repositories")) { ForEach(repos, id: \.path) { f in row(DefaultFolderRow.name(f.path), f.path, on: f.path == current, sub: f.path) } }
             }
             if !loaded { Section { SkeletonRows(count: 4, trailing: .toggle) } }
-            else if rows.isEmpty && !SearchMatch.terms(q).isEmpty {
+            else if rows.isEmpty && !showTop && !SearchMatch.terms(q).isEmpty {
                 SearchEmptyView(query: q, things: tr("folders")) { q = "" }
             }
         }
         .pinnedSearch($q, prompt: tr("Search folders, or type a path"))
-        .navigationTitle(tr(SettingsTree.Behavior.defaultFolder))
+        .navigationTitle(title ?? tr(SettingsTree.Behavior.defaultFolder))
         .navigationBarTitleDisplayMode(.inline)
-        .task { folders = (try? await store.api?.folders()) ?? []; loaded = true }
+        .task {
+            if let initial = initialFolders, !initial.isEmpty {
+                folders = initial
+                loaded = true
+            }
+            if let fresh = try? await store.api?.folders() {
+                folders = fresh
+            }
+            loaded = true
+        }
     }
 
     private func row(_ title: String, _ path: String?, on: Bool, sub: String? = nil) -> some View {

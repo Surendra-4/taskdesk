@@ -7,6 +7,7 @@ import path from 'node:path';
 
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'td-people-'));
 process.env.TASKDESK_DATA = data;
+process.env.TASKDESK_MESH_CONTROL = 'https://mesh.example.com';
 const people = await import('./people.ts');
 const mode = await import('./mode.ts');
 const file = path.join(data, 'people.json');
@@ -15,7 +16,6 @@ process.on('exit', () => fs.rmSync(data, { recursive: true, force: true }));
 const ana = {
   id: 'ana',
   name: 'Ana',
-  logins: ['Ana@Example.com', 'ana@github'],
   linuxUser: 'td-ana',
   admin: true,
   color: '#3b82f6',
@@ -27,7 +27,6 @@ const ana = {
 const ben = {
   id: 'ben',
   name: 'Ben',
-  logins: ['ben@example.com'],
   linuxUser: 'td-ben',
   admin: false,
   git: { name: 'Ben', email: 'ben@example.com' },
@@ -61,10 +60,10 @@ test('without people.json Taskdesk is single-user', () => {
   assert.equal(people.isMultiplayer(), false);
   assert.equal(mode.isMultiplayer(), false);
   assert.deepEqual(people.listPeople(), []);
-  assert.equal(people.personByLogin('ana@example.com'), undefined);
+  assert.equal(people.personByLogin('ana@taskdesk.invalid'), undefined);
 });
 
-test('a valid file: lookup by id and by login (case-insensitive, exact)', () => {
+test('a valid file: lookup by id and by Taskdesk network login (case-insensitive), nothing else', () => {
   assert.deepEqual(write({ people: [ana, ben] }), []);
   assert.equal(people.isMultiplayer(), true);
   assert.equal(mode.isMultiplayer(), true);
@@ -73,20 +72,27 @@ test('a valid file: lookup by id and by login (case-insensitive, exact)', () => 
   assert.equal(people.getPerson('ben')?.color, undefined);
   assert.ok(!('color' in people.getPerson('ben')!));
   assert.equal(people.getPerson('nobody'), undefined);
-  assert.equal(people.personByLogin('ana@example.com')?.id, 'ana');
-  assert.equal(people.personByLogin('ANA@EXAMPLE.COM')?.id, 'ana');
-  assert.equal(people.personByLogin('ana@github')?.id, 'ana');
-  assert.equal(people.personByLogin('BEN@example.com')?.id, 'ben');
-  for (const bad of ['ana', 'ana@example.com ', ' ana@example.com', 'ana@example.co', 'ana@example.com, ben@example.com', '', 'x@ana@example.com']) // private-scan: allow lookalike test value
+  assert.equal(people.personByLogin('ana@taskdesk.invalid')?.id, 'ana');
+  assert.equal(people.personByLogin('ANA@TASKDESK.INVALID')?.id, 'ana');
+  assert.equal(people.personByLogin('BEN@taskdesk.invalid')?.id, 'ben');
+  for (const bad of ['ana', 'ana@example.com', 'ana@github', 'ana@taskdesk.invalid ', ' ana@taskdesk.invalid', 'ana@taskdesk.invalid, ben@taskdesk.invalid', '', 'x@ana@taskdesk.invalid', 'carol@taskdesk.invalid']) // private-scan: allow lookalike test value
     assert.equal(people.personByLogin(bad), undefined, bad);
   assert.equal(people.personByLogin(undefined as unknown as string), undefined);
+});
+
+test('an old file with the logins field still loads; the field is ignored', () => {
+  assert.deepEqual(write({ people: [{ ...ana, logins: ['ana@example.com'] }] }), []);
+  assert.equal(people.getPerson('ana')?.name, 'Ana');
+  assert.ok(!('logins' in people.getPerson('ana')!));
+  assert.equal(people.personByLogin('ana@example.com'), undefined);
+  assert.equal(people.personByLogin('ana@taskdesk.invalid')?.id, 'ana');
 });
 
 test('people are read-only copies', () => {
   write({ people: [ana] });
   const p = people.getPerson('ana')!;
   assert.throws(() => ((p as { admin: boolean }).admin = false));
-  assert.throws(() => p.logins.push('evil@example.com'));
+  assert.throws(() => (p.accountOrder as string[]).push('evil'));
   assert.throws(() => ((p.git as { email: string }).email = 'x@example.com'));
   const list = people.listPeople();
   list.pop();
@@ -98,11 +104,6 @@ test('invalid entries are dropped with a clear log line, the valid ones stay', (
     [{ ...ben, id: 'Ben' }, /id must be/],
     [{ ...ben, id: '' }, /id must be/],
     [{ ...ben, name: ' ' }, /name must be/],
-    [{ ...ben, logins: [] }, /logins must be/],
-    [{ ...ben, logins: 'ben@example.com' }, /logins must be/],
-    [{ ...ben, logins: ['ben'] }, /invalid login/],
-    [{ ...ben, logins: ['ben @example.com'] }, /invalid login/],
-    [{ ...ben, logins: ['a@example.com,b@example.com'] }, /invalid login/],
     [{ ...ben, linuxUser: 'ben' }, /linuxUser must match/],
     [{ ...ben, linuxUser: 'td-Ben' }, /linuxUser must match/],
     [{ ...ben, linuxUser: 'td-' }, /linuxUser must match/],
@@ -130,26 +131,20 @@ test('invalid entries are dropped with a clear log line, the valid ones stay', (
     assert.match(log[0], /^taskdesk: people\.json entry 1/);
     assert.match(log[0], why);
     assert.deepEqual(people.listPeople().map((p) => p.id), ['ana']);
-    assert.equal(people.personByLogin('ben@example.com'), undefined);
+    assert.equal(people.personByLogin('ben@taskdesk.invalid'), undefined);
   }
   const log = write({ people: [ana, null, 'ben', [ben]] });
   assert.equal(log.length, 3);
   assert.ok(log.every((l) => /not an object/.test(l)));
 });
 
-test('ids, logins and Linux users are unique: a later duplicate is dropped', () => {
+test('ids and Linux users are unique: a later duplicate is dropped', () => {
   let log = write({ people: [ana, { ...ben, id: 'ana' }] });
   assert.match(log.join('\n'), /entry 1 \("ana"\): duplicate id/);
   assert.equal(people.getPerson('ana')?.linuxUser, 'td-ana');
   log = write({ people: [ana, { ...ben, linuxUser: 'td-ana' }] });
   assert.match(log.join('\n'), /linuxUser td-ana is already used/);
   assert.equal(people.getPerson('ben'), undefined);
-  log = write({ people: [ana, { ...ben, logins: ['ben@example.com', 'ANA@example.com'] }] });
-  assert.match(log.join('\n'), /login ana@example\.com is already used/);
-  assert.equal(people.personByLogin('ben@example.com'), undefined);
-  assert.equal(people.personByLogin('ana@example.com')?.id, 'ana');
-  log = write({ people: [{ ...ben, logins: ['ben@example.com', 'Ben@Example.com'] }] });
-  assert.match(log.join('\n'), /login ben@example\.com is already used/);
 });
 
 test('a broken file keeps multiplayer on with nobody (fail closed), never throws', () => {
@@ -179,7 +174,7 @@ test('an unreadable people.json is multiplayer with nobody', { skip: process.get
     assert.match(log.join('\n'), /could not read .*people\.json/);
     assert.equal(people.isMultiplayer(), true);
     assert.deepEqual(people.listPeople(), []);
-    assert.equal(people.personByLogin('ana@example.com'), undefined);
+    assert.equal(people.personByLogin('ana@taskdesk.invalid'), undefined);
   } finally {
     fs.chmodSync(file, 0o600);
   }

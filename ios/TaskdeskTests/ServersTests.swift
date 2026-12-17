@@ -49,10 +49,12 @@ final class ServersTests: XCTestCase {
         for c in try cases().labels { XCTAssertEqual(Servers.labels(c.list.map(saved)), c.out, c.name) }
     }
 
-    /// The phone's ids: a Tailscale pairing by its address, one on the Taskdesk network by its control host.
+    /// The phone's ids: one on the Taskdesk network by its control host, the demo (and a pairing straight to a host)
+    /// by its address. A saved pairing straight to a host of an older build no longer loads (`Pairing.isOld`).
     func testPairingIds() {
-        XCTAssertEqual(Pairing(host: "100.64.0.1", port: 5272, token: "").id, "phone://100.64.0.1:5272")
-        XCTAssertEqual(Pairing(host: "Host.TailXXXX.ts.net", port: 5271, token: "").id, "phone://host.tailxxxx.ts.net:5271")
+        XCTAssertEqual(Pairing(host: "Host.Example.com", port: 5271, token: "").id, "phone://host.example.com:5271")
+        XCTAssertTrue(Pairing(host: "100.64.0.1", port: 5272, token: "").isOld)
+        XCTAssertFalse(Demo.pairing.isOld)
         let m = MeshServer(control: "https://net.example.com", target: "taskdesk:5272")
         XCTAssertEqual(Pairing(host: m.targetHost, port: m.targetPort, token: "", mesh: m).id, "net:net.example.com")
         XCTAssertEqual(Pairing(host: m.targetHost, port: m.targetPort, token: "", mesh: m).entry(name: "").host, "net.example.com")

@@ -186,6 +186,89 @@ object ConnectorRules {
         }
     }
 
+    /** One icon column of a connector's row (the web's Connectors list): the icon's name (LineIcons.named), its words
+     *  (shown on a long press and read out) and its tone (bad, ok or none). */
+    data class Cell(val icon: String, val tip: String, val tone: String? = null)
+
+    /** How it gets in, as the web's access column (web/Logins.tsx ACCESS and ACCESS_ICON): the way in, then what it means. */
+    fun access(c: LoginConnector): Cell {
+        val g = c.group.ifBlank { "server" }
+        val keys = keysOf(c)
+        if (g == "key" && keys.isNotEmpty()) return Cell("key", tr("Key") + " " + keys.joinToString(", ") { keyName(it) } + " · " + tr(groupAbout("key")))
+        val word = when (g) { "login" -> "Sign-in"; "key" -> "Key"; "account" -> "Account sign-in"; "protected" -> "Sign-in on your phone"; else -> "No sign-in" } // i18n-ignore: translated below
+        val icon = when (g) { "login" -> "globe"; "key" -> "key"; "account" -> "account"; "protected" -> "phone"; else -> "server" }
+        val about = groupAbout(g)
+        return Cell(icon, if (about.isEmpty()) tr(word) else tr(word) + " · " + tr(about))
+    }
+
+    private fun groupAbout(g: String): String = when (g) {
+        "login" -> "You signed in once in the browser; the server renews the login by itself. When one breaks: Sign in again." // i18n-ignore: translated where shown
+        "key" -> "Sign in with a key you made at the service. When it expires or was revoked: Replace key, with a new one from the service." // i18n-ignore: translated where shown
+        "account" -> "The connector keeps the account's sign-in on the server. When it runs out, an agent signs in again and sends you the link." // i18n-ignore: translated where shown
+        "server" -> "Run on the server and need no login." // i18n-ignore: translated where shown
+        else -> ""
+    }
+
+    /** A working connector's state as one icon (web/Logins.tsx statusOf): renews itself, its keys' check, sealed, signed in
+     *  until. Null: nothing to say. */
+    fun status(c: LoginConnector, page: LoginsPage, ago: (String) -> String, day: (String) -> String = { it.take(10) }): Cell? {
+        if (c.unsealing == true) return Cell("clock", tr("Back to “Fills at once” once you approve on your phone or computer"))
+        if (c.sealed == true) return Cell("lock", tr("Its sign-in is sealed to your devices: the server cannot read it alone"))
+        return when (c.group) {
+            "login" -> Cell("refresh", c.refreshedAt?.let { tr("Renews itself · renewed {ago}", "ago" to ago(it)) } ?: tr("Logged in · renews itself"))
+            "key" -> {
+                val keys = keysOf(c)
+                if (keys.isEmpty()) return null
+                val states = keys.map { k ->
+                    val s = stored(k, page)
+                    val ok = if (s == null) false else s.check?.ok
+                    val text = when {
+                        s == null -> tr("Key missing")
+                        ok == null -> tr("Not checked yet")
+                        else -> (if (ok) tr("Works") else tr("FAILED")) + " · " + tr("checked {when}", "when" to ago(s.check!!.at))
+                    }
+                    ok to if (keys.size > 1) "${keyName(k)}: $text" else text
+                }
+                val tip = states.joinToString(" · ") { it.second }
+                when {
+                    states.any { it.first == false } -> Cell("warn", tip, "bad")
+                    states.all { it.first == true } -> Cell("check", tip, "ok")
+                    else -> Cell("clock", tip)
+                }
+            }
+            "account" -> c.expiresAt?.let { Cell("calendar", tr("signed in until {date}", "date" to day(it))) }
+            "protected" -> Cell("clock", sub(c, page, ago))
+            else -> if (c.kind == "open") Cell("info", tr("Works without a sign-in · Sign in is optional (menu)")) else null
+        }
+    }
+
+    /** Something more the connector has (web/Logins.tsx extraCell): a key at another level than “Fills at once”. GitHub's
+     *  repositories are a button of the row itself. */
+    fun extra(c: LoginConnector, page: LoginsPage, keyLevel: (String) -> String?): Cell? {
+        val odd = keysOf(c).mapNotNull { keyLevel(it) }.firstOrNull { it != "free" } ?: return null
+        return Cell(odd, tr("Key: {level}", "level" to tr(levelText(odd))))
+    }
+
+    /** Connect a service: how it signs in, as an icon (web/ConnectorCatalog.tsx SHORT_HOW, HOW_TEXT, HOW_ICON). */
+    fun how(how: String): Cell? {
+        val (icon, short, text) = when (how) {
+            "login" -> Triple("globe", "Sign-in", "Sign in in a small window") // i18n-ignore: translated below
+            "key" -> Triple("key", "API key", "A Taskdesk task gets the API key for you") // i18n-ignore: translated below
+            "app" -> Triple("apps", "Own app", "A Taskdesk task sets up the sign-in for you") // i18n-ignore: translated below
+            "account" -> Triple("account", "Account", "A Taskdesk task signs in the account with you") // i18n-ignore: translated below
+            "none" -> Triple("ban", "No sign-in", "No sign-in needed") // i18n-ignore: translated below
+            else -> return null
+        }
+        return Cell(icon, tr(short) + " · " + tr(text))
+    }
+
+    /** Why a level is not open to a connector today (web/Logins.tsx levelOff), one line in its level menu. */
+    fun levelOff(c: LoginConnector, l: String): String = when (l) {
+        "free" -> tr("Its sign-in stays on your phone, so a chat always asks you there first.")
+        "approval" -> c.levelWhy ?: tr("“Asks you” needs Taskdesk on a shared server: the approval goes to your phone.")
+        else -> ""
+    }
+
     /** The line under a stored key. */
     fun sub(s: LoginSecret, ago: (String) -> String): String {
         val stored = s.updatedAt?.let { tr("Stored {ago}", "ago" to ago(it)) } ?: tr("Stored")

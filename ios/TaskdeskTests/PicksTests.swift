@@ -26,14 +26,14 @@ final class PicksTests: XCTestCase {
 /// Where a preview loads from the phone, and what its row says (Previews.swift).
 final class PreviewLinkTests: XCTestCase {
     func testTaskdeskFilesLoadThroughTheAppsConnection() {
-        // Tailscale and the Taskdesk network alike: the web view asks PreviewScheme, which goes through the API.
+        // The web view asks PreviewScheme, which goes through the API (the Taskdesk network's node).
         XCTAssertEqual(PreviewLink.resolve("/preview/abcdefghijklmnopqrstuv/index.html", paired: true),
                        .web(URL(string: "taskdesk-preview://task/preview/abcdefghijklmnopqrstuv/index.html")!))
         XCTAssertEqual(PreviewLink.resolve("/preview/abcdefghijklmnopqrstuv/", paired: false), .note(PreviewLink.unknown))
     }
 
     func testWebPagesLoadAsTheyAre() {
-        let u = "https://box.tailXXXX.ts.net:8443/versions.html"
+        let u = "https://box.example.com:8443/versions.html"
         XCTAssertEqual(PreviewLink.resolve(u, paired: true), .web(URL(string: u)!))
         XCTAssertEqual(PreviewLink.resolve("https://claude.ai/public/artifacts/x", paired: true), .web(URL(string: "https://claude.ai/public/artifacts/x")!))
     }
@@ -69,7 +69,7 @@ final class PreviewLinkTests: XCTestCase {
 
     func testRowText() {
         XCTAssertEqual(PreviewLink.name(url: "https://x.example/a", label: " Pricing v2 "), "Pricing v2")
-        XCTAssertEqual(PreviewLink.name(url: "https://box.tailXXXX.ts.net:8443/versions.html", label: ""), "box:8443/versions.html")
+        XCTAssertEqual(PreviewLink.name(url: "https://box.example.com:8443/versions.html", label: ""), "box:8443/versions.html")
         XCTAssertEqual(PreviewLink.detail("/preview/abcdefghijklmnopqrstuv/docs/My%20Plan.md"), "docs/My Plan.md")
         XCTAssertEqual(PreviewLink.detail("/preview/abcdefghijklmnopqrstuv/"), "Files of this chat")
         let now = 1_800_000_000_000.0

@@ -5,11 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { allRoutes, applyWebRtcPolicy, browserExits, browserNetworkArgs, browserTimeZone, carefulSites, loadSiteRoutes, normalSite, proxyPac, proxyRoutes, proxySites, saveSiteRoute, siteOfUrl } from './browsernet.ts';
 
-test('a proxy routes the browser and keeps local and tailnet direct', () => {
+test('a proxy routes the browser and keeps local and the Taskdesk network direct', () => {
   const a = browserNetworkArgs({ TASKDESK_BROWSER_PROXY: 'socks5://127.0.0.1:25344' });
   assert.equal(a[0], '--proxy-server=socks5://127.0.0.1:25344');
   assert.match(a[1], /<-loopback>/);
-  assert.match(a[1], /\*\.ts\.net/);
+  assert.doesNotMatch(a[1], /ts\.net/);
   assert.match(a[1], /100\.64\.0\.0\/10/);
 });
 
@@ -108,7 +108,6 @@ test('routes: listed sites use their own exit, local hosts go direct, everything
   assert.equal(find('https://www.miles-and-more.com/', 'www.miles-and-more.com'), 'SOCKS5 127.0.0.1:25345');
   assert.equal(find('https://ignored.com/', 'ignored.com'), 'SOCKS5 127.0.0.1:25345');
   assert.equal(find('http://localhost:3000/', 'localhost'), 'DIRECT');
-  assert.equal(find('https://myserver.tail0000.ts.net/', 'myserver.tail0000.ts.net'), 'DIRECT');
   assert.equal(find('http://100.64.0.12/', '100.64.0.12'), 'DIRECT');
   assert.equal(find('http://127.0.0.1:8080/', '127.0.0.1'), 'DIRECT');
   const direct = Buffer.from(browserNetworkArgs({ TASKDESK_BROWSER_PROXY_ROUTES: env.TASKDESK_BROWSER_PROXY_ROUTES })[0].split('base64,')[1], 'base64').toString();

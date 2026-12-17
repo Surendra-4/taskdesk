@@ -131,6 +131,20 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(events.contains { $0.text?.contains("Paid $12.00") == true })
     }
 
+    /// `-demoPage` (the shots of the settings lists): every list endpoint decodes cleanly.
+    func testListsFlavour() throws {
+        UserDefaults.standard.set("logins", forKey: "demoPage")
+        defer { UserDefaults.standard.removeObject(forKey: "demoPage"); Demo.reset() }
+        Demo.reset()
+        XCTAssertFalse(try JSONDecoder().decode(LoginsPage.self, from: get("/api/logins")).connectors.isEmpty)
+        XCTAssertEqual(try JSONDecoder().decode(SecretsPage.self, from: get("/api/secrets")).secrets.count, 4)
+        XCTAssertEqual(try JSONDecoder().decode(MacPage.self, from: get("/api/mac")).macs?.count, 3)
+        XCTAssertEqual(try JSONDecoder().decode(PwOverview.self, from: get("/api/passwords")).computers?.count, 3)
+        XCTAssertEqual(try JSONDecoder().decode(PwPage.self, from: get("/api/vault/passwords")).vaults.count, 3)
+        _ = try JSONDecoder().decode(VaultPage.self, from: get("/api/vault"))
+        XCTAssertEqual(try JSONDecoder().decode(LoginsEnvelope.self, from: get("/api/vault")).logins?.vaults.count, 1)
+    }
+
     func testRequestsToTheDemoHostStayInTheApp() async throws {
         let c = URLSessionConfiguration.ephemeral
         c.protocolClasses = [DemoURLProtocol.self]

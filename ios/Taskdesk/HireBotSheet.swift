@@ -62,7 +62,7 @@ struct HireBotSheet: View {
                         .pickerStyle(.navigationLink)
                         if let t = templates.first(where: { $0.id == selectedId }) {
                             HStack(alignment: .top, spacing: 10) {
-                                BotFaceView(face: t.face, size: 22)
+                                BotFaceView(face: BotGlyph.defaultFace, size: 28)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(tr(t.name)).font(.subheadline.weight(.semibold))
                                     Text(tr(t.tagline)).font(.caption).foregroundStyle(Palette.inkMuted)

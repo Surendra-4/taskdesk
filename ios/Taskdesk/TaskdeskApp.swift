@@ -31,8 +31,9 @@ struct TaskdeskApp: App {
         URLProtocol.registerClass(DemoURLProtocol.self) // the demo's calls through URLSession.shared too (push, vault)
         PerfMetrics.start() // MetricKit's daily numbers and hang stacks, kept for a bug report (Perf.swift)
         #if DEBUG
-        // Simulator walkthroughs: `-demoPair taskdesk://pair?…` pairs without the alert (debug builds only).
-        if let s = UserDefaults.standard.string(forKey: "demoPair"), let url = URL(string: s), let p = Pairing.from(url: url) { p.save() }
+        // Simulator walkthroughs: `-demoPair taskdesk://pair?…` pairs straight with a local test server, without the
+        // alert (debug builds only, Pairing.harnessLink).
+        if let s = UserDefaults.standard.string(forKey: "demoPair"), let url = URL(string: s), let p = Pairing.harnessLink(url) ?? Pairing.from(url: url) { p.save() }
         // `-demoApp 1`: the built-in demo ("Try the demo"), so screenshots need no Taskdesk of their own.
         if UserDefaults.standard.bool(forKey: "demoApp") { Demo.reset(); Demo.pairing.save() }
         #endif
@@ -67,7 +68,9 @@ struct TaskdeskApp: App {
                     store.takeShared(id: URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value)
                     return
                 }
-                // Every Taskdesk code: a phone code, a computer's join code (Store.join asks for the token).
+                // Every Taskdesk code: a phone code, a computer's join code (Store.join asks for the token). An old
+                // pairing link (taskdesk://pair) says how to get a phone code instead.
+                if Pairing.isOldCode(url) { joinError = Pairing.oldCodeText; return }
                 offer = Pairing.from(url: url)
             }
             .sheet(item: $code) { c in
@@ -163,9 +166,9 @@ enum RootLinks {
 }
 
 /// The setup wizard's "Scan the QR code" (J1, SetupWizardView): pair with Taskdesk (a computer or a shared server). Every Taskdesk code works:
-/// a server's setup code or a computer's join code (Store.join asks for the phone's token), a phone code, ⇧I's
-/// taskdesk://pair?… link (a Tailscale pairing, until the Tailscale code goes, TAS-298; the screen no longer offers
-/// typing one in); this screen scans it with the camera right away. Pasting the code is the fallback below
+/// a server's setup code or a computer's join code (Store.join asks for the phone's token), a phone code; an old
+/// taskdesk://pair?… link says how to get a phone code (`Pairing.oldCodeText`), and so does the screen itself when
+/// an older build's pairing no longer loads (`Pairing.hasOld`). This screen scans the code with the camera right away. Pasting the code is the fallback below
 /// (opened by itself when the camera is off or denied). Pushed in SetupWizardView's NavigationStack, or shown as a sheet
 /// in its own NavigationStack from Add server (`onClose`).
 struct PairView: View {
@@ -178,6 +181,8 @@ struct PairView: View {
     @State private var manual = false
     @State private var notPairing = false
     @State private var badLink = false
+    /// The scanned or pasted code is an old pairing link (or the saved pairing is one): `Pairing.oldCodeText` shows.
+    @State private var oldCode = Pairing.hasOld
     /// A computer's invite link is joining (Store.join): scanning waits.
     @State private var joining = false
     /// The join with a computer's code failed.
@@ -191,6 +196,9 @@ struct PairView: View {
                     .font(.callout)
                 scanner
                     .listRowInsets(EdgeInsets())
+                if oldCode {
+                    Text(Pairing.oldCodeText).font(.footnote).foregroundStyle(Palette.danger)
+                }
                 if let joinError {
                     Text(tr("Cannot connect: {error}", ["error": joinError])).font(.footnote).foregroundStyle(Palette.danger)
                 }
@@ -267,11 +275,14 @@ struct PairView: View {
     /// opened from elsewhere, which asks first in `TaskdeskApp`); anything else shows a short note and scanning goes on.
     private func scanned(_ code: String) {
         guard !joining else { return }
-        guard let url = URL(string: code.trimmingCharacters(in: .whitespacesAndNewlines)), let p = Pairing.from(url: url) else {
+        let url = URL(string: code.trimmingCharacters(in: .whitespacesAndNewlines))
+        if let url, Pairing.isOldCode(url) { oldCode = true; notPairing = false; return }
+        guard let url, let p = Pairing.from(url: url) else {
             notPairing = true
             return
         }
         notPairing = false
+        oldCode = false
         Haptics.success()
         connect(p)
     }
@@ -279,8 +290,12 @@ struct PairView: View {
     private func pasteLink() {
         guard !joining else { return }
         let link = UIPasteboard.general.string.flatMap { URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        if let link, let p = Pairing.from(url: link) {
+        if let link, Pairing.isOldCode(link) {
             badLink = false
+            oldCode = true
+        } else if let link, let p = Pairing.from(url: link) {
+            badLink = false
+            oldCode = false
             connect(p)
         } else {
             badLink = true

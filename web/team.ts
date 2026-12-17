@@ -7,7 +7,7 @@ import { t as tr } from './i18n.ts';
 
 /** `avatar`: the address of the person's profile picture (server/avatars.ts), when they have one; else the initial. */
 export type PersonInfo = { id: string; name: string; color?: string; admin: boolean; avatar?: string };
-export type Me = { person: string | null; name?: string; admin?: boolean; avatar?: string; multiplayer: boolean; people?: PersonInfo[]; workingChip?: boolean; /** Came over Tailscale: the banner of the release before it goes (TAS-298). */ tailscale?: boolean };
+export type Me = { person: string | null; name?: string; admin?: boolean; avatar?: string; multiplayer: boolean; people?: PersonInfo[]; workingChip?: boolean; /** Managed Taskdesk Cloud account management URL (e.g. https://app.taskdesk.dev). */ cloudUrl?: string };
 
 const SINGLE: Me = { person: null, multiplayer: false };
 let me: Me = SINGLE;

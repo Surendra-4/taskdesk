@@ -1,14 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Plain HTTP goes only where something else encrypts it:
-     - 127.0.0.1: the Taskdesk network's local proxy (MeshNode); the node carries the request over WireGuard.
-     - the tailnet: the phone listener on a Tailscale IP (100.64.0.0/10) or a *.ts.net name (WireGuard encrypts it).
-       An IP range cannot be listed in this file, so the base config allows it; the app itself refuses every host
-       outside the tailnet when pairing (Pairing.isTailnet) and talks to no other server in the clear.
-     Everything else the app reaches (Google, Microsoft, 1Password, the push relay) is https anyway. -->
+<!-- Plain HTTP goes only where something else encrypts it: 127.0.0.1, the Taskdesk network's local proxy (MeshNode);
+     the node carries the request over WireGuard. Everything else the app reaches (Google, Microsoft, 1Password, the
+     push relay) is https. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+    <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="true">ts.net</domain>
     </domain-config>
 </network-security-config>

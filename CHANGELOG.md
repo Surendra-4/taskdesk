@@ -4,8 +4,14 @@ What changed for the person who uses Taskdesk. Versions follow [semantic version
 
 ## Unreleased
 
+- The usage cap of a Claude account in the phone app takes 0 and 100 like the web: empty, 0 and 100 all mean no cap, so a cap can be set back to the full window from the phone.
+- Tailscale is no longer supported: the Taskdesk network is the only way your computers and phones reach a server, and every device is on it. People join with a code (Settings › Environments › Taskdesk network on a device that is in already, or `sudo taskdesk-join` on the server); `add-person.sh --login` and Tailscale logins are gone. The phone app needs a Taskdesk server: an old Tailscale pairing or code says how to get a phone code. The Chrome extension talks only to the desktop app's relay or a Taskdesk service on the same computer. Server security closes public SSH only once SSH over the Taskdesk network works. A new server is set up only with the Taskdesk network (`TS_AUTHKEY` and `TASKDESK_NETWORK=tailscale` are ignored, and the banner of the last release is gone). `SKIP_TAILSCALE=1` is now `SKIP_MESH_ENGINE=1` (the old name works until 2027-03-31), and `taskdesk use-server --port` is ignored until then. Tailscale itself may stay on a machine for anything else (SSH, other services): Taskdesk never stops, changes or removes a tailscaled that was there before.
+- Linux AppImage: Claude Code's hooks, status line and connectors and the `taskdesk` command keep working after the app restarts or updates. What an older version set up is repaired the next time the app starts.
+- Server updates wait at most 15 minutes (down from 45 minutes) to bundle a service restart while chats work, and routine server deploys skip redundant system package and Playwright checks.
 - Nightly care no longer gets the warning meant for a forgotten monitor, which asked its agent to unschedule it, and its done report is no longer turned back because of its own schedule.
 - One account is In use across every provider. Use for new chats holds until that account hits its limit or you pick a preferred model, then your saved order applies again. The pick does not change that order.
+- Icons line up with the first line of longer labels and scale with text on iPhone and iPad. Buttons keep a comfortable touch area on phones.
+- Filters, status labels and counts now share one look on desktop and phones. Notification badges in the system navigation keep their familiar colour.
 - Chats, setup and steps now use the same status symbols across the desktop and phone apps. A muted check means done, a key means approval and a live wave means working.
 
 - Green and amber status text on the web is easier to read in light mode: Running now, Working now, done ticks in the setup checklist, welcome tour and setup steps, All decided, and a scheduled chat's priority time use the darker green and amber. Dark mode looks the same.
@@ -17,6 +23,8 @@ What changed for the person who uses Taskdesk. Versions follow [semantic version
 - Send now skips a ten-second shutdown delay on shared servers and includes a correction in the first prompt when a chat is still starting, even while an upload is being copied. Later replies stay queued.
 
 - Add Codex and Antigravity subscriptions by email. Hiding the sign-in terminal keeps the login open, and completing verification resumes chats waiting for that account.
+
+## 0.5.0 (2026-12-15)
 
 - A Claude login that reached its time limit or was revoked shows Sign in again at once, instead of three retries and a bug report card.
 - A reply sent while the service restarts reaches the agent by itself once the service is back, instead of asking you to send it again.

@@ -40,6 +40,11 @@ class BotsTodosTest {
         assertEquals("Mon, Wed 08:00, 18:00", BotRules.cronWords("0 8,18 * * 1,3"))
         assertEquals("0 0 1 * *", BotRules.cronWords("0 0 1 * *"))
         assertEquals("nonsense", BotRules.cronWords("nonsense"))
+        // A step of 1 is every hour; every few minutes or hours on some days only shows the line as it is.
+        assertEquals("Every hour at :00", BotRules.cronWords("0 */1 * * *"))
+        assertEquals("0 */2 * * 1-5", BotRules.cronWords("0 */2 * * 1-5"))
+        assertEquals("30 * * * 1-5", BotRules.cronWords("30 * * * 1-5"))
+        assertEquals("*/30 * * * 6", BotRules.cronWords("*/30 * * * 6"))
     }
 
     @Test fun whenText() {

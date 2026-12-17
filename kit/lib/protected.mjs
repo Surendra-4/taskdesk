@@ -95,7 +95,7 @@ export function readOnlyTool(cache, tool) {
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 
-/** Only loopback requests come from Taskdesk itself; remote clients (e.g. Tailscale) cannot send approvals. */
+/** Only loopback requests come from Taskdesk itself; remote clients (another machine) cannot send approvals. */
 export const isLoopback = req => LOOPBACK.has(req?.socket?.remoteAddress)
 
 /** The approval headers Taskdesk sends with a call, or null. */

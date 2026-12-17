@@ -26,7 +26,7 @@ async function listener(slow = 0) {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ id: `t${made.length}`, prompt: body.prompt }));
   };
-  const server = http.createServer(mobileHandler(api, () => {}, async () => undefined));
+  const server = http.createServer(mobileHandler(api, () => {}));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const post = (p: string, body: unknown, key?: string) =>
@@ -139,20 +139,24 @@ test('a first request that failed without an answer is not kept: the repeat runs
 /** The phone listener with a fake API that answers `status` after `slow` ms and counts its runs. */
 async function counting(opts: { slow?: number; status?: number } = {}) {
   let runs = 0;
+  let onStart: (() => void) | undefined;
+  const started = new Promise<void>((r) => { onStart = r; });
   const api = async (_ctx: unknown, req: http.IncomingMessage, res: http.ServerResponse) => {
     for await (const _ of req) void _;
     runs++;
+    onStart?.();
     const n = runs;
     if (opts.slow) await new Promise((r) => setTimeout(r, opts.slow));
     res.writeHead(opts.status ?? 200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ run: n }));
   };
-  const server = http.createServer(mobileHandler(api, () => {}, async () => undefined));
+  // Stub localCtx: these tests exercise phone idempotency over loopback, not local-caller process lookup.
+  const server = http.createServer(mobileHandler(api, () => {}, async (_req, ctx) => ctx));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as { port: number }).port;
   const post = (body: unknown, key: string) =>
     fetch(`http://127.0.0.1:${port}/api/tasks`, { method: 'POST', body: JSON.stringify(body), headers: { authorization: `Bearer ${mobileToken()}`, 'content-type': 'application/json', 'idempotency-key': key } });
-  return { runs: () => runs, post, port, close: () => server.close() };
+  return { runs: () => runs, started, post, port, close: () => server.close() };
 }
 
 test('the phone leaving while the first still runs: its answer is kept, the repeat does not run it again', async () => {
@@ -162,7 +166,7 @@ test('the phone leaving while the first still runs: its answer is kept, the repe
     const sock = net.connect(l.port, '127.0.0.1');
     await new Promise((r) => sock.once('connect', r));
     sock.write(`POST /api/tasks HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${mobileToken()}\r\ncontent-type: application/json\r\nidempotency-key: test:gone\r\ncontent-length: ${body.length}\r\n\r\n${body}`);
-    await new Promise((r) => setTimeout(r, 50));
+    await l.started;
     sock.destroy();
     const again = await l.post({ prompt: 'x' }, 'test:gone');
     assert.deepEqual(await again.json(), { run: 1 });

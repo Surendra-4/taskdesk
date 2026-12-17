@@ -32,8 +32,21 @@ export const newQuestionId = () => `q-${crypto.randomBytes(4).toString('hex')}`;
 export const openQuestion = (q: CardQuestion) => !q.a;
 export const hasOpenQuestion = (list: CardQuestion[] | undefined) => !!list?.some(openQuestion);
 
-/** The list with a new question. */
-export function addQuestion(list: CardQuestion[] | undefined, q: Omit<CardQuestion, 'id' | 'at'> & { id?: string; at?: number }, now = Date.now()): { list: CardQuestion[]; question: CardQuestion } {
+/** An already-open question on the same card with the same text and option. */
+export function findOpenDuplicate(list: CardQuestion[] | undefined, q: string, option?: number): CardQuestion | undefined {
+  const normQ = q.trim().slice(0, 2000);
+  const normOpt = Number.isInteger(option) && (option as number) >= 0 ? option : undefined;
+  return list?.find((item) => openQuestion(item) && item.q === normQ && item.option === normOpt);
+}
+
+/** The list with a new question, or the existing open duplicate unchanged when the same question is already pending. */
+export function addQuestion(
+  list: CardQuestion[] | undefined,
+  q: Omit<CardQuestion, 'id' | 'at'> & { id?: string; at?: number },
+  now = Date.now(),
+): { list: CardQuestion[]; question: CardQuestion; existing?: true } {
+  const dup = findOpenDuplicate(list, q.q, q.option);
+  if (dup) return { list: list ?? [], question: dup, existing: true };
   const question: CardQuestion = {
     id: q.id ?? newQuestionId(),
     q: q.q.trim().slice(0, 2000),

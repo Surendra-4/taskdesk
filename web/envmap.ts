@@ -56,6 +56,12 @@ export type EnvInput = {
   client: { kind: "computer" | "phone"; name: string };
 };
 
+/** What saving an SSH place keeps from it (rename, undo remove): its folder and custom Claude binary path. */
+export function placeSaveBody(p: { id?: string; ssh?: string; home?: string; claude?: string }, name: string): { id?: string; name: string; ssh: string; home?: string; claude?: string } | null {
+  if (!p.ssh) return null;
+  return { ...(p.id ? { id: p.id } : {}), name, ssh: p.ssh, ...(p.home ? { home: p.home } : {}), ...(p.claude ? { claude: p.claude } : {}) };
+}
+
 const AUTO = "auto";
 const HUB = "mac";
 export const GROUPS: EnvKind[] = ["server", "computer", "phone", "ssh"];

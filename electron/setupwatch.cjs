@@ -2,8 +2,8 @@
 // sealed report from the setup relay and opens it (setupclaim.cjs), checks from outside that the server's Taskdesk
 // network is reachable (443/tcp: Headscale's /health over https; 3478/udp: a STUN binding request), and hands the invite
 // link over once it is there. The rules of what it believes are setupclaim.cjs createTracker (seq grows, the server's
-// host and IP are pinned from the first report, a 404 after a report ends it). No Electron here: main.cjs shows the
-// views (the tour's setup wizard, web/ServerWizard.tsx). Tested in setupwatch.test.cjs.
+// host and IP are pinned from the first report except for the installer's host fallback; a 404 after a report ends it).
+// No Electron here: main.cjs shows the views (the tour's setup wizard, web/ServerWizard.tsx). Tested in setupwatch.test.cjs.
 const dgram = require('node:dgram');
 const crypto = require('node:crypto');
 const claim = require('./setupclaim.cjs');
@@ -75,16 +75,16 @@ function createWatcher({ token, relay = process.env.TASKDESK_SETUP_RELAY || clai
     const st = tracker.state;
     if (fwRunning || tracker.ended || !claim.firewallDue(st, now()) || now() - lastFw < firewallEveryMs) return;
     if (checks.tcp === 'ok' && checks.udp === 'ok') return;
-    // Only the host this setup named first (a later report cannot point the checks somewhere else).
+    // Only the pinned host (including the installer's fallback) may receive network checks.
     const host = tracker.pin.meshHost;
     if (!host || String(st.server.meshHost || '').toLowerCase() !== host) return;
     fwRunning = true;
     lastFw = now();
     if (!checks.tcp) checks = { tcp: 'checking', udp: 'checking' };
     const [tcp, udp] = await Promise.all([health(host), stun(host)]);
-    checks = { tcp: tcp ? 'ok' : 'fail', udp: udp ? 'ok' : 'fail' };
+    if (tracker.pin.meshHost === host) checks = { tcp: tcp ? 'ok' : 'fail', udp: udp ? 'ok' : 'fail' };
     fwRunning = false;
-    if (!stopped) onView(view());
+    if (!stopped && tracker.pin.meshHost === host) onView(view());
   }
 
   const view = () => tracker.view({ checks, now: now(), error });
@@ -100,7 +100,11 @@ function createWatcher({ token, relay = process.env.TASKDESK_SETUP_RELAY || clai
         tracker.gone(); // nothing yet, or (after a report) deleted after the join: the end
       } else if (r.ok) {
         const j = await r.json();
-        tracker.report(await claim.open(j.sealed, keys, t.id));
+        const host = tracker.pin.meshHost;
+        if (tracker.report(await claim.open(j.sealed, keys, t.id)) && tracker.pin.meshHost !== host) {
+          checks = {};
+          lastFw = 0;
+        }
         error = '';
       } else {
         error = `The setup relay answered ${r.status}. Trying again.`;

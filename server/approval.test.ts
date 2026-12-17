@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import type { ChatEvent } from './store.ts';
 import { approvedNote, checkApprovals, checkOnce, expiredByTime, httpsUrl, openApproval, parseApproval, parseExpires, renewOption, SLOW_MS, WATCH_MS, watched, type Approval } from './approval.ts';
 
-const GUARD = 'https://guard.example.ts.net:8443/?r=ab12';
-const CHECK = 'https://guard.example.ts.net:8443/api/proof/ab12';
+const GUARD = 'https://guard.example.com:8443/?r=ab12';
+const CHECK = 'https://guard.example.com:8443/api/proof/ab12';
 
 const ask = (over: Partial<Extract<ChatEvent, { kind: 'ask' }>> & { approval?: Approval } = {}): ChatEvent => ({
   id: 'a1',
@@ -34,6 +34,14 @@ test('parseApproval: only https pages, not this machine; check optional', () => 
   assert.equal(typeof parseApproval({ url: GUARD, check: 'javascript:alert(1)' }), 'string');
   assert.equal(typeof parseApproval(null), 'string');
   assert.equal(httpsUrl('https://'), null);
+});
+
+test('httpsUrl: only IPv4 loopback is refused, not host names that start with 127.', () => {
+  assert.equal(httpsUrl('https://127.example.com/'), 'https://127.example.com/');
+  assert.equal(httpsUrl('https://127.0.0.1/'), null);
+  assert.equal(httpsUrl('https://127.255.255.254/'), null);
+  assert.equal(httpsUrl('https://127.1/'), null);
+  assert.equal(httpsUrl('https://2130706433/'), null);
 });
 
 test('watched: open cards with a check, not done, not answered, not too old', () => {

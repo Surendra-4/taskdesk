@@ -36,6 +36,13 @@ object FileNames {
         return if (e != null) "$base.$e" else base
     }
 
+    /** A file already on the Taskdesk, back in the reply box with its message (Fork, Rewind, Edit): its place among the picked files. */
+    fun serverUri(path: String): Uri = Uri.Builder().scheme(SERVER).path(path).build()
+
+    /** The Taskdesk path of a `serverUri`, else null. */
+    fun serverPath(uri: Uri): String? = uri.path?.takeIf { uri.scheme == SERVER }
+    private const val SERVER = "taskdesk-file"
+
     /** The name of `uri` (asked once, then from memory). */
     fun of(ctx: Context, uri: Uri): String = known[uri] ?: resolve(ctx, uri).also { known[uri] = it }
 

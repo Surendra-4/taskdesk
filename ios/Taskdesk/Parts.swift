@@ -154,17 +154,13 @@ enum StatusKind: String, CaseIterable {
     }
 }
 
-/// StatusMark's size per context: `row` in the lists (20 pt at the default text size, `.title3`), `inline` in a line
-/// of body text, `small` next to footnote or caption text (steps, card heads).
+/// Chat and Bot icons keep the same footprint in lists, topic bars and tab items.
+enum ChatIcon {
+    static let size: CGFloat = 32
+}
+
 enum StatusMarkSize {
     case row, inline, small
-    var style: Font.TextStyle {
-        switch self {
-        case .row: .title3
-        case .inline: .body
-        case .small: .footnote
-        }
-    }
 }
 
 struct StatusMark: View {
@@ -172,7 +168,6 @@ struct StatusMark: View {
     var size: StatusMarkSize = .row
     /// Said by VoiceOver when the mark is the only place that names the state; nil: hidden (the row says it).
     var label: String? = nil
-    @ScaledMetric(relativeTo: .title3) private var rowBox: CGFloat = 24
     @ScaledMetric(relativeTo: .body) private var inlineBox: CGFloat = 20
     @ScaledMetric(relativeTo: .footnote) private var smallBox: CGFloat = 16
 
@@ -184,7 +179,7 @@ struct StatusMark: View {
 
     private var box: CGFloat {
         switch size {
-        case .row: rowBox
+        case .row: ChatIcon.size
         case .inline: inlineBox
         case .small: smallBox
         }
@@ -193,9 +188,11 @@ struct StatusMark: View {
     var body: some View {
         Group {
             if kind == .working {
-                WorkWave()
+                WorkWave(dotSize: size == .row ? 7 : 5)
+            } else if size == .row {
+                Image(systemName: kind.symbol).resizable().scaledToFit().foregroundStyle(kind.color)
             } else {
-                Image(systemName: kind.symbol).font(.system(size.style).weight(.regular)).foregroundStyle(kind.color)
+                Image(systemName: kind.symbol).font(.system(size == .inline ? .body : .footnote).weight(.regular)).foregroundStyle(kind.color)
             }
         }
         .frame(width: box, height: box)
@@ -271,9 +268,9 @@ struct Badge: View {
         switch tone {
         case .neutral: (Palette.surfaceStrong, Palette.inkMuted, nil)
         case .outline: (.clear, Palette.inkMuted, Palette.line)
-        case .ok: (Palette.live.opacity(0.08), Palette.live, nil)
+        case .ok: (Palette.live.opacity(0.06), Palette.live, nil)
         case .bad: (Palette.dangerSoft, Palette.danger, nil)
-        case .warn: (Palette.warn.opacity(0.14), Palette.warn, nil)
+        case .warn: (Palette.warn.opacity(0.06), Palette.warn, nil)
         case .now: (Palette.ink, Palette.onInk, nil)
         }
     }
@@ -288,31 +285,64 @@ struct Badge: View {
             .frame(minHeight: Badge.height(size))
             .foregroundStyle(c.text)
             .background(c.fill, in: shape)
+            .background(tone == .ok || tone == .warn ? Palette.surface : Color.clear, in: shape)
             .overlay { if let b = c.border { shape.strokeBorder(b, lineWidth: 1) } }
     }
 }
 
 // MARK: - Count
 
-/// Count: a number on a filter, a header or a row (16 high, at least 16 wide). Neutral, or `strong` (ink fill) for
-/// what needs the person. Never red inside the app (the system tab bar's `.badge()` stays red).
+/// Native tab bars keep their system badges. Our counts grow with Dynamic Type and
+/// use the same cap-height centre as FirstLineCentered, including on numbered steps.
 struct Count: View {
-    let n: Int
-    var strong = false
+    enum Size {
+        case compact, regular, step
+        var diameter: CGFloat {
+            switch self {
+            case .compact: 14
+            case .regular: 16
+            case .step: 20
+            }
+        }
+    }
 
-    init(_ n: Int, strong: Bool = false) {
+    let n: Int
+    let strong: Bool
+    let size: Size
+    @Environment(\.dynamicTypeSize) private var type
+
+    init(_ n: Int, strong: Bool = false, size: Size = .regular) {
         self.n = n
         self.strong = strong
+        self.size = size
     }
 
     var body: some View {
-        Text("\(n)")
-            .font(.caption2.weight(.semibold).monospacedDigit())
-            .lineLimit(1).fixedSize()
-            .padding(.horizontal, 4)
-            .frame(minWidth: 16, minHeight: 16)
-            .foregroundStyle(strong ? Palette.onInk : Palette.inkMuted)
-            .background(strong ? Palette.ink : Palette.surfaceStrong, in: Capsule())
+        let traits = UITraitCollection(preferredContentSizeCategory: type.uiCategory)
+        let points = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits).pointSize
+        let font = UIFont.monospacedDigitSystemFont(ofSize: points, weight: .semibold)
+        DigitLayout(size: size, capHeight: font.capHeight) {
+            Text("\(n)").font(Font(font)).lineLimit(1).fixedSize()
+        }
+        .foregroundStyle(strong ? Palette.onInk : (size == .compact ? Palette.ink : Palette.inkMuted))
+        .background(strong ? Palette.ink : (size == .compact ? Palette.onInk : Palette.surfaceStrong), in: Capsule())
+    }
+
+    private struct DigitLayout: Layout {
+        let size: Size
+        let capHeight: CGFloat
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let text = subviews[0].sizeThatFits(.unspecified)
+            let height = max(size.diameter, text.height)
+            return CGSize(width: max(height, text.width + (size == .compact ? 4 : 8)), height: height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            let baseline = subviews[0].dimensions(in: .unspecified)[VerticalAlignment.firstTextBaseline]
+            subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.midY + capHeight / 2 - baseline),
+                              anchor: .top, proposal: .unspecified)
+        }
     }
 }
 
@@ -413,36 +443,44 @@ struct IconButtonStyle: ButtonStyle {
     }
 }
 
-/// A capsule button's label (the card and sheet actions): primary (ink) or outline, 36 high (32 `small`); `danger`
-/// writes an outline one in the danger red (Remove, Stop).
+/// A capsule button's label (the card and sheet actions): primary (ink) or outline, 36 high (32 `small`). `wraps`:
+/// a long label (large text, a narrow card) wraps instead of being cut. `danger` writes an outline one in the danger
+/// red (Remove, Stop). A disabled button greys it out by itself.
 struct CapsuleLabel: View {
     let text: String
     var primary = false
     var small = false
     var icon: String? = nil
     var danger = false
+    var wraps = false
+    @Environment(\.isEnabled) private var enabled
 
-    init(_ text: String, primary: Bool = false, small: Bool = false, icon: String? = nil, danger: Bool = false) {
+    init(_ text: String, primary: Bool = false, small: Bool = false, icon: String? = nil, danger: Bool = false, wraps: Bool = false) {
         self.text = text
         self.primary = primary
         self.small = small
         self.icon = icon
         self.danger = danger
+        self.wraps = wraps
     }
 
     static func height(small: Bool) -> CGFloat { small ? 32 : 36 }
 
     var body: some View {
-        HStack(spacing: 6) {
+        let style: Font.TextStyle = small ? .footnote : .subheadline
+        let fill = !enabled && primary ? Palette.surfaceStrong : primary ? Palette.ink : Palette.surface
+        let ink = !enabled ? Palette.inkFaint : primary ? Palette.onInk : danger ? Palette.danger : Palette.ink
+        IconLabel(style: style, spacing: 6) {
             if let icon { Image(systemName: icon).iconSize(.small, weight: .semibold) }
-            Text(text)
+        } title: {
+            Text(text).lineLimit(wraps ? nil : 1).fixedSize(horizontal: false, vertical: wraps)
         }
-        .font((small ? Font.footnote : .subheadline).weight(.semibold))
-        .lineLimit(1)
-        .padding(.horizontal, small ? 12 : 14).frame(minHeight: CapsuleLabel.height(small: small))
-        .background(primary ? Palette.ink : Palette.surface, in: Capsule())
+        .font(Font.system(style).weight(.semibold))
+        .padding(.horizontal, small ? 12 : 14).padding(.vertical, wraps ? 6 : 0)
+        .frame(minHeight: CapsuleLabel.height(small: small))
+        .background(fill, in: Capsule())
         .overlay(Capsule().strokeBorder(primary ? Color.clear : Palette.line, lineWidth: 1))
-        .foregroundStyle(primary ? Palette.onInk : danger ? Palette.danger : Palette.ink)
+        .foregroundStyle(ink)
         .contentShape(Capsule())
     }
 }
@@ -458,7 +496,6 @@ struct CapsuleButton: View {
     var icon: String? = nil
     var danger = false
     let action: () -> Void
-    @Environment(\.isEnabled) private var enabled
 
     init(_ text: String, primary: Bool = false, small: Bool = true, icon: String? = nil, danger: Bool = false, action: @escaping () -> Void) {
         self.text = text
@@ -470,7 +507,7 @@ struct CapsuleButton: View {
     }
 
     var body: some View {
-        Button(action: action) { CapsuleLabel(text, primary: primary, small: small, icon: icon, danger: danger).opacity(enabled ? 1 : 0.45) }
+        Button(action: action) { CapsuleLabel(text, primary: primary, small: small, icon: icon, danger: danger) }
             .buttonStyle(PressableStyle())
     }
 }

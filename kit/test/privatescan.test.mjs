@@ -137,6 +137,7 @@ test('the Claude hook checks commit messages, PR texts and branch names in opted
   const dir = repo()
   const env = { TASKDESK_PRIVATE_DENYLIST: path.join(dir, 'none.txt') }
   assert.ok(check(bash(`git commit -m "Fix login for ${STAFF_EMAIL}"`, dir), env).length)
+  assert.ok(check(bash(`git commit -am "Fix login for ${STAFF_EMAIL}"`, dir), env).length)
   assert.ok(check(bash(`git commit -m "$(cat <<'EOF'\nFix\n\nseen on ${FAKE_TS_IP}\nEOF\n)"`, dir), env).length)
   assert.ok(check(bash(`gh pr create --title "Fix" --body "Call ${PHONE}"`, dir), env).length)
   const dl = path.join(dir, 'deny.txt')

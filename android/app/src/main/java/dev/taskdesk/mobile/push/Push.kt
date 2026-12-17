@@ -59,15 +59,15 @@ object Push {
     /**
      * Sends the token to every saved server (docs/multi-server-push.md: notifications come from all of them), each with
      * its own `sid`: on every start and return to the front, after pairing, a switch and a changed setting (tokens
-     * can change). A Taskdesk-network server that is not the current one is skipped (its node would stop the current
-     * one's); it was registered while it was current and stays registered.
+     * can change). A server that is not the current one is skipped (its node on the Taskdesk network would stop the
+     * current one's); it was registered while it was current and stays registered.
      */
     fun register(ctx: Context, token: String? = null) {
         if (!TaskdeskApp.pushBuilt) return
         load(ctx)
         val current = SavedServers.current(ctx)
         for (e in SavedServers.list(ctx)) {
-            if (e.mesh != null && e.id != current) continue
+            if (e.id != current) continue
             val pairing = SavedServers.pairing(ctx, e.id) ?: continue
             scope.launch { send(ctx, e.id, pairing, token, current = e.id == current) }
         }

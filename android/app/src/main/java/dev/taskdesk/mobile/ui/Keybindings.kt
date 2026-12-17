@@ -4,51 +4,241 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.taskdesk.mobile.KeyHints
 import dev.taskdesk.mobile.PhoneKeys
 import dev.taskdesk.mobile.SettingsTree
+import dev.taskdesk.mobile.api.KeybindingAction
+import dev.taskdesk.mobile.api.KeybindingList
 import dev.taskdesk.mobile.tr
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 
-/** Settings › Keybindings: Shortcut hints (this device) and the keys of this app (PhoneKeys.kt). Listed in Settings while
- *  a hardware keyboard is connected; changing keys is the web's (web/settings.actions.json). */
+private val keybindingsJson = Json { ignoreUnknownKeys = true }
+
+/** Settings › Keybindings: Shortcut hints (this device), search, and the person's own keys synced across every device. */
 @Composable
-internal fun KeybindingsPage(onBack: () -> Unit) {
+internal fun KeybindingsPage(
+    call: (suspend (String, String, Map<String, Any?>?) -> String)?,
+    offline: Boolean,
+    demo: Boolean,
+    onBack: () -> Unit,
+) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val hints by KeyHints.on(ctx).collectAsState()
     val p = LocalPalette.current
-    SettingsPage(tr(SettingsTree.section("keybindings").key), onBack) { pad ->
+    var query by remember { mutableStateOf("") }
+    var actions by remember { mutableStateOf<List<KeybindingAction>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<KeybindingAction?>(null) }
+    var draft by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+
+    LaunchedEffect(call, demo) {
+        if (call == null || demo) return@LaunchedEffect
+        runCatching { keybindingsJson.decodeFromString(KeybindingList.serializer(), call("/api/keybindings", "GET", null)) }
+            .onSuccess { actions = it.actions; loaded = true; error = null }
+            .onFailure { error = it.message ?: it.toString() }
+    }
+
+    val hasChanged = actions.any { it.changed }
+    val q = query.trim().lowercase()
+    val filtered = remember(actions, q) {
+        if (q.isEmpty()) actions
+        else actions.filter { a ->
+            tr(a.label).lowercase().contains(q)
+                || a.label.lowercase().contains(q)
+                || tr(a.group).lowercase().contains(q)
+                || (a.note?.let { tr(it).lowercase().contains(q) } == true)
+                || a.keys.joinToString(" ").lowercase().contains(q)
+                || (a.fixed?.lowercase()?.contains(q) == true)
+        }
+    }
+    val groups = remember(filtered) {
+        val out = LinkedHashMap<String, MutableList<KeybindingAction>>()
+        for (a in filtered) out.getOrPut(a.group) { mutableListOf() }.add(a)
+        out.entries.map { it.key to it.value.toList() }
+    }
+    val fallback = remember(q) {
+        if (q.isEmpty()) PhoneKeys.all
+        else PhoneKeys.all.filter { k ->
+            tr(k.label).lowercase().contains(q) || k.label.lowercase().contains(q) || k.keys.joinToString(" ").lowercase().contains(q)
+        }
+    }
+
+    fun saveKey(id: String, keys: String?) {
+        if (call == null || saving) return
+        saving = true
+        scope.launch {
+            runCatching { keybindingsJson.decodeFromString(KeybindingList.serializer(), call("/api/keybindings", "POST", mapOf("id" to id, "keys" to keys))) }
+                .onSuccess { actions = it.actions; loaded = true; error = null; editing = null }
+                .onFailure { error = it.message ?: it.toString(); editing = null }
+            saving = false
+        }
+    }
+
+    fun resetKeybindings() {
+        if (call == null || saving) return
+        saving = true
+        scope.launch {
+            runCatching { keybindingsJson.decodeFromString(KeybindingList.serializer(), call("/api/keybindings", "POST", mapOf("reset" to true))) }
+                .onSuccess { actions = it.actions; loaded = true; error = null }
+                .onFailure { error = it.message ?: it.toString() }
+            saving = false
+        }
+    }
+
+    SettingsPage(
+        title = tr(SettingsTree.section("keybindings").key),
+        onBack = onBack,
+        actions = {
+            if (hasChanged && !offline && call != null) {
+                TextButton(onClick = ::resetKeybindings, enabled = !saving) { Text(tr("Reset all")) }
+            }
+        },
+    ) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
             item { Spacer8() }
             item { SwitchRow(tr(SettingsTree.Keys.HINTS), tr("After a tap on a main action (Archive, Later, New chat, …) with a keyboard connected, its key shows for a moment; rarely, and no more once you use the key; this device"), hints, true) { KeyHints.setOn(ctx, it) } }
-            PhoneKeys.all.forEach { k ->
-                item(key = k.id) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text(tr(k.label), color = p.ink, modifier = Modifier.weight(1f))
-                        // Ctrl is Android's ⌘ (the cases' notation).
-                        val keys = if (k.id == "cards.pick") "1 – 9" else k.keys.joinToString("  ") { it.replace("⌘", "Ctrl+") } // i18n-ignore: keys
-                        Text(keys, color = p.inkMuted)
-                    }
+            item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text(tr("Search keys")) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+            if (error != null) {
+                item {
+                    Text(error.orEmpty(), color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                 }
             }
-            item { SetFoot(tr("A key without Ctrl does nothing while you type in a text field. Meta+/ lists the keys too.")) }
+            if (loaded && actions.isNotEmpty()) {
+                if (groups.isEmpty()) {
+                    item {
+                        Text(tr("No matching keys"), color = p.inkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                    }
+                } else {
+                    groups.forEach { (group, rows) ->
+                        item(key = "hdr-$group") {
+                            Text(
+                                tr(group),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = p.inkFaint,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
+                            )
+                        }
+                        items(rows, key = { it.id }) { a ->
+                            val canEdit = a.fixed == null && !offline && call != null
+                            val value = a.fixed ?: if (a.keys.isEmpty()) tr("No key") else a.keys.joinToString("  ") // i18n-ignore: keys
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(if (canEdit) Modifier.clickable { draft = a.keys.firstOrNull().orEmpty(); error = null; editing = a } else Modifier)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(tr(a.label), color = p.ink)
+                                    if (!a.note.isNullOrEmpty()) {
+                                        Text(tr(a.note), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                                    }
+                                }
+                                Text(
+                                    value,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = if (a.changed) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (a.changed) p.ink else p.inkMuted,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                fallback.forEach { k ->
+                    item(key = k.id) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Text(tr(k.label), color = p.ink, modifier = Modifier.weight(1f))
+                            // Ctrl is Android's ⌘ (the cases' notation).
+                            val keys = if (k.id == "cards.pick") "1 – 9" else k.keys.joinToString("  ") { it.replace("⌘", "Ctrl+") } // i18n-ignore: keys
+                            Text(keys, color = p.inkMuted)
+                        }
+                    }
+                }
+                item { SetFoot(tr("A key without Ctrl does nothing while you type in a text field. Meta+/ lists the keys too.")) }
+            }
         }
+    }
+
+    val active = editing
+    if (active != null) {
+        AlertDialog(
+            onDismissRequest = { if (!saving) editing = null },
+            title = { Text(tr("Change the key")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr(active.label), style = MaterialTheme.typography.bodyMedium, color = p.ink)
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        singleLine = true,
+                        placeholder = { Text(tr("Key shortcut (e.g. ⇧⌘J or G X)")) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        tr("Write keys with ⌃ ⌥ ⇧ ⌘ and one key, or two letters like G X. Leave empty for no key."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.inkMuted,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { saveKey(active.id, "") }, enabled = !saving) { Text(tr("No key")) }
+                        if (active.changed) {
+                            TextButton(onClick = { saveKey(active.id, null) }, enabled = !saving) { Text(tr("Back to default")) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { saveKey(active.id, draft.trim()) }, enabled = !saving) { Text(tr("Save")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editing = null }, enabled = !saving) { Text(tr("Cancel")) }
+            },
+        )
     }
 }
 

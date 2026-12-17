@@ -1,5 +1,5 @@
-// Identity from the Tailscale serve headers, with real HTTP servers on a unix socket (what `tailscale serve` talks
-// to) and on a 127.0.0.1 TCP port. Requests are written by hand so the exact header names reach the server.
+// Identity from the mesh node's serve headers (the Taskdesk network login `<id>@taskdesk.invalid`), with real HTTP
+// servers on a unix socket (what serve talks to) and on a 127.0.0.1 TCP port. Requests are written by hand so the exact header names reach the server.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,16 +10,16 @@ import path from 'node:path';
 
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'td-identity-'));
 process.env.TASKDESK_DATA = data;
-const { resolveCtx, forwardedHost, viaTailscale } = await import('./identity.ts');
+process.env.TASKDESK_MESH_CONTROL = 'https://mesh.example.com';
+const { resolveCtx, forwardedHost } = await import('./identity.ts');
 const { isServer } = await import('./mode.ts');
 const { LOCAL_CTX } = await import('./ctx.ts');
 const { reloadPeople } = await import('./people.ts');
 const file = path.join(data, 'people.json');
 
-const person = (id: string, logins: string[]) => ({
+const person = (id: string) => ({
   id,
   name: id,
-  logins,
   linuxUser: `td-${id}`,
   admin: false,
   git: { name: id, email: `${id}@example.com` },
@@ -43,7 +43,7 @@ function setPeople(content: unknown) {
 function serve(listen: (s: http.Server, ready: () => void) => void): Promise<http.Server> {
   const s = http.createServer((req, res) => {
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ ctx: resolveCtx(req), host: forwardedHost(req) ?? null, tailscale: viaTailscale(req) }));
+    res.end(JSON.stringify({ ctx: resolveCtx(req), host: forwardedHost(req) ?? null }));
   });
   return new Promise((resolve) => listen(s, () => resolve(s)));
 }
@@ -63,9 +63,9 @@ after(() => {
 });
 
 /** Sends GET / with exactly these header lines and returns the parsed answer. Over the socket it adds the
- *  X-Forwarded-For of another tailnet device, as serve does (CI runs this in server mode too, where a request without
+ *  X-Forwarded-For of another device on the Taskdesk network, as serve does (CI runs this in server mode too, where a request without
  *  one counts as started on this machine: identity.ts localRefused). */
-function send(via: 'unix' | 'tcp', headers: [string, string][]): Promise<{ ctx: unknown; host: string | null; tailscale: boolean }> {
+function send(via: 'unix' | 'tcp', headers: [string, string][]): Promise<{ ctx: unknown; host: string | null }> {
   if (via === 'unix' && !headers.some(([k]) => k.toLowerCase() === 'x-forwarded-for')) headers = [...headers, ['X-Forwarded-For', '100.64.0.79']];
   return new Promise((resolve, reject) => {
     const sock = via === 'unix' ? net.connect(sockPath) : net.connect(tcpPort, '127.0.0.1');
@@ -95,53 +95,60 @@ test('single-user mode: every request is the local person, headers are ignored',
   setPeople(null);
   for (const via of ['unix', 'tcp'] as const) {
     assert.deepEqual((await send(via, [['Host', '127.0.0.1:5270']])).ctx, LOCAL_CTX);
-    assert.deepEqual((await send(via, [['Host', '127.0.0.1:5270'], ['Tailscale-User-Login', 'ana@example.com']])).ctx, LOCAL_CTX);
+    assert.deepEqual((await send(via, [['Host', '127.0.0.1:5270'], ['Tailscale-User-Login', 'ana@taskdesk.invalid']])).ctx, LOCAL_CTX);
   }
 });
 
-test('multiplayer: the person comes from Tailscale-User-Login over the socket', async () => {
-  setPeople({ people: [person('ana', ['ana@example.com']), person('ben', ['ben@example.com'])] });
-  assert.deepEqual((await send('unix', viaServe('ana@example.com'))).ctx, ana);
-  assert.deepEqual((await send('unix', viaServe('ANA@Example.COM'))).ctx, ana);
-  assert.deepEqual((await send('unix', [['Host', 'localhost'], ['tailscale-user-login', 'ben@example.com']])).ctx, {
+test('multiplayer: the person comes from the Taskdesk network login over the socket', async () => {
+  setPeople({ people: [person('ana'), person('ben')] });
+  assert.deepEqual((await send('unix', viaServe('ana@taskdesk.invalid'))).ctx, ana);
+  assert.deepEqual((await send('unix', viaServe('ANA@TaskDesk.Invalid'))).ctx, ana);
+  assert.deepEqual((await send('unix', [['Host', 'localhost'], ['tailscale-user-login', 'ben@taskdesk.invalid']])).ctx, {
     person: 'ben',
     actor: { kind: 'person', person: 'ben' },
   });
-  assert.deepEqual((await send('unix', [['Host', 'localhost'], ['TAILSCALE-USER-LOGIN', 'ana@example.com']])).ctx, ana);
+  assert.deepEqual((await send('unix', [['Host', 'localhost'], ['TAILSCALE-USER-LOGIN', 'ana@taskdesk.invalid']])).ctx, ana);
+});
+
+test('multiplayer: any other login (a Tailscale account) is nobody', async () => {
+  setPeople({ people: [{ ...person('ana'), logins: ['ana@example.com'] }] });
+  assert.equal((await send('unix', viaServe('ana@example.com'))).ctx, 'forbidden');
+  assert.equal((await send('unix', viaServe('ana@github'))).ctx, 'forbidden');
+  assert.equal((await send('unix', viaServe('ana@taskdesk.invalid.example.com'))).ctx, 'forbidden');
 });
 
 test('multiplayer: missing, empty or unknown login is forbidden', async () => {
-  setPeople({ people: [person('ana', ['ana@example.com'])] });
+  setPeople({ people: [person('ana')] });
   assert.equal((await send('unix', viaServe())).ctx, 'forbidden');
   assert.equal((await send('unix', viaServe(''))).ctx, 'forbidden');
   assert.equal((await send('unix', viaServe('   '))).ctx, 'forbidden');
-  assert.equal((await send('unix', viaServe('evil@example.com'))).ctx, 'forbidden');
+  assert.equal((await send('unix', viaServe('evil@taskdesk.invalid'))).ctx, 'forbidden');
   assert.equal((await send('unix', viaServe('ana'))).ctx, 'forbidden');
-  assert.equal((await send('unix', viaServe('ana@example.com.evil'))).ctx, 'forbidden'); // private-scan: allow lookalike test value
-  // Other Tailscale headers alone are not a login.
+  assert.equal((await send('unix', viaServe('ana@taskdesk.invalid.evil'))).ctx, 'forbidden'); // private-scan: allow lookalike test value
+  // Other serve headers alone are not a login.
   assert.equal((await send('unix', [...viaServe(), ['Tailscale-User-Name', 'ana'], ['Tailscale-User-Profile-Pic', 'x']])).ctx, 'forbidden');
 });
 
 test('multiplayer: the underscore variant is never read', async () => {
-  setPeople({ people: [person('ana', ['ana@example.com'])] });
+  setPeople({ people: [person('ana')] });
   for (const name of ['Tailscale_User_Login', 'tailscale_user_login', 'Tailscale_user_login', 'Tailscale-User_Login', 'TailscaleUserLogin'])
-    assert.equal((await send('unix', [...viaServe(), [name, 'ana@example.com']])).ctx, 'forbidden', name);
+    assert.equal((await send('unix', [...viaServe(), [name, 'ana@taskdesk.invalid']])).ctx, 'forbidden', name);
   // Next to a real login, a forged underscore header does not change who it is.
-  setPeople({ people: [person('ana', ['ana@example.com']), person('ben', ['ben@example.com'])] });
-  assert.deepEqual((await send('unix', [...viaServe('ana@example.com'), ['Tailscale_User_Login', 'ben@example.com']])).ctx, ana);
-  assert.deepEqual((await send('unix', [['Tailscale_User_Login', 'ben@example.com'], ...viaServe('ana@example.com')])).ctx, ana);
+  setPeople({ people: [person('ana'), person('ben')] });
+  assert.deepEqual((await send('unix', [...viaServe('ana@taskdesk.invalid'), ['Tailscale_User_Login', 'ben@taskdesk.invalid']])).ctx, ana);
+  assert.deepEqual((await send('unix', [['Tailscale_User_Login', 'ben@taskdesk.invalid'], ...viaServe('ana@taskdesk.invalid')])).ctx, ana);
 });
 
 test('multiplayer: two login headers (forged next to a real one) are forbidden', async () => {
-  setPeople({ people: [person('ana', ['ana@example.com']), person('ben', ['ben@example.com'])] });
-  assert.equal((await send('unix', [...viaServe('ana@example.com'), ['Tailscale-User-Login', 'ben@example.com']])).ctx, 'forbidden');
-  assert.equal((await send('unix', [...viaServe('ana@example.com'), ['tailscale-user-login', 'ana@example.com']])).ctx, 'forbidden');
-  assert.equal((await send('unix', viaServe('ana@example.com, ben@example.com'))).ctx, 'forbidden');
+  setPeople({ people: [person('ana'), person('ben')] });
+  assert.equal((await send('unix', [...viaServe('ana@taskdesk.invalid'), ['Tailscale-User-Login', 'ben@taskdesk.invalid']])).ctx, 'forbidden');
+  assert.equal((await send('unix', [...viaServe('ana@taskdesk.invalid'), ['tailscale-user-login', 'ana@taskdesk.invalid']])).ctx, 'forbidden');
+  assert.equal((await send('unix', viaServe('ana@taskdesk.invalid, ben@taskdesk.invalid'))).ctx, 'forbidden');
 });
 
 test('multiplayer: a TCP listener never trusts the header (any local user could forge it)', async () => {
-  setPeople({ people: [person('ana', ['ana@example.com'])] });
-  assert.equal((await send('tcp', [['Host', '127.0.0.1'], ['Tailscale-User-Login', 'ana@example.com']])).ctx, 'forbidden');
+  setPeople({ people: [person('ana')] });
+  assert.equal((await send('tcp', [['Host', '127.0.0.1'], ['Tailscale-User-Login', 'ana@taskdesk.invalid']])).ctx, 'forbidden');
   assert.equal((await send('tcp', [['Host', '127.0.0.1']])).ctx, 'forbidden');
 });
 
@@ -154,7 +161,7 @@ test('multiplayer: a broken people.json lets nobody in', async () => {
   } finally {
     console.error = orig;
   }
-  assert.equal((await send('unix', viaServe('ana@example.com'))).ctx, 'forbidden');
+  assert.equal((await send('unix', viaServe('ana@taskdesk.invalid'))).ctx, 'forbidden');
 });
 
 test('forwardedHost: X-Forwarded-Host over the socket, Host over TCP', async () => {
@@ -169,19 +176,10 @@ test('forwardedHost: X-Forwarded-Host over the socket, Host over TCP', async () 
   assert.equal((await send('tcp', [['Host', '127.0.0.1:5270'], ['X-Forwarded-Host', 'evil.example.com']])).host, '127.0.0.1:5270');
 });
 
-test('viaTailscale: a real Tailscale login over the socket, never the Taskdesk network or TCP (TAS-298 banner)', async () => {
-  setPeople(null);
-  assert.equal((await send('unix', viaServe('ana@example.com'))).tailscale, true);
-  assert.equal((await send('unix', viaServe('ana@taskdesk.invalid'))).tailscale, false);
-  assert.equal((await send('unix', viaServe('ANA@TASKDESK.INVALID'))).tailscale, false);
-  assert.equal((await send('unix', viaServe())).tailscale, false);
-  assert.equal((await send('tcp', [['Host', '127.0.0.1:5270'], ['Tailscale-User-Login', 'ana@example.com']])).tailscale, false);
-});
-
 test('a request through serve from this machine: nobody in server mode, as before on the Mac', async () => {
-  setPeople({ people: [person('ana', ['ana@example.com'])] });
+  setPeople({ people: [person('ana')] });
   for (const xff of ['127.0.0.1', '::1']) {
-    const ctx = (await send('unix', [...viaServe('ana@example.com'), ['X-Forwarded-For', xff]])).ctx;
+    const ctx = (await send('unix', [...viaServe('ana@taskdesk.invalid'), ['X-Forwarded-For', xff]])).ctx;
     if (isServer()) assert.equal(ctx, 'forbidden', xff);
     else assert.deepEqual(ctx, ana, xff);
   }

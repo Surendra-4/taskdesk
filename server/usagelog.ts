@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import type { CodexUsageRow } from '../kit/lib/codexusage.mjs';
 import path from 'node:path';
 import { DATA_DIR, getEvents, getTask, listTasks } from './store.ts';
-import { isClaude, priceFor, priceIn, priceList, type Price } from './prices.ts';
+import { isClaude, priceFor, priceIn, priceList, type ModelPrice, type Price } from './prices.ts';
 import { wallOf } from '../web/wallclock.ts';
 
 export type UsageKind = 'task' | 'workflow' | 'subagent' | 'orchestrator' | 'taskdesk' | 'outside';
@@ -60,9 +60,15 @@ export type UsageRow = {
   metered?: true;
 };
 
-/** ACP reports total tokens for a prompt turn, which can contain several model calls. */
-type AntigravityTurn = { t: number; p?: string; task?: string; antigravityTokens: number };
-type LedgerRow = UsageRow | AntigravityTurn;
+/** ACP reports total tokens for a prompt turn, which can contain several model calls.
+ * `am`: the model as Antigravity names it (`gemini-4-neon-high`); not `m`, which marks a per-call row. */
+export type AntigravityTurn = { t: number; p?: string; task?: string; antigravityTokens: number; am?: string };
+export type LedgerRow = UsageRow | AntigravityTurn;
+
+/** Total tokens of one ledger row across all AI providers and engines. */
+export function tokensOfRow(r: LedgerRow): number {
+  return 'antigravityTokens' in r ? r.antigravityTokens : r.i + r.o + r.cr + r.cw;
+}
 
 export const usageDir = () => path.join(DATA_DIR, 'usage');
 const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
@@ -89,7 +95,10 @@ export function costOf(r: Row): number {
  * reads and writes).
  */
 export function costPartsOf(r: Row): { input: number; output: number; cacheRead: number; cacheWrite: number } {
-  const p = priceOfRow(r);
+  return costPartsAt(r, priceOfRow(r));
+}
+
+function costPartsAt(r: Row, p: Price | null) {
   if (!p) return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const c1 = Math.min(r.c1 ?? 0, r.cw);
   return {
@@ -181,9 +190,36 @@ function recordUsageRow(key: string, row: UsageRow): void {
   else queueRow(key, old ? { ...row, t: old.row.t } : row);
 }
 
-export function observeAntigravityTurn(person: string | undefined, tokens: unknown, task?: string): void {
+export function observeAntigravityTurn(person: string | undefined, tokens: unknown, task?: string, model?: string): void {
   if (typeof tokens !== 'number' || !Number.isSafeInteger(tokens) || tokens <= 0) return;
-  queueRow(Symbol(), { t: Date.now(), ...(person ? { p: person } : {}), ...(task ? { task } : {}), antigravityTokens: tokens });
+  queueRow(Symbol(), { t: Date.now(), ...(person ? { p: person } : {}), ...(task ? { task } : {}), antigravityTokens: tokens, ...(model ? { am: model } : {}) });
+}
+
+/** Antigravity's default model: what a turn recorded without its model most likely ran on. */
+const AGY_DEFAULT_MODEL = 'gemini-4-neon';
+
+/**
+ * The model of an Antigravity model id in the price list: without its effort (`gemini-4-neon-high` → `gemini-4-neon`,
+ * `claude-opus-5-5-low` → `claude-opus-5-5`); the orchestrators by the model they run on.
+ */
+export function agyListModel(id: string | undefined): string {
+  const m = (id ?? '').trim().toLowerCase().replace(/-(low|medium|high|xhigh|max)$/, '');
+  const orch = /^gemini-pro-orchestrator(?:-(\w+))?$/.exec(m);
+  if (orch) return `gemini-4-${orch[1] ?? 'carbon'}`;
+  return m || AGY_DEFAULT_MODEL;
+}
+
+/**
+ * ACP gives one total across multiple calls. Use a fixed estimate so changing the date range or
+ * the viewer doesn't reprice a turn. Approximate a cached agent workload (97% cache reads,
+ * 2.6% fresh input including cache writes, 0.4% output). Never apply a single-call long-context
+ * surcharge to the sum of many calls. Older rows lack a model, so use the Gemini session default.
+ */
+function agyCostOf(turn: AntigravityTurn): number {
+  const model = agyListModel(turn.am);
+  const price = priceIn(priceList(), model.startsWith('gemini-') ? `google/${model}` : model);
+  if (!price) return 0;
+  return turn.antigravityTokens * (0.97 * price.cr + 0.026 * price.i + 0.004 * price.o) / 1e6;
 }
 
 function queueRow(key: string | symbol, row: LedgerRow): void {
@@ -710,13 +746,20 @@ type UsageLocation = { t: number; p?: string; task?: string; s?: string; k?: Usa
 
 /** Each person's tokens, per day and in the period: the same in both breakdowns (tokens are not dollars). */
 type TokenTally = { perDay: Map<string, Record<string, number>>; perPerson: Map<string, number> };
+// Reuse the report's UTC dates across calls, token counts and fee allocations.
+function reportDays(days: string[]) {
+  const first = Date.parse(days[0]);
+  return (at: number) => days[Math.floor((at - first) / 86_400_000)];
+}
+
 function tokenTally(days: string[]) {
+  const date = reportDays(days);
   const t: TokenTally = { perDay: new Map(days.map((day) => [day, {} as Record<string, number>])), perPerson: new Map() };
   return {
     t,
     add(at: number, who: string, n: number) {
       if (!n) return;
-      const day = t.perDay.get(dayOf(at));
+      const day = t.perDay.get(date(at));
       if (!day) return;
       day[who] = (day[who] ?? 0) + n;
       t.perPerson.set(who, (t.perPerson.get(who) ?? 0) + n);
@@ -726,6 +769,7 @@ function tokenTally(days: string[]) {
 
 /** Collect the same dollars in each breakdown. The task table shows the top 30 plus any unassigned subscription cost. */
 function breakdown(days: string[], o: CostSplitOptions, tokens: TokenTally) {
+  const date = reportDays(days);
   const daily = new Map(days.map((day) => [day, {} as Record<string, number>]));
   const dailyPeople = new Map(days.map((day) => [day, {} as Record<string, number>]));
   const people = new Map<string, number>();
@@ -735,12 +779,13 @@ function breakdown(days: string[], o: CostSplitOptions, tokens: TokenTally) {
   return {
     add(row: UsageLocation, provider: string, cost: number, unassignedFee = false) {
       if (!cost) return;
-      const day = daily.get(dayOf(row.t));
+      const key = date(row.t);
+      const day = daily.get(key);
       if (!day) return;
       day[provider] = (day[provider] ?? 0) + cost;
       work += cost;
       const who = row.p ?? 'unknown';
-      const dayPeople = dailyPeople.get(dayOf(row.t))!;
+      const dayPeople = dailyPeople.get(key)!;
       dayPeople[who] = (dayPeople[who] ?? 0) + cost;
       people.set(who, (people.get(who) ?? 0) + cost);
       const id = unassignedFee ? unassigned : row.task ?? (row.s ? `s:${row.s}` : `k:${row.k ?? 'task'}`);
@@ -801,10 +846,23 @@ export function costSplit(rows: UsageRow[], fees: FeeLike[], o: CostSplitOptions
   };
   const groupOf = (kind: string, owner?: string) => JSON.stringify([kind, owner ?? null]);
   const billedAccount = new Set(fees.map((fee) => fee.id));
+  // Resolve aliases once per model. The long-context tier still depends on each call.
+  const prices = new Map<string, ModelPrice | null>();
+  const listPrices = priceList();
+  function valueOfCall(row: UsageRow) {
+    let model = prices.get(row.m);
+    if (model === undefined) {
+      model = priceIn(listPrices, row.m);
+      prices.set(row.m, model);
+    }
+    if (!model) return 0;
+    const c = costPartsAt(row, priceFor(model, row.i + row.cr + row.cw));
+    return c.input + c.output + c.cacheRead + c.cacheWrite;
+  }
   for (const row of rows) {
     const kind = providerOfRow(row);
     const local = LOCAL_KINDS.has(kind);
-    const cost = local ? 0 : costOf(row);
+    const cost = local ? 0 : valueOfCall(row);
     const p = getP(kind);
     p.calls++;
     p.value += cost;
@@ -822,8 +880,14 @@ export function costSplit(rows: UsageRow[], fees: FeeLike[], o: CostSplitOptions
     }
   }
   for (const row of o.antigravity ?? []) {
-    getP('antigravity').planRows++;
+    const cost = agyCostOf(row);
+    const p = getP('antigravity');
+    p.planRows++;
+    p.calls++;
+    p.value += cost;
+    list.add(row, 'antigravity', cost);
     tally.add(row.t, row.p ?? 'unknown', row.antigravityTokens);
+    // Keep actual plan fees allocated by measured tokens, independent of list-price estimates.
     addUsage(groupOf('antigravity', row.p), { row, value: 0, tokens: row.antigravityTokens });
   }
   for (const fee of fees) {

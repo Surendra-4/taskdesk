@@ -18,10 +18,10 @@ Keep the code in Ubuntu's own folders (`~/…`), not under `/mnt/c/…`: there, 
 
 ```bash
 sudo apt update
-sudo apt install -y git jq build-essential
+sudo apt install -y git jq build-essential sqlite3 unzip
 ```
 
-`build-essential` is needed because `pnpm install` builds `node-pty` from source (it has no ready-made build for Linux). One of the tests needs `jq`.
+`build-essential` is needed because `pnpm install` builds `node-pty` from source (it has no ready-made build for Linux). One of the tests needs `jq`, the backup test needs `sqlite3`, and the Chrome extension build test needs `unzip`.
 
 Install nvm as [its README](https://github.com/nvm-sh/nvm#installing-and-updating) says, then close and open the terminal again.
 

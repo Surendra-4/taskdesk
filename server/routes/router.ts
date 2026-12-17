@@ -36,8 +36,8 @@ const socketConns = new WeakSet<net.Socket>();
 export const markSocketConn = (conn: net.Socket) => void socketConns.add(conn);
 export const viaSocket = (req: http.IncomingMessage) => socketConns.has(req.socket);
 
-/** The host name a request was sent to, without the port. On the unix socket the proxy in front (tailscale serve)
- * sends Host: localhost and the real name in X-Forwarded-Host, so that one counts there (missing = no host). */
+/** The host name a request was sent to, without the port. On the unix socket the proxy in front (the Taskdesk network
+ * node's serve) sends Host: localhost and the real name in X-Forwarded-Host, so that one counts there (missing = no host). */
 export function requestHost(req: http.IncomingMessage): string {
   const raw = viaSocket(req) ? req.headers['x-forwarded-host'] : req.headers.host;
   if (typeof raw !== 'string' || raw.includes(',')) return '';
@@ -92,8 +92,8 @@ export function json(res: http.ServerResponse, status: number, body: unknown): t
 
 const gzip = promisify(zlib.gzip);
 
-/** Like `json`, but gzips a large body when the client accepts it. A long chat is several MB of JSON; over Tailscale
- *  from a server that is the wait before a task opens (about 10x smaller with gzip). */
+/** Like `json`, but gzips a large body when the client accepts it. A long chat is several MB of JSON; over the
+ *  Taskdesk network from a server that is the wait before a task opens (about 10x smaller with gzip). */
 export async function jsonGz(req: http.IncomingMessage, res: http.ServerResponse, status: number, body: unknown): Promise<true> {
   const text = toWire(body);
   if (text.length < 16 * 1024 || !/\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))) {

@@ -89,17 +89,32 @@ export function Notice({ tone = "neutral", inline = false, action, onClose, clos
 
 /** A status dot: `tone` says the state (ok, wait, bad, info, warn, prio, muted, accent), `pulse` that it runs right
  *  now. With `label` screen readers read it (and `tip` shows on hover); without, it is decoration next to words. */
-export function Dot({ tone = "muted", size = "md", pulse = false, label, tip, className }: { tone?: DotTone; size?: "sm" | "md"; pulse?: boolean; label?: string; tip?: string; className?: string }) {
-  return <span className={dotClass(tone, size, pulse, className)} {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })} data-tip={tip} />;
+export function Dot({ tone = "muted", size = "md", pulse = false, label, tip, color, className }: { color?: string; tone?: DotTone; size?: "sm" | "md"; pulse?: boolean; label?: string; tip?: string; className?: string }) {
+  return <span className={dotClass(tone, size, pulse, className)} style={color ? { background: color } : undefined} {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })} data-tip={tip} />;
 }
 
-/** A small number next to a label: a filter's, a sidebar row's, a header's. `tone` strong (the ink fill) for what needs
- *  the person, else neutral grey. Never red inside the app. With `label` screen readers read it ("3 need you"). */
-export function Count({ n, tone = "neutral", label, tip, className, children }: { n?: number | string; tone?: CountTone; label?: string; tip?: string; className?: string; children?: ReactNode }) {
+/** Counts and numbered steps share the same digit box. A completed step can show a check in its place. */
+export function Count({ n, tone = "neutral", size = "md", label, tip, title, className, children, ...rest }: HTMLAttributes<HTMLSpanElement> & {
+  n?: number | string; tone?: CountTone; size?: "compact" | "md" | "step"; label?: string; tip?: string;
+  className?: string; children?: ReactNode;
+}) {
+  const value = children ?? n;
+  const text = typeof value === "number" || typeof value === "string";
   return (
-    <span className={countClass(tone, className)} aria-label={label} role={label ? "img" : undefined} data-tip={tip}>
-      {children ?? n}
+    <span {...rest} title={title} className={countClass(tone, cn(size !== "md" && `count-${size}`, className))} aria-label={label} role={label ? "img" : undefined} data-tip={tip} data-digit={text && /^\d$/.test(String(value)) ? value : undefined}>
+      {text ? <span className="count-value">{value}</span> : value}
     </span>
+  );
+}
+
+/** The same current, pending and completed markers in every wizard. */
+export function StepNumber({ n, current, done, label, className, ...aria }: {
+  n: number; current?: boolean; done?: boolean; label?: string; className?: string; "aria-hidden"?: boolean;
+}) {
+  return (
+    <Count size="step" tone={current ? "strong" : "neutral"} label={label} className={cn(done && "count-done", className)} {...aria}>
+      {done ? <I.check /> : n}
+    </Count>
   );
 }
 
@@ -179,7 +194,7 @@ export function Segmented<T extends string>({ value, onChange, options, label, t
           A label with an icon stays as it is, so the item's icon size and gap still apply. */}
       {typeof o.label === "string" ? <span className="min-w-0 truncate">{o.label}</span> : o.label}
       {o.kbd !== undefined && <Kbd hint>{o.kbd}</Kbd>}
-      {o.count !== undefined && <span className="seg-n shrink-0">{o.count}</span>}
+      {o.count !== undefined && <Count n={o.count} />}
     </>
   );
   const pointer = (o: SegOption<T>) => ({

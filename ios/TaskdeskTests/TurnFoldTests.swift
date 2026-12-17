@@ -76,4 +76,30 @@ final class TurnFoldTests: XCTestCase {
         XCTAssertEqual(TurnFold.rows(rows, mode: .hide, live: true, liveSince: nil).map(\.id), ["u1", "a1", "a2"], "running: the texts as they come")
         XCTAssertEqual(TurnFold.rows(rows, mode: .all, live: false, liveSince: nil), rows)
     }
+
+    func testFileOverlapGrouping() {
+        let u1 = ChatEvent(id: "u1", at: 1000, kind: "user", text: "Edit", by: "person")
+        let t1 = ChatEvent(id: "t1", at: 2000, kind: "tool", text: "Edit")
+        let o1 = ChatEvent(id: "o1", at: 3000, kind: "activity", text: "Changes the same files (a.ts) as", act: "overlap")
+        let a1 = ChatEvent(id: "a1", at: 4000, kind: "assistant", text: "Done.")
+        let o2 = ChatEvent(id: "o2", at: 5000, kind: "activity", text: "Changes the same files (b.ts) as", act: "overlap")
+        let rows: [ChatRow] = [.event(u1), .tools([t1]), .event(o1), .event(a1), .event(o2)]
+
+        let all = TurnFold.rows(rows, mode: .all, live: false, liveSince: nil)
+        let allGroups = all.compactMap { row -> [String]? in
+            if case let .fileOverlaps(alerts) = row { return alerts.map(\.id) }
+            return nil
+        }
+        XCTAssertEqual(allGroups, [["o1", "o2"]])
+
+        let folded = TurnFold.rows(rows, mode: .fold, live: false, liveSince: nil)
+        guard case let .turn(_, inner, _, _, _) = folded.first(where: { if case .turn = $0 { return true }; return false }) else {
+            return XCTFail("expected Worked fold")
+        }
+        let innerGroups = TurnFold.groupFileOverlaps(inner).compactMap { row -> [String]? in
+            if case let .fileOverlaps(alerts) = row { return alerts.map(\.id) }
+            return nil
+        }
+        XCTAssertEqual(innerGroups, [["o1", "o2"]])
+    }
 }

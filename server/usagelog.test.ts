@@ -51,7 +51,8 @@ test('Antigravity prompt totals keep the owner and stay out of per-call usage', 
   const from = Date.now() - 60_000;
   u.observeAntigravityTurn('bob', 120);
   u.observeAntigravityTurn('bob', 120);
-  u.observeAntigravityTurn('alice', 23);
+  u.observeAntigravityTurn('alice', 23, 'chat', 'gemini-4-carbon-high');
+  assert.ok(u.loadLedgerRows(from).some((r) => 'antigravityTokens' in r && r.am === 'gemini-4-carbon-high'));
   for (const invalid of [undefined, '120', -1, 0, 1.5, Infinity]) u.observeAntigravityTurn('bob', invalid);
 
   const readTurns = () => u.loadLedgerRows(from)
@@ -339,4 +340,48 @@ test('actual cost allocates recorded subscription fees by account or owner and k
   const total = (rows: { cost: number }[]) => rows.reduce((sum, { cost }) => sum + cost, 0);
   assert.equal(total(costs.providers), total(costs.actual.perDay));
   assert.equal(total(costs.actual.perPerson), total(costs.actual.perTask));
+});
+
+test('Antigravity list prices include historical turns and leave actual fees token-weighted', async () => {
+  const { setPriceList, parseOpenRouter } = await import('./prices.ts');
+  setPriceList(parseOpenRouter({ data: [
+    { id: 'google/gemini-4-neon', pricing: { prompt: '0.000003', completion: '0.000015', input_cache_read: '0.00000015' } },
+    { id: 'google/gemini-4-carbon', pricing: { prompt: '0.000004', completion: '0.000020', input_cache_read: '0.0000002' } },
+  ] }, 5));
+  try {
+    assert.equal(u.agyListModel('gemini-4-neon-high'), 'gemini-4-neon');
+    assert.equal(u.agyListModel('gemini-pro-orchestrator'), 'gemini-4-carbon');
+    assert.equal(u.agyListModel('gemini-pro-orchestrator-argon'), 'gemini-4-argon');
+    const t = Date.parse('2026-12-01T10:00:00Z');
+    const antigravity = [
+      { t, p: 'alice', task: 'x', antigravityTokens: 1e6 },
+      { t, p: 'alice', task: 'y', antigravityTokens: 1e6, am: 'gemini-4-carbon-low' },
+    ];
+    const s = u.costSplit([], [{ vendor: 'google', owner: 'alice', inPeriod: 10 }], { from: t - 1000, to: t + 1000, antigravity });
+    const expected = 0.2835 + 0.378;
+    for (const value of [s.work, s.providers[0].value, s.perDay.at(-1)!.byProvider.antigravity, s.perPerson[0].cost]) {
+      assert.ok(Math.abs(value - expected) < 1e-9, String(value));
+    }
+    assert.equal(s.providers[0].perUse, 0);
+    assert.equal(s.actual.work, 10);
+    assert.deepEqual(s.actual.perTask.map((x) => x.cost), [5, 5]);
+  } finally {
+    setPriceList(null);
+  }
+});
+
+test('list price uses each call’s context tier across midnight and reloads changed rates', async () => {
+  const { setPriceList, parseOpenRouter } = await import('./prices.ts');
+  const from = Date.parse('2026-12-01T23:59:59Z');
+  const to = from + 1000;
+  const row = { t: from, k: 'task' as const, m: 'vendor/model', i: 500_000, o: 0, cr: 0, cw: 0 };
+  const split = () => u.costSplit([row, { ...row, t: to, i: 1e6 }], [], { from, to });
+  try {
+    setPriceList(parseOpenRouter({ data: [{ id: row.m, pricing: { prompt: '0.000002', overrides: [{ min_prompt_tokens: 1e6, prompt: '0.000004' }] } }] }));
+    assert.deepEqual(split().perDay.map((d) => d.cost), [1, 4]);
+    setPriceList(parseOpenRouter({ data: [{ id: row.m, pricing: { prompt: '0.000006' } }] }));
+    assert.deepEqual(split().actual.perDay.map((d) => d.cost), [3, 6]);
+  } finally {
+    setPriceList(null);
+  }
 });

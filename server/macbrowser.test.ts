@@ -63,15 +63,15 @@ test('never the person’s own Chrome profile folder', () => {
 });
 
 test('settings: an https server address and a plain ssh target only', () => {
-  assert.equal(mb.serverUrl('myserver.tailxxxx.ts.net'), 'https://myserver.tailxxxx.ts.net');
-  assert.equal(mb.serverUrl('https://myserver.tailxxxx.ts.net/some/path'), 'https://myserver.tailxxxx.ts.net');
-  assert.equal(mb.serverUrl('http://myserver.tailxxxx.ts.net'), null);
+  assert.equal(mb.serverUrl('td.example.com'), 'https://td.example.com');
+  assert.equal(mb.serverUrl('https://td.example.com/some/path'), 'https://td.example.com');
+  assert.equal(mb.serverUrl('http://td.example.com'), null);
   assert.equal(mb.sshTarget('taskdesk@myserver'), 'taskdesk@myserver');
   assert.equal(mb.sshTarget('myserver'), 'myserver');
   assert.equal(mb.sshTarget('-oProxyCommand=evil'), null);
   assert.equal(mb.sshTarget('a@b; rm -rf /'), null);
   assert.throws(() => mb.saveConf({ server: 'http://x.example' }), /https/);
-  assert.equal(mb.saveConf({ server: 'myserver.tailxxxx.ts.net', ssh: 'taskdesk@myserver' }).server, 'https://myserver.tailxxxx.ts.net');
+  assert.equal(mb.saveConf({ server: 'td.example.com', ssh: 'taskdesk@myserver' }).server, 'https://td.example.com');
 });
 
 test('the tunnel: a reverse forward to a Unix socket, to 127.0.0.1 on the Mac, that fails when the forward fails', () => {
@@ -133,7 +133,7 @@ test('send login to server: the Taskdesk Chrome’s cookies for one site arrive 
   try {
     const r = await mb.sendToServer('https://app.td-test.example/home', 'default', fakeFetch);
     assert.equal(r.cookies, 1);
-    assert.equal(sentTo, 'https://myserver.tailxxxx.ts.net/api/browser/default/import');
+    assert.equal(sentTo, 'https://td.example.com/api/browser/default/import');
     assert.ok(!sentBody.includes('must-stay'), 'another site’s cookie left the Mac');
     const c = await mux.caller();
     const { cookies } = await c.cdp.call<{ cookies: { name: string; value: string }[] }>('Storage.getCookies');
@@ -170,7 +170,7 @@ test('Send login goes to the server set here, else the one the desktop app shows
   const secret = (s: string): Record<string, string> => (s === 'http://127.0.0.1:31000' ? { 'X-Taskdesk-Net': 'ab'.repeat(16) } : {});
   assert.deepEqual(mb.sendTarget(conf, 'http://127.0.0.1:31000', secret), { server: 'http://127.0.0.1:31000', headers: { 'X-Taskdesk-Net': 'ab'.repeat(16) } });
   assert.deepEqual(mb.sendTarget(conf, 'https://td.example.com', secret), { server: 'https://td.example.com', headers: {} });
-  assert.deepEqual(mb.sendTarget({ ...conf, server: 'https://myserver.tailxxxx.ts.net' }, 'http://127.0.0.1:31000', secret), { server: 'https://myserver.tailxxxx.ts.net', headers: {} }, 'the address set here wins');
+  assert.deepEqual(mb.sendTarget({ ...conf, server: 'https://td.example.com' }, 'http://127.0.0.1:31000', secret), { server: 'https://td.example.com', headers: {} }, 'the address set here wins');
   assert.equal(mb.sendTarget(conf, null, secret), null);
   await assert.rejects(mb.sendToServer('td-test.example', 'default', fetch, null), /Connect the desktop app/);
   assert.equal(mb.serverUrl('https://td.example.com/x'), 'https://td.example.com');

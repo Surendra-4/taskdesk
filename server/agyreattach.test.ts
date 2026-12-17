@@ -32,7 +32,7 @@ let pending;
 const out = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line);
-  if (m.method === 'initialize') out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1 } });
+  if (m.method === 'initialize') out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, ...(fs.existsSync(L + '/steers') ? { agentInfo: { version: '1.5.0' } } : {}) } });
   else if (m.method === 'session/new') out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 'judge-1' } });
   else if (m.method === 'session/resume') out({ jsonrpc: '2.0', id: m.id, result: { sessionId: m.params.sessionId } });
   else if (m.method === 'session/cancel' && pending) {
@@ -46,6 +46,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } });
       return;
     }
+    if (pending) process.exit(137);
     fs.appendFileSync(L + '/prompts', JSON.stringify({ sessionId: m.params.sessionId, text }) + '\\n');
     if (m.params.sessionId === 'agy-busy' && text.includes('long-running step')) {
       pending = m.id;
@@ -108,63 +109,72 @@ process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
 import { until } from './testuntil.ts';
 
+const newTask = () => store.createTask({ prompt: 'fix it', cwd: work, model: '', provider: 'antigravity', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
+const agyRelay = (unit: string, sessionId: string, pending: string[], run: Record<string, unknown>) =>
+  ({
+    unit,
+    offset: 1234,
+    pending,
+    at: Date.now(),
+    run: { mode: 'continue', fresh: false, scheduled: false, person: 'sam', tools: [], outcome: { ask: null, done: null, lastText: '', error: null, aborted: false, limit: null }, ...run },
+    engine: { kind: 'antigravity', sessionId, promptId: 4, nextId: 5, text: '', servers: ['taskdesk'] },
+  }) as never;
+const prompts = () =>
+  fs.existsSync(path.join(log, 'prompts'))
+    ? fs.readFileSync(path.join(log, 'prompts'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { sessionId: string; text: string })
+    : [];
+const resumed = (id: string) => !store.getTask(id)?.busy && store.getEvents(id).some((e) => e.kind === 'assistant' && e.text.includes('Continued cleanly after restart.'));
+
 test('recover: Antigravity reattach with exit 75 (session gone) falls back to resumeAfterRestart without error', async () => {
-  const t = store.createTask({
-    prompt: 'fix it',
-    cwd: work,
-    model: '',
-    provider: 'antigravity',
-    owner: 'sam',
-    createdBy: { kind: 'person', person: 'sam' },
-  });
+  const t = newTask();
   const unit = unitForTask(t.id);
   store.updateTask(t.id, {
     busy: true,
     status: 'working',
     sessionId: 'agy-sess-1',
     sessionProvider: 'antigravity',
-    relay: {
-      unit,
-      offset: 1234,
-      // Include a pending replayed JSON-RPC request to ensure replay does not falsely set run.lastMsgAt.
-      pending: ['{"jsonrpc":"2.0","id":9,"method":"session/request_permission","params":{"options":[]}}'],
-      at: Date.now(),
-      run: {
-        mode: 'continue',
-        fresh: false,
-        scheduled: false,
-        person: 'sam',
-        tools: [],
-        outcome: { ask: null, done: null, lastText: '', error: null, aborted: false, limit: null },
-      },
-      engine: {
-        kind: 'antigravity',
-        sessionId: 'agy-sess-1',
-        promptId: 4,
-        nextId: 5,
-        text: '',
-        servers: ['taskdesk'],
-      },
-    } as never,
+    // Include a pending replayed JSON-RPC request to ensure replay does not falsely set run.lastMsgAt.
+    relay: agyRelay(unit, 'agy-sess-1', ['{"jsonrpc":"2.0","id":9,"method":"session/request_permission","params":{"options":[]}}'], {}),
   });
 
   recover();
 
-  await until('resumed Antigravity prompt ran', () => fs.existsSync(path.join(log, 'prompts')));
-  await until('resumed turn finished', () => {
-    const task = store.getTask(t.id);
-    const evs = store.getEvents(t.id);
-    return !task?.busy && evs.some((e) => e.kind === 'assistant' && e.text.includes('Continued cleanly after restart.'));
-  });
+  await until('resumed Antigravity prompt ran', () => prompts().some((p) => p.sessionId === 'agy-sess-1'));
+  await until('resumed turn finished', () => resumed(t.id));
 
   const evs = store.getEvents(t.id);
   const errors = evs.filter((e) => e.kind === 'error');
   assert.deepEqual(errors, [], 'no exit-75 error should be shown in chat');
 
-  const prompts = fs.readFileSync(path.join(log, 'prompts'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { sessionId: string; text: string });
-  assert.equal(prompts.length, 1);
-  assert.equal(prompts[0].sessionId, 'agy-sess-1');
-  assert.match(prompts[0].text, /Taskdesk service restarted while you were working/);
+  const got = prompts();
+  assert.equal(got.length, 1);
+  assert.equal(got[0].sessionId, 'agy-sess-1');
+  assert.match(got[0].text, /Taskdesk service restarted while you were working/);
+  const restart = evs.find((e) => e.kind === 'user' && e.by === 'system' && /service restarted while you were working/.test(e.text));
+  assert.ok(restart && restart.kind === 'user' && restart.resume === true, 'the restart continuation is marked as a resume');
+});
+
+test('recover: a message left in a detached snapshot reaches the resumed prompt and loses Queued', async () => {
+  const t = newTask();
+  const queued = store.addEvent(t.id, { kind: 'user', text: 'early queued message', by: 'person', mode: 'continue', queued: true });
+  const unit = unitForTask(t.id);
+  store.updateTask(t.id, {
+    busy: true,
+    status: 'working',
+    sessionId: 'agy-sess-2',
+    sessionProvider: 'antigravity',
+    relay: agyRelay(unit, 'agy-sess-2', [], { firstUuid: null, unread: [['u-early', { text: 'early queued message', evIds: [queued.id] }]] }),
+  });
+
+  recover();
+
+  await until('resumed Antigravity prompt ran', () => prompts().some((p) => p.sessionId === 'agy-sess-2'));
+  await until('resumed turn finished', () => resumed(t.id));
+
+  const prompt = prompts().find((p) => p.sessionId === 'agy-sess-2')!;
+  assert.match(prompt.text, /early queued message/);
+  const row = store.getEvents(t.id).find((e) => e.id === queued.id) as { queued?: boolean };
+  assert.equal(row.queued, false, 'the resumed message is not left stuck as Queued');
 });
 
 test('Antigravity Send now cancels the running step and delivers through the selected reply once', { timeout: 30_000 }, async () => {
@@ -187,4 +197,19 @@ test('Antigravity Send now cancels the running step and delivers through the sel
   } finally {
     stop(id);
   }
+});
+
+test('a message Antigravity took but had not read when its process died stays Queued for the next turn', async () => {
+  // Given: an Antigravity that takes messages while it works, in a long step.
+  const { send } = await import('./runner.ts');
+  fs.writeFileSync(path.join(log, 'steers'), '');
+  const { id } = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'antigravity', owner: 'sam' });
+  store.updateTask(id, { sessionId: 'agy-busy', sessionProvider: 'antigravity' });
+  const turn = send(id, 'long-running step', 'continue');
+  await until('Antigravity is working', () => store.getTask(id)?.liveMessages);
+  // When: it gets one more message and is killed before it reads it.
+  await send(id, 'also mail Bob', 'continue', 'person', undefined, { person: 'sam' });
+  await turn;
+  // Then
+  assert.deepEqual(store.getTask(id)?.unread?.map((m) => m.text), ['long-running step', 'also mail Bob']);
 });

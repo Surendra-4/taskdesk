@@ -101,8 +101,11 @@ export const memoryModeOf = (v: unknown): MemoryMode => (v === 'native' || v ===
 /** fullContext: the person's tasks keep Claude's whole 1M context window (compact only near it) instead of compacting
  *  at 400k (Settings › AI providers › Advanced). A task's own window (⇧K, Task.contextWindow) wins. */
 /** language: the web and desktop UI language (web/i18n.ts). Each person's own; default English. */
-export type Language = 'en' | 'de';
-export const languageOf = (v: unknown): Language => (v === 'de' ? 'de' : 'en');
+export type Language = 'en' | 'de' | 'es' | 'fr';
+export const languageOf = (v: unknown): Language => (v === 'de' || v === 'es' || v === 'fr' ? v : 'en');
+/** The language's name in English, as agents are told to write in it (prompts.ts, setupPrompt.ts, runner.ts). */
+export const LANGUAGE_NAMES: Record<Language, string> = { en: 'English', de: 'German', es: 'Spanish', fr: 'French' };
+export const languageName = (l: Language | undefined): string => LANGUAGE_NAMES[l ?? 'en'];
 
 /** features: the side products the person turned on or off by hand (web/features.ts); a missing one is automatic.
  *  gitSeen: a task of the person ran in a git folder once, which turns Developer on by itself (`noteGitFolder`). */
@@ -114,7 +117,10 @@ export type Favorite = { provider: string; model: string };
 export function keybindingsOf(v: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
-  for (const [id, keys] of Object.entries(v as Record<string, unknown>).slice(0, 400)) {
+  for (const [saved, keys] of Object.entries(v as Record<string, unknown>).slice(0, 400)) {
+    // Preview became Local browser (#3658): a key saved under the old id moves along. Goes after 2027-06-30.
+    const id = saved.replace(/^task\.preview(?=$|-)/, 'task.local-browser');
+    if (id !== saved && Object.hasOwn(v, id)) continue;
     if (/^[a-z][a-z0-9-]*\.[a-z0-9-]+$/.test(id) && id.length <= 60 && typeof keys === 'string' && keys.length <= 40) out[id] = keys;
   }
   return out;

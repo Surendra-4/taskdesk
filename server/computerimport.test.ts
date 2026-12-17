@@ -77,7 +77,7 @@ const mc = await import('./macchannel.ts');
 const { callApi } = await import('./tools.ts');
 const computer = createRequire(import.meta.url)('../electron/computeragent.cjs');
 const sock = path.join(dir, 'serve.sock');
-mc.setWhois(async (ip) => (ip === '100.64.0.212' ? { node: { id: 'nLinux', name: 'anns-linux' }, os: 'linux', login: 'ann@example.com' } : null));
+mc.setWhois(async (ip) => (ip === '100.64.0.212' ? { node: { id: 'nLinux', name: 'anns-linux' }, os: 'linux', login: 'ann@taskdesk.invalid' } : null));
 mc.setSelfNode(async () => 'nBox');
 const { markSocketConn } = await import('./routes/router.ts');
 const server = http.createServer((_q, r) => r.end());

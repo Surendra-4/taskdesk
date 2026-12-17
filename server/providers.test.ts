@@ -149,6 +149,14 @@ test('keyHelperCommand: the kit reads the key from the vaults on every platform,
   assert.throws(() => keyHelperCommand({ ...base, key: 'bad; rm -rf /', platform: 'linux', node: 'n', kit: 'k' }));
 });
 
+test("keyCommand: a Windows terminal runs the kit through node (cmd.exe has no single quotes)", { skip: process.platform !== 'win32' ? 'the double-quoted line is cmd.exe’s' : false }, async () => {
+  const { keyCommand } = await import('./providers.ts');
+  const cmd = keyCommand('OPENROUTER_API_KEY');
+  assert.ok(cmd.startsWith(`"${process.execPath}" "`), cmd);
+  assert.match(cmd, /bin[\\/]taskdesk" secret set OPENROUTER_API_KEY$/);
+  assert.doesNotMatch(cmd, /'/);
+});
+
 test('accountOf: every Codex or Antigravity provider but the first is an account of its own', () => {
   assert.equal(accountOf({ id: 'codex', kind: 'codex' }), undefined);
   assert.equal(accountOf({ id: 'codex-2', kind: 'codex' }), 'codex-2');

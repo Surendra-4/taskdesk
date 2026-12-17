@@ -20,6 +20,17 @@ test('dayRange: midnight to midnight in the zone, 23 and 25 hours on the summer-
   assert.deepEqual(dayRange('2026-12-11', 'UTC'), [Date.UTC(2026, 11, 11), Date.UTC(2026, 11, 12)]);
 });
 
+test('dayRange: where the clocks jump at midnight the day starts at the jump (Chile, Cuba, the Azores)', () => {
+  // On 2026-09-06 Chile goes from 00:00 to 01:00: that day has no midnight and is 23 hours long, the day before 24.
+  const [a, b] = dayRange('2026-09-05', 'America/Santiago');
+  const [c, d] = dayRange('2026-09-06', 'America/Santiago');
+  assert.equal(b, c);
+  assert.equal(b - a, 24 * H);
+  assert.equal(d - c, 23 * H);
+  assert.equal(dayOf(c, 'America/Santiago'), '2026-09-06');
+  assert.equal(dayOf(c - 60_000, 'America/Santiago'), '2026-09-05');
+});
+
 test('dayOf, shiftDay, parseDay, zoneOf', () => {
   // 23:30 UTC on the 10th is already the 11th in Berlin.
   assert.equal(dayOf(Date.UTC(2026, 11, 10, 23, 30), 'Europe/Berlin'), '2026-12-11');
@@ -63,6 +74,13 @@ test('joinLink: Meet, a conference add-on, then a Zoom, Teams or Webex link in t
   assert.equal(joinKind('https://example.com'), null);
 });
 
+test('joinLink: a link in the description that ends a sentence opens without the full stop or comma after it', () => {
+  // The kit passes the description's links on as they stand in the text (kit/lib/inboxsync.mjs urlsOf).
+  assert.deepEqual(joinLink({ urls: ['https://meet.google.com/abc-defg-hij,'] }), { url: 'https://meet.google.com/abc-defg-hij', kind: 'meet' });
+  assert.deepEqual(joinLink({ urls: ['https://us02web.zoom.us/j/123456789.'] }), { url: 'https://us02web.zoom.us/j/123456789', kind: 'zoom' });
+  assert.deepEqual(joinLink({ urls: ['https://example.com/agenda.', 'https://teams.microsoft.com/meet/9876?p=abc;'] }), { url: 'https://teams.microsoft.com/meet/9876?p=abc', kind: 'teams' });
+});
+
 test('toEvent: timed and all-day events, cancelled left out, a location that is only the link dropped', () => {
   const tz = 'Europe/Berlin';
   const t = toEvent({ id: 'e1', summary: 'Standup', start: { dateTime: '2026-12-11T09:00:00+01:00' }, end: { dateTime: '2026-12-11T09:15:00+01:00' }, location: 'https://meet.google.com/abc-defg-hij', hangoutLink: 'https://meet.google.com/abc-defg-hij', htmlLink: 'https://www.google.com/calendar/event?eid=x', self: 'tentative' }, 's1', 'me@example.com', tz)!;
@@ -96,6 +114,19 @@ test('mergeAgenda: the day only, all-day first, then by start; the same meeting 
   assert.equal(onDay(ev('x', at(23), at(26)), dayRange('2026-12-12', 'UTC')), true);
   assert.equal(onDay(ev('y', day[1], day[1]), day), false);
   assert.equal(onDay(ev('z', day[0], day[0]), day), true);
+});
+
+test('mergeAgenda keeps separate events with the same title and time in one account', () => {
+  const day = dayRange('2026-12-11', 'UTC');
+  const start = day[0] + 9 * H;
+  const end = start + H;
+  const a = ev('s:a', start, end, { title: 'Workshop' });
+  const b = ev('s:b', start, end, { title: 'Workshop' });
+  const mirror = ev('h:a', start, end, { title: 'Workshop', source: 'h', account: 'b' });
+
+  assert.deepEqual(mergeAgenda([[a, b]], day).map((e) => e.id), ['s:a', 's:b']);
+  assert.deepEqual(mergeAgenda([[a, b], [mirror]], day).map((e) => e.id), ['s:a', 's:b']);
+  assert.equal(mergeAgenda([[mirror], [a, b]], day).length, 2);
 });
 
 test('nowIndex: the line above the first timed event that has not ended; -1 on another day', () => {

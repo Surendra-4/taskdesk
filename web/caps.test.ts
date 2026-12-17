@@ -38,7 +38,7 @@ test('a Mac linked to a server shows its Taskdesk Chrome', () => {
   assert.equal(has('browser', make({ serverLinked: false })), false);
 });
 
-test('a mesh-only server (no Tailscale listener) still offers Phone app and ⇧I', () => {
+test('a server of the Taskdesk network (its phone listener not up yet) still offers Phone app and ⇧I', () => {
   const c = make({ ...serverCaps({ mobile: false, mesh: true }), server: true });
   assert.equal(has('iphone', c), true);
   assert.equal(has('memory', c), true);

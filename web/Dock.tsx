@@ -5,7 +5,7 @@ import { api, type ChatEvent, type Command, type RemindFrom, type Task } from ".
 import { ArtifactCards, artifactsIn } from "./Artifact.tsx";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { AskField, QuestionThread, questionsFor } from "./CardQA.tsx";
-import { Badge, Button, Chip, IconButton, Kbd } from "./ui.tsx";
+import { Dot, Badge, Button, Chip, IconButton, Kbd } from "./ui.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Label } from "./components/ui/label.tsx";
@@ -122,7 +122,7 @@ export function FoldedOpenCard({ card, onOpen }: { card: AskEv | DoneEv; onOpen:
     <section className="dock" aria-label={card.kind === "done" ? tr("Done") : tr("Needs you")}>
       {/* design-lint: allow a whole card line that opens, like the folded past cards, not a Button */}
       <button type="button" className="dock-folded" onClick={onOpen} data-tip={tr("Show the whole card · 1")} aria-expanded={false}>
-        <span className="dock-folded-dot" aria-hidden="true" />
+        <Dot tone="accent" />
         <span className="dock-folded-text">{foldLineText(card, tr)}</span>
         <span className="dock-folded-open">
           {tr("Show card")} <I.chevron />
@@ -709,12 +709,12 @@ function DockProposal({ p, ask }: { p: DockProps; ask: AskEv }) {
   // An approved Mac command waits or runs: its buttons are done.
   const opts = ask.proposal?.kind === "mac" && ask.mac?.[0] ? [] : ask.options;
   const { sending, run } = useSending();
-  // "Set up a home IP" on a hard-site or blocked-site card (server/hardsites.ts, siteblock.ts) also opens Settings ›
-  // Agent browser › Home IP.
+  // "Set up a residential IP" on a hard-site or blocked-site card (server/hardsites.ts, siteblock.ts) also opens
+  // Settings › Agent browser › Residential IP.
   const pick = (o: (typeof opts)[number]) =>
     run(o.reply || o.label, async () => {
       await p.onProposal(o.reply || o.label, ask.id);
-      if (/^(risky|hard|block)-setup$/.test(o.reply || "")) location.hash = "#/settings/home-ip";
+      if (/^(risky|hard|block)-setup$/.test(o.reply || "")) location.hash = "#/settings/residential-ip";
     });
   // The card's tickbox (Report to Taskdesk): its key is the one after the last option.
   const [ticked, setTicked] = useState(ask.tick?.on ?? false);

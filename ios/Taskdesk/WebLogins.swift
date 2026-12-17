@@ -386,12 +386,15 @@ struct WebLoginsSections: View {
             }
             if connected.isEmpty && page.key != nil { LabeledContent(tr("None connected"), value: tr("Optional")) }
             ForEach(connected) { v in
-                HStack {
-                    Image(systemName: v.tier == "free" ? "lock.open" : "faceid").foregroundStyle(v.tier == "free" ? Color.secondary : Color.green)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(v.name).font(.subheadline.weight(.medium))
-                        Text("\(v.tier == "free" ? tr("Fills at once") : tr("Needs your approval here"))\(v.items.map { " · " + tr("{n} logins", ["n": $0]) } ?? (page.listTokens?[v.slug] != nil ? " · " + tr("list not read yet") : ""))").font(.caption).foregroundStyle(.secondary) // i18n-ignore
+                // The manager's logo, the vault's name; on the right its logins and its level as icons (web Passwords.tsx).
+                HStack(spacing: 8) {
+                    if let app = PwApps.all.first(where: { $0.id == (v.manager == "bitwarden" ? "bitwarden" : v.manager == "keepassxc" ? "keepassxc" : "1password") }) {
+                        PwAppLogo(app: app, size: 22).tipOnHold(app.name)
                     }
+                    IconColWho(name: v.name, sub: v.items == nil && page.listTokens?[v.slug] != nil ? tr("list not read yet") : nil)
+                    NumCell(n: v.items, symbol: "key", tip: tr("{n} logins", ["n": v.items ?? 0]), width: 40)
+                    IconCell(symbol: v.tier == "free" ? LevelIcon.of("free") : LevelIcon.of("approval"),
+                             tip: v.tier == "free" ? "\(tr("Fills at once")) · \(tr("Free: agents use these logins without asking you"))" : "\(tr("Needs your approval here")) · \(tr("On request: you approve on your phone or computer (fingerprint or face)"))")
                 }
                 // Removed here like on the web, also while a computer is paired (it forgets its token for it too).
                 .swipeActions { Button(tr("Remove"), role: .destructive) { removing = v } }

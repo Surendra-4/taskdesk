@@ -193,6 +193,17 @@ test('tick: AI use never stops a Bot; it wakes up with its budget line', () => {
   assert.equal(store.getEvents(t.id).filter((e) => e.kind === 'ask').length, 0, 'no budget card');
 });
 
+test('tick: an AI usage limit skips a due run without advancing lastRunAt', () => {
+  const t = store.createTask({ prompt: 'p', cwd: dir, model: 'sonnet' });
+  const b = bots.botFrom({ name: 'Limited', job: 'j', aiLimit: { mode: 'subscription', pct: 1 } }, null, t.id);
+  if ('error' in b) throw new Error(b.error);
+  const lastRunAt = Date.now() - 86_400_000;
+  store.updateTask(t.id, { status: 'input', pending: null, bot: b, workflow: { jobs: [{ id: 'j1', cron: '0 9 * * *', prompt: 'x', nextRunAt: Date.now() - 1000, fresh: true, lastRunAt }] } });
+  fs.appendFileSync(path.join(process.env.TASKDESK_DATA!, 'usage', `${new Date().toISOString().slice(0, 10)}.jsonl`), JSON.stringify({ t: Date.now() - 60_000, task: t.id, k: 'workflow', m: 'claude-opus-4-1', i: 1_000_000, o: 100_000, cr: 0, cw: 0 }) + '\n');
+  tick();
+  assert.equal(store.getTask(t.id)!.workflow!.jobs[0].lastRunAt, lastRunAt);
+});
+
 test('botsOn: on by default, off for everyone, or only the people named', () => {
   assert.equal(bots.botsOn('alice', undefined), true);
   assert.equal(bots.botsOn('alice', ''), true);
@@ -351,15 +362,79 @@ test('a dedicated goal wake-up reserves one attempt before dispatch and ordinary
   assert.equal(updated.goal?.remaining,2);
 });
 
-test('automatic Bot faces respect the topic, unused colors and explicit choices', () => {
+test('automatic Bot faces default to onboarding mint while respecting explicit choices', () => {
   const used = ['g:smile::banker', 'g:builder', 'g:inbox:orange'];
   const body = { name: 'Ledger', job: 'Check invoices' };
   const b = bots.botFrom(body, null, 'abcdef12', 1000, used);
   assert.ok(!('error' in b));
-  assert.match(b.face, /^g:smile:(red|green|purple|pink|teal):banker$/);
-  assert.equal(bots.automaticFace('Pull requests', []), 'g:smile:teal:developer');
-  assert.equal(bots.automaticFace('Clinic', []), 'g:smile:red:doctor');
+  assert.equal(b.face, 'g:smile');
+  assert.equal(bots.automaticFace('Pull requests', []), 'g:smile');
+  assert.equal(bots.automaticFace('Clinic', []), 'g:smile');
   const chosen = bots.botFrom({ ...body, face: 'g:inbox:orange' }, null, 'abcdef12', 1000, used);
   assert.ok(!('error' in chosen));
   assert.equal(chosen.face, 'g:inbox:orange');
+});
+
+test('optional AI usage limit (% of subscription or $ actual spend) validates and detects near/over states', () => {
+  const base = bots.botFrom({ name: 'Watch', job: 'Check logs' }, null, 'bot-ai-1', 1000);
+  assert.ok(!('error' in base));
+  assert.equal(base.aiLimit, undefined);
+  const sub = bots.botFrom({ aiLimit: { mode: 'subscription', pct: 25 } }, base, 'bot-ai-1', 1000);
+  assert.ok(!('error' in sub));
+  assert.deepEqual(sub.aiLimit, { mode: 'subscription', pct: 25 });
+  const spend = bots.botFrom({ aiLimit: { mode: 'spend', usd: 15.5 } }, sub, 'bot-ai-1', 1000);
+  assert.ok(!('error' in spend));
+  assert.deepEqual(spend.aiLimit, { mode: 'spend', usd: 15.5 });
+  const cleared = bots.botFrom({ aiLimit: null }, spend, 'bot-ai-1', 1000);
+  assert.ok(!('error' in cleared));
+  assert.equal(cleared.aiLimit, undefined);
+  assert.ok('error' in bots.botFrom({ aiLimit: { mode: 'subscription', pct: 0 } }, base, 'bot-ai-1', 1000));
+  assert.ok('error' in bots.botFrom({ aiLimit: { mode: 'subscription', pct: 101 } }, base, 'bot-ai-1', 1000));
+  assert.ok('error' in bots.botFrom({ aiLimit: { mode: 'spend', usd: 0 } }, base, 'bot-ai-1', 1000));
+  assert.ok('error' in bots.botFrom({ aiLimit: 'extreme' }, base, 'bot-ai-1', 1000));
+
+  // Subscription % attributes the owner's live weekly plan % by the Bot's share of subscription work.
+  const ledger = [
+    { t: 1000, task: 'bot-ai-1', k: 'workflow' as const, m: 'claude-sonnet-4-6', i: 1_000_000, o: 200_000, cr: 0, cw: 0 },
+    { t: 1100, task: 'other-chat', k: 'task' as const, m: 'claude-sonnet-4-6', i: 1_000_000, o: 200_000, cr: 0, cw: 0 },
+    { t: 1200, task: 'bot-ai-1', k: 'workflow' as const, v: 'anthropic', m: 'claude-sonnet-4-6', i: 1_000_000, o: 200_000, cr: 0, cw: 0 },
+  ];
+  const subPct = bots.subscriptionPctOf(new Set(['bot-ai-1']), ledger, { planPct: { claude: 40 } });
+  assert.equal(subPct, 20);
+
+  // Actual $ spend counts only pay-per-use rows (`paidOf`), ignoring subscription calls.
+  const paid = bots.paidSpentOf(new Set(['bot-ai-1']), ledger);
+  assert.ok(paid > 0);
+  const subOnlyPaid = bots.paidSpentOf(new Set(['other-chat']), ledger);
+  assert.equal(subOnlyPaid, 0);
+
+  assert.equal(bots.aiLimitState(undefined, { subPct: 90, paidUsd: 90 }), 'ok');
+  assert.equal(bots.aiLimitState({ mode: 'subscription', pct: 25 }, { subPct: 19, paidUsd: 99 }), 'ok');
+  assert.equal(bots.aiLimitState({ mode: 'subscription', pct: 25 }, { subPct: 20, paidUsd: 0 }), 'near');
+  assert.equal(bots.aiLimitState({ mode: 'subscription', pct: 25 }, { subPct: 25, paidUsd: 0 }), 'over');
+  assert.equal(bots.aiLimitState({ mode: 'spend', usd: 25 }, { subPct: 99, paidUsd: 19 }), 'ok');
+  assert.equal(bots.aiLimitState({ mode: 'spend', usd: 25 }, { subPct: 0, paidUsd: 20 }), 'near');
+  assert.equal(bots.aiLimitState({ mode: 'spend', usd: 25 }, { subPct: 0, paidUsd: 25 }), 'over');
+});
+
+test('managerStats: the Inbox manager reports its own monthly budget and spend', async () => {
+  const { managerStats } = await import('./inboxmanager.ts');
+  const now = Date.now();
+  const bot = { name: 'Inbox manager', face: 'g:smile', job: 'Sort mail', budget: 10, level: 1, dir: '', since: now - 1000, spends: [{ at: now, usd: 25, what: 'api' }] };
+  const t = { id: 'manager', title: 'Inbox manager', createdAt: now - 1000, updatedAt: now, status: 'input', bot } as never;
+  const stats = managerStats(t, { threads: [], sources: [], managerBatch: {} } as never, true, 0, now);
+  assert.equal(stats.spent, 25);
+  assert.equal(stats.budget, 10);
+  assert.equal(stats.budgetState, 'over');
+});
+
+test('GET /api/bots: editing a fixed Bot keeps one row', async () => {
+  const { callApi } = await import('./tools.ts');
+  const { LOCAL_CTX } = await import('./ctx.ts');
+  const chat = store.createTask({ prompt: 'whatsapp', cwd: dir, model: 'm', channel: 'whatsapp', title: 'Personal Assistant' });
+  fs.mkdirSync(path.join(process.env.TASKDESK_DATA!, 'assistant'), { recursive: true });
+  fs.writeFileSync(path.join(process.env.TASKDESK_DATA!, 'assistant', 'local.json'), JSON.stringify({ taskId: chat.id, via: 'whatsapp' }));
+  await callApi(LOCAL_CTX, 'POST', `/api/tasks/${chat.id}/bot`, { aiLimit: { mode: 'spend', usd: 25 } });
+  const rows = (await callApi(LOCAL_CTX, 'GET', '/api/bots')).body as { id: string }[];
+  assert.equal(rows.filter((b) => b.id === chat.id).length, 1);
 });

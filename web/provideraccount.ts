@@ -21,8 +21,14 @@ export function accountOf<P extends WithAccounts & { accounts?: { id: string }[]
   return p.accounts.find((a) => a.id === id) ?? null;
 }
 
-/** How an account reads in a list: its email, else its name. */
-export const accountLabel = (a: { email?: string; name: string }) => a.email || a.name;
+/** How an account reads in a list: subscription accounts (Claude, Codex, Antigravity) use only their email address
+ *  (falling back to the product label when not signed in yet), never custom/numbered names. */
+export const accountLabel = (a: { email?: string; name: string; kind?: string }) => {
+  if (a.kind === 'codex') return a.email || 'ChatGPT';
+  if (a.kind === 'antigravity') return a.email || 'Google Antigravity';
+  if (a.kind === 'claude') return a.email || 'Claude';
+  return a.email || a.name;
+};
 
 /** The account order to save after moving `id` by `delta` (−1 up, +1 down) among the accounts shown in order. */
 export function movedOrder(ids: readonly string[], id: string, delta: number): string[] {

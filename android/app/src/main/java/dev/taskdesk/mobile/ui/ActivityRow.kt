@@ -3,6 +3,7 @@ package dev.taskdesk.mobile.ui
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -38,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import dev.taskdesk.mobile.Activities
 import dev.taskdesk.mobile.I18n
 import dev.taskdesk.mobile.api.ChatEvent
+import dev.taskdesk.mobile.gen.ActivityItem
+import dev.taskdesk.mobile.tr
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -79,7 +82,35 @@ private fun activityTime(at: Double): String {
  *  to (a tap opens it), who did it and when. Strictly one line when folded; if clipped by the viewport, a chevron
  *  expands the full text. */
 @Composable
-fun ActivityRow(e: ChatEvent, openTask: ((String) -> Unit)? = null) {
+fun ActivityRow(e: ChatEvent, details: Boolean = false, openTask: ((String) -> Unit)? = null) {
+    val summaryKey = (e.item as? ActivityItem)?.summaryKey?.takeUnless { details }
+    if (summaryKey == null) {
+        FullActivityRow(e, details, openTask)
+        return
+    }
+
+    val p = LocalPalette.current
+    var open by rememberSaveable(e.id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(activityIcon(Activities.icon(e)), contentDescription = null, tint = p.inkFaint, modifier = Modifier.size(16.dp))
+            Text(tr(summaryKey), style = MaterialTheme.typography.bodyLarge, color = p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = p.inkFaint, modifier = Modifier.size(16.dp).rotate(if (open) 90f else 0f))
+        }
+        if (open) {
+            Column(Modifier.padding(start = 22.dp)) {
+                FullActivityRow(e, details = true, openTask = openTask)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullActivityRow(e: ChatEvent, details: Boolean, openTask: ((String) -> Unit)?) {
     val p = LocalPalette.current
     var open by rememberSaveable(e.id) { mutableStateOf(false) }
     var overflows by remember(e.id) { mutableStateOf(false) }
@@ -90,7 +121,7 @@ fun ActivityRow(e: ChatEvent, openTask: ((String) -> Unit)? = null) {
         Activities.who(e)?.let { append(" $it") }
         withStyle(SpanStyle(color = p.inkFaint.copy(alpha = 0.75f), fontSize = MaterialTheme.typography.labelSmall.fontSize)) { append(" · " + activityTime(e.at)) }
     }
-    val expandable = overflows || open
+    val expandable = !details && (overflows || open)
     if (ref != null && openTask != null) {
         Row(
             Modifier.fillMaxWidth().padding(vertical = 2.dp).animateContentSize(),
@@ -107,7 +138,7 @@ fun ActivityRow(e: ChatEvent, openTask: ((String) -> Unit)? = null) {
                     line,
                     style = MaterialTheme.typography.bodyLarge,
                     color = p.inkFaint,
-                    maxLines = if (open) Int.MAX_VALUE else 1,
+                    maxLines = if (open || details) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis,
                     onTextLayout = { if (!open) overflows = it.hasVisualOverflow },
                 )
@@ -133,7 +164,7 @@ fun ActivityRow(e: ChatEvent, openTask: ((String) -> Unit)? = null) {
                 line,
                 style = MaterialTheme.typography.bodyLarge,
                 color = p.inkFaint,
-                maxLines = if (open) Int.MAX_VALUE else 1,
+                maxLines = if (open || details) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = { if (!open) overflows = it.hasVisualOverflow },
                 modifier = Modifier.weight(1f, fill = false),

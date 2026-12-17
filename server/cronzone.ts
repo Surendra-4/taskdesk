@@ -72,10 +72,14 @@ export function nextCron(expr: string, from: number, tz?: string | null): number
   const wall = wallOf(from, zone);
   // Right after the clock jumped forward, the times it skipped still run (2:30 at 3:30, #2468). `jump`: how far it
   // went forward in the last day. For that long the walk starts on the clock from before the jump; a skipped time's
-  // run waits in `skipped`, and the earlier of it and the first match after `wall` is next.
+  // run waits in `beforeWall`, and the earlier of it and the first match after `wall` is next.
   const jump = wall - wallOf(from - DAY, zone) - DAY;
-  const d = new Date(jump > 0 ? wallOf(from - jump, zone) + jump : wall);
-  let skipped = Infinity;
+  // A wildcard or step in the time fields is a cadence; explicit times stay fixed.
+  const interval = (min.size > 1 && /[*\/]/.test(f[0])) || (hour.size > 1 && /[*\/]/.test(f[1]));
+  // Before a fall-back, a wall time at or before the current clock can still be ahead in real time.
+  const repeat = interval ? Math.max(0, wall + DAY - wallOf(from + DAY, zone)) : 0;
+  const d = new Date(jump > 0 ? wallOf(from - jump, zone) + jump : wall - repeat);
+  let beforeWall = Infinity;
   d.setUTCSeconds(0, 0);
   d.setUTCMinutes(d.getUTCMinutes() + 1);
   for (let i = 0; i < 200_000; i++) {
@@ -98,9 +102,12 @@ export function nextCron(expr: string, from: number, tz?: string | null): number
       d.setUTCMinutes(d.getUTCMinutes() + 1, 0, 0);
       continue;
     }
-    const at = instantOf(d.getTime(), from, zone);
-    if (at !== null && d.getTime() > wall) return Math.min(at, skipped);
-    skipped = Math.min(skipped, at ?? Infinity);
+    // Fixed times use their first occurrence, even if the scheduler checks again after the clock went back.
+    const at = instantOf(d.getTime(), !interval && jump < 0 ? -Infinity : from, zone);
+    if (at !== null && at > from) {
+      if (d.getTime() > wall) return Math.min(at, beforeWall);
+      beforeWall = Math.min(at, beforeWall);
+    }
     d.setUTCMinutes(d.getUTCMinutes() + 1, 0, 0);
   }
   return null;

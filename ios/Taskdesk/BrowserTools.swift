@@ -331,7 +331,10 @@ struct LiveToolsSheet: View {
                         } else {
                             ForEach(myPins) { p in
                                 HStack(spacing: 8) {
-                                    Text("\(p.n). \(p.note)").font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                        Count(p.n, size: .step).firstLineCentered(.subheadline)
+                                        Text(p.note).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+                                    }
                                     Button(tr("Fixed")) { browser.send(["t": "unpin", "id": p.id]) }
                                         .buttonStyle(.bordered).font(.caption)
                                 }

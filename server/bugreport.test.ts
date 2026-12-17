@@ -17,7 +17,7 @@ const { saveSettings, getSettings } = await import('./settings.ts');
 
 const ok = (status = 200, body: unknown = { ok: true }) => async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-test('mask: secrets, emails, phones, IPs, homes, tailnet hosts and known words', () => {
+test('mask: secrets, emails, phones, IPs, homes, old *.ts.net hosts and known words', () => {
   // Fake values, put together at run time so secret scanners do not flag the test itself.
   const fake = ['sk', 'ant', 'api03', 'AbCdEf12345' + '67890abcdef1234'].join('-');
   const text = `ANTHROPIC_API_KEY=${fake} mail anna@example.com call +49 6221 1234567 from 192.0.2.10 in /home/td-alice/repo on box.tail1234.ts.net by Alice Example token: ${'abcdef'}123456`;  // private-scan: allow fake test values for the masking
@@ -89,6 +89,24 @@ test('mask: prefixed secret flags, keytool, gh secret set, .netrc and *_PWD (rep
   assert.equal(br.mask(`machine git.example.com\n  login bob\n  password ${v}\n`, []), 'machine git.example.com\n  login bob\n  password [secret]\n');
   assert.equal(br.mask(`MYSQL_PWD=${v} mysql -u app`, []), 'MYSQL_PWD=[secret] mysql -u app');
   for (const keep of ['--max-tokens 5', '--token-count 5', '--tokens 5', '--admin-password --verbose', 'PWD=/srv/app OLDPWD=/srv']) assert.equal(br.mask(keep, []), keep, keep);
+});
+
+test('mask: a quoted value ends at its own quote, also in JSON in JSON', () => {
+  // private-scan: allow fake test values for the masking
+  const v = ['hu', 'nter', '2xyz'].join(''); // made at run time: a literal trips the secret scan
+  assert.equal(br.mask(String.raw`{\"password\":\"${v}\",\"user\":\"app\"}`, []), String.raw`{\"password\":\"[secret]\",\"user\":\"app\"}`);
+  assert.equal(br.mask(String.raw`{"password":"ab\"${v}"}`, []), '{"password":"[secret]"}');
+  assert.equal(br.mask(String.raw`{\"token\":\"\"}`, []), String.raw`{\"token\":\"\"}`);
+});
+
+test('trailOf: a password in a command Codex ran, whose line quotes it once more and in pieces', () => {
+  // private-scan: allow fake test values for the masking
+  const v = ['hu', 'nter'].join(''); // made at run time: a literal trips the secret scan
+  const steps = (summary: string) => br.trailOf([{ id: '1', at: 0, kind: 'tool', name: 'Bash', summary, isError: true }] as never, 40, (s) => br.mask(s, []))[0].replace('00:00:00 tool Bash FAILED: ', '');
+  assert.equal(steps(String.raw`/bin/zsh -lc "curl -d '{\"password\":\"${v}"'$2xyz"}'"' localhost"`), `curl -d '{"password":"[secret]"}' localhost`);
+  assert.equal(steps(String.raw`/bin/zsh -lc "mysql --password '${v}"'!2xyz'"' -e 1"`), `mysql --password '[secret]' -e 1`);
+  // A long command is cut, here inside the value.
+  assert.equal(steps(String.raw`/bin/bash -lc "curl -d '{\"password\":\"${v}2xy`), `curl -d '{"password":"[secret]"`);
 });
 
 test('mask before cut: a secret at the cut keeps no part of it', () => {
@@ -253,6 +271,24 @@ test('githubReportPrompt: reports stop at the issue or comment', async () => {
     assert.match(p, /no card asking whether to check back on it later/);
     assert.match(p, /Do not fork, edit code, or open a pull request/);
   }
+});
+
+test('issueOf and prefilledIssueUrl: a long first line or body is never cut through an emoji (the address would throw)', () => {
+  const i = br.issueOf({ kind: 'bug', text: `${'x'.repeat(118)}😀 and the rest of the line` });
+  assert.equal(i.title, `${'x'.repeat(118)}…`);
+  assert.doesNotThrow(() => br.prefilledIssueUrl('o/r', i));
+  // Cut to fit the address: the cut lands right after the first half of an emoji.
+  const url = br.prefilledIssueUrl('o/r', { title: 't', body: `${'😀'.repeat(3000)}` });
+  assert.ok(url.length <= 7000 + 200);
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(decodeURIComponent(url)));
+  // A report kept from before with half an emoji in it still gives an address.
+  assert.doesNotThrow(() => br.prefilledIssueUrl('o/r', { title: 'a\uD83D', body: 'b\uD83D' }));
+});
+
+test('buildReport: the text and summary cut at their limits never end in half an emoji', () => {
+  const r = br.buildReport({ person: null, text: `${'a'.repeat(br.TEXT_MAX - 1)}😀`, summary: `${'s'.repeat(499)}😀`, include: { system: false, errors: false, steps: false, screenshot: false } });
+  assert.equal(r.text, 'a'.repeat(br.TEXT_MAX - 1));
+  assert.equal(r.summary, 's'.repeat(499));
 });
 
 test('issueOf: the report as a GitHub issue, and the prefilled new-issue address stays short', () => {

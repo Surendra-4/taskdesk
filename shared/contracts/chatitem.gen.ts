@@ -115,6 +115,10 @@ export type ItemBase = {
 
 export type UserMessageItem = ItemBase & {
   type: 'user_message';
+  /** First line of the prompt when the displayed system note uses a shorter label. */
+  detail?: string;
+  /** Optional short translation key for the collapsed row. */
+  summaryKey?: string;
   text: string;
   origin?: Origin;
   /** Sent while the agent works and not read yet. */
@@ -227,6 +231,8 @@ export type RequestItem = ItemBase & {
 /** Taskdesk's own line: a status line, a message it sent the agent in the person's place, an orchestrator note. */
 export type NoticeItem = ItemBase & {
   type: 'notice';
+  /** Optional short translation key for the collapsed row. */
+  summaryKey?: string;
   tone: Tone;
   /** The text as Taskdesk wrote it (English); the line to show is labelKey. */
   text: string;
@@ -237,6 +243,8 @@ export type NoticeItem = ItemBase & {
 
 export type ErrorItem = ItemBase & {
   type: 'error';
+  /** Optional short translation key for the collapsed row. */
+  summaryKey?: string;
   text: string;
   /** What failed, as a short code (limit, auth, network, …), when known. */
   failure?: string;
@@ -257,6 +265,8 @@ export type CompactionItem = ItemBase & {
 /** Something done to the task without a chat message (a rename, a reminder, a page the agent opened). */
 export type ActivityItem = ItemBase & {
   type: 'activity';
+  /** Optional short translation key for the collapsed row. */
+  summaryKey?: string;
   text: string;
   ref?: TaskRef;
   who?: string;
@@ -293,7 +303,7 @@ export const CHAT_ITEM_TYPES: readonly ChatItemType[] = ['user_message', 'assist
 
 /** The fields each item type may have (base fields included), for checks and tests. */
 export const CHAT_ITEM_FIELDS: Readonly<Record<ChatItemType, readonly string[]>> = {
-  user_message: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'text', 'origin', 'queued'],
+  user_message: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'detail', 'summaryKey', 'text', 'origin', 'queued'],
   assistant_message: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'text', 'phase'],
   reasoning: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'text', 'durationMs'],
   command: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'command', 'ranBy', 'exitCode', 'output', 'outputCut', 'secret', 'person'],
@@ -306,10 +316,10 @@ export const CHAT_ITEM_FIELDS: Readonly<Record<ChatItemType, readonly string[]>>
   subagent: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'description', 'toolUses', 'tokens', 'result'],
   todo_list: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'tool', 'quiet'],
   request: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'requestKind', 'requestStatus', 'title', 'closedReason'],
-  notice: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'tone', 'text', 'detail', 'action'],
-  error: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'text', 'failure', 'retry'],
+  notice: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'summaryKey', 'tone', 'text', 'detail', 'action'],
+  error: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'summaryKey', 'text', 'failure', 'retry'],
   compaction: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'trigger', 'before', 'after', 'summary', 'sizeKey', 'sizeVars'],
-  activity: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'text', 'ref', 'who', 'whoKey', 'whoVars', 'url', 'title', 'where'],
+  activity: ['type', 'id', 'at', 'status', 'labelKey', 'vars', 'subs', 'label', 'icon', 'act', 'source', 'startedAt', 'endedAt', 'keep', 'summaryKey', 'text', 'ref', 'who', 'whoKey', 'whoVars', 'url', 'title', 'where'],
 };
 
 /** The fields each item type must have. */
