@@ -12,4 +12,6 @@ paths:
 
 The host runs `ensure` and `stop` of one profile in request order (`enqueue`), so an overlapping start adopts the first Chrome; a failed start leaves the next one free to retry.
 
+A host that started again by itself (a crash, an update of its unit alone) has no local proxy: while the Chromes use one, each Chrome start sends the host its settings first (`startViaHost` in `server/browser.ts`).
+
 See also (notes that name the same files; read them before you change shared rules): `http-server-routes`, `server-browser`.

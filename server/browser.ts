@@ -389,7 +389,10 @@ export class ServerBrowser {
       });
     };
     sock.on('data', onHead);
-    sock.on('connect', () => {
+    sock.on('connect', async () => {
+      // A host that started again by itself has no local proxy: it gets the settings first, so Chrome gets the new port.
+      // No answer: this start fails and comes again.
+      if (localProxyPort()) await applyProxyConfig().catch((e: Error) => sock.destroy(e));
       sock.write(JSON.stringify({ op: 'ensure', name: o.name, bin: o.bin, dir: o.dir, args: this.args(), env, xvfb: o.xvfb ?? null }) + '\n');
     });
   }
