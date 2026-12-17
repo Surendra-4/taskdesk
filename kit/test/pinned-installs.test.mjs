@@ -27,6 +27,9 @@ test('unpinned installs are refused', () => {
     'uvx --from mcp-foo mcp-foo serve',
     'NODE_ENV=x npm i -g foo',
     'env A=1 B=2 uvx ruff',
+    'NPM_TOKEN="$(cat ~/.token)" npm i -g foo',
+    'T=$(npx -y get-token) npx -y my-tool@1.2.3',
+    'if npx -y some-mcp; then echo ok; fi',
   ]) assert.ok(loose(c).length, c)
 })
 
