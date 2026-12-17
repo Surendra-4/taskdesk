@@ -124,12 +124,21 @@ func (c *client) pump() {
 // stderrWait bounds how long the exit waits for the rest of stderr: a process the child left behind may keep it open.
 const stderrWait = time.Second
 
+// stderrKeep bounds the stderr that waits for the next client.
+const stderrKeep = 64 * 1024
+
+func errFrame(b []byte) []byte {
+	enc, _ := json.Marshal(string(b))
+	return append(append([]byte("\x00e "), enc...), '\n')
+}
+
 var attachLine = regexp.MustCompile(`^\x00a (\d+)$`)
 
 func serve(sockPath string, argv []string) {
 	var mu sync.Mutex
 	spool := NewSpool(keep())
 	var cl *client
+	var missed []byte // stderr while no client is attached: often why the child failed right at its start
 	exitCode := -1
 	stdoutDone := false
 	detachedAt := time.Now()
@@ -256,12 +265,12 @@ func serve(sockPath string, argv []string) {
 			for {
 				n, err := stderr.Read(buf)
 				if n > 0 {
-					var s []byte
-					enc, _ := json.Marshal(string(buf[:n]))
-					s = append(append([]byte("\x00e "), enc...), '\n')
 					mu.Lock()
-					if cl != nil {
-						cl.send(s)
+					if cl != nil && !cl.isGone() {
+						cl.send(errFrame(buf[:n]))
+					} else {
+						missed = append(missed, buf[:n]...)
+						missed = missed[max(0, len(missed)-stderrKeep):]
 					}
 					mu.Unlock()
 				}
@@ -342,11 +351,11 @@ func serve(sockPath string, argv []string) {
 			time.Sleep(50 * time.Millisecond) // a lasting error (EMFILE) must not spin
 			continue
 		}
-		go handle(conn, &mu, spool, &cl, &exitCode, &stdoutDone, &detachedAt, finish, writeStdin, closeStdin)
+		go handle(conn, &mu, spool, &cl, &missed, &exitCode, &stdoutDone, &detachedAt, finish, writeStdin, closeStdin)
 	}
 }
 
-func handle(conn *net.UnixConn, mu *sync.Mutex, spool *Spool, cl **client, exitCode *int, stdoutDone *bool, detachedAt *time.Time, finish func(), writeStdin func([]byte), closeStdin func()) {
+func handle(conn *net.UnixConn, mu *sync.Mutex, spool *Spool, cl **client, missed *[]byte, exitCode *int, stdoutDone *bool, detachedAt *time.Time, finish func(), writeStdin func([]byte), closeStdin func()) {
 	r := bufio.NewReaderSize(conn, 4096)
 	// The attach line: "\0a <from>\n" within 100 bytes.
 	var head []byte
@@ -389,6 +398,10 @@ func handle(conn *net.UnixConn, mu *sync.Mutex, spool *Spool, cl **client, exitC
 	*cl = me
 	for _, l := range lines {
 		me.send(l.buf)
+	}
+	if len(*missed) > 0 {
+		me.send(errFrame(*missed))
+		*missed = nil
 	}
 	cmds := NewCommands(func(d []byte) {
 		mu.Lock()

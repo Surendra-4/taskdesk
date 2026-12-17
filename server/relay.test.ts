@@ -378,6 +378,19 @@ test('RelayChild lines (Codex): no acks, so a later attach can read again from 0
   await until('sent2.join(\'\').includes(\'\0k\')', () => sent2.join('').includes('\0k'), 5000);
 });
 
+test('relay: stderr from before the first client waits for it and comes before the exit code', async () => {
+  // A session that fails at once is over before the attach connects, and its reason is on stderr.
+  const sock = path.join(dir, 'early.sock');
+  const over = path.join(dir, 'early.over');
+  const relay = spawn(...serveCmd(['serve', sock, '--', 'sh', '-c', 'echo "{}"; echo "no such model" >&2; echo > "$0"; exit 4', over]), { stdio: 'ignore', env });
+  await until('the session is over', () => fs.existsSync(over), 5000);
+  const a = attach(sock, 0);
+  const got = lines(a.child);
+  assert.equal(await exited(a.child), 4);
+  assert.deepEqual([got, a.errs.join('')], [['{}'], 'no such model\n']);
+  await until('relay.exitCode !== null', () => relay.exitCode !== null, 5000);
+});
+
 test('relay with plain lines: a Codex-like child reads its prompt to eof; a new attach from 0 replays all and the exit', async () => {
   const sock = path.join(dir, 'c.sock');
   // Like codex exec --experimental-json: reads stdin to its end, then writes events and exits 0.

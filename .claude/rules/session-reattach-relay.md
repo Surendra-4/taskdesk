@@ -22,6 +22,6 @@ A Stop while the service shuts down, or just before it, is written at once (`sto
 
 For a scheduled run, `snapshotRun` saves the job id in `Task.relay.run.jobId`. `reattach` restores it in `runJobs` so the original job gets the last result, quiet count and failure streak when the run ends, also when the relay is gone and the task resumes with a new turn. Older snapshots and Care repair turns can have `scheduled: true` without a job id. Never guess one from the task's schedule. Tests in `server/acpreattach.test.ts`.
 
-The Go relay sends the exit code only after the rest of stderr (at most 1 s, a process left behind may keep it open).
+The Go relay sends the exit code only after the rest of stderr (at most 1 s, a process left behind may keep it open). Stderr from a time without a client (right after the start, while the service restarts) waits for the next one in both relays: its last 64 KB, after the stdout lines.
 
 See also (notes that name the same files; read them before you change shared rules): `providers-engines`.

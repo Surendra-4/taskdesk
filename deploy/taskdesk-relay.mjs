@@ -16,6 +16,7 @@
 // one), and frames that start with NUL:
 //   "\0e <json string>\n"  stderr of the child      "\0x <code>\n"  the child exited (128+n for a signal)
 //   "\0g\n"                <from> is not kept (any more): the client must not go on with this session
+// Stderr from a time without a client (its last STDERR_KEEP) goes to the next one, after the lines.
 // Client → relay: first "\0a <from>\n", then the child's stdin. A line that starts with NUL is a command:
 //   "\0eof\n"  end the child's stdin             "\0k <offset>\n"  the client has everything up to offset (frees memory)
 //
@@ -30,6 +31,7 @@ export const KEEP = Number(process.env.RELAY_KEEP ?? 64 * 1024 * 1024);
 const LINGER_MS = Number(process.env.RELAY_LINGER_MS ?? 10 * 60_000);
 const DETACHED_MS = Number(process.env.RELAY_DETACHED_MS ?? 30 * 60_000);
 const CONNECT_MS = Number(process.env.RELAY_CONNECT_MS ?? 15_000);
+const STDERR_KEEP = 64 * 1024;
 
 /** The child's stdout as lines with their end offsets; the oldest go once more than `keep` bytes are held. */
 export class Spool {
@@ -134,6 +136,7 @@ function serve(sockPath, argv) {
   let detachedAt = Date.now();
   let lingerTimer = null;
   let stopping = false;
+  let missed = ''; // stderr while no client is attached: often why the child failed right at its start
 
   const child = spawn(argv[0], argv.slice(1), { stdio: ['pipe', 'pipe', 'pipe'] });
   child.stdin.on('error', () => {});
@@ -146,7 +149,11 @@ function serve(sockPath, argv) {
     stdoutDone = true;
     finish();
   });
-  child.stderr.on('data', (d) => send(Buffer.from(`\0e ${JSON.stringify(d.toString())}\n`)));
+  const errFrame = (s) => `\0e ${JSON.stringify(s)}\n`;
+  child.stderr.on('data', (d) => {
+    if (client && !client.destroyed) client.write(errFrame(d.toString()));
+    else missed = (missed + d).slice(-STDERR_KEEP);
+  });
   child.on('error', (e) => {
     process.stderr.write(`taskdesk-relay: ${e.message}\n`);
     exitCode ??= 127;
@@ -215,6 +222,8 @@ function serve(sockPath, argv) {
       client = sock;
       attached = true;
       for (const l of lines) sock.write(l.buf);
+      if (missed) sock.write(errFrame(missed));
+      missed = '';
       const rest = head.subarray(nl + 1);
       if (rest.length) cmds.write(rest);
       if (exitCode !== null && stdoutDone) finish();
