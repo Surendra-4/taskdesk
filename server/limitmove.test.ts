@@ -76,6 +76,14 @@ const done = async (id: string) => {
 /** The text of the task's last provider row in the chat. */
 const lastModelRow = (id: string) => store.getEvents(id).flatMap((e) => (e.kind === 'activity' && e.act === 'provider' ? [e.text] : [])).at(-1);
 
+/** Codex is signed out while a test runs: else a chat whose turn fails moves on to it, and a real Codex starts. */
+function signCodexOut(t: TestContext) {
+  const auth = path.join(dir, '.codex/auth.json');
+  const saved = fs.readFileSync(auth);
+  t.after(() => fs.writeFileSync(auth, saved));
+  fs.rmSync(auth);
+}
+
 test('codex at its limit to openrouter names codex and goes back to it', async () => {
   const id = atLimit('codex', 'gpt-test');
   await move(id, 'openrouter', 'vendor/test-model');
@@ -88,14 +96,16 @@ test('codex at its limit to openrouter names codex and goes back to it', async (
   await done(id);
 });
 
-test('claude at its limit on this computer saves the reset time', async () => {
+test('claude at its limit on this computer saves the reset time', async (t) => {
+  signCodexOut(t);
   const id = atLimit(undefined, 'opus', { limitResetsAt: 1_900_000_000_000 });
   await move(id, 'openrouter', 'vendor/test-model');
   assert.deepEqual(store.getTask(id)!.limitFrom, { provider: 'claude', model: 'opus', until: 1_900_000_000_000 });
   await done(id);
 });
 
-test('no home: a pick outside a limit, a pay-per-use provider, a removed provider', async () => {
+test('no home: a pick outside a limit, a pay-per-use provider, a removed provider', async (t) => {
+  signCodexOut(t);
   const cases = [
     taskOn('openrouter', 'vendor/test-model', { limitFrom: { provider: 'codex', model: 'gpt-test' } }),
     atLimit('openrouter', 'vendor/test-model'),
@@ -216,10 +226,7 @@ test('two checks at once move a task once (#4046)', async (t) => {
 });
 
 test('a task never moves up to Codex while its CLI is signed out (#4046)', async (t) => {
-  const auth = path.join(dir, '.codex/auth.json');
-  const saved = fs.readFileSync(auth);
-  t.after(() => fs.writeFileSync(auth, saved));
-  fs.rmSync(auth);
+  signCodexOut(t);
   const { id, limitFrom } = belowLocal(t, CODEX);
   assert.equal(await returnFromLimit(), 0);
   assert.deepEqual(placeOf(id), { provider: 'openrouter', model: 'vendor/test-model', limitFrom });
