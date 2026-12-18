@@ -460,7 +460,7 @@ export type ChatEvent = { id: string; at: number; hidden?: 'rewound' | 'cancelle
   /** The printed result of a slash command Dreamshift answers itself (/context, /status, /usage, /todos, /agents; server/slashout.ts). */
   | { kind: 'slash'; name: string; text: string }
   /** A server-folded finished turn placeholder (GET /api/tasks/:id/events?folded=1): expands on demand via `?fold=<foldId>`. */
-  | { kind: 'fold'; foldId: string; ms: number | null; stopped: boolean; count: number; from: string; to: string; files?: string[] }
+  | { kind: 'fold'; foldId: string; start: number; end: number; ms: number | null; stopped: boolean; count: number; from: string; to: string; files?: string[] }
   /** A message between two tasks' agents. Not rendered yet: the chat skips kinds it does not know. */
 );
 

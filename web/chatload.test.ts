@@ -59,6 +59,11 @@ test('a partial chat ignores changes of events before its start, takes new ones'
   assert.deepEqual(applyDelta(list, { events: [ev('a', 10)], removed: [] }).map((e) => e.id), ['c', 'd', 'a']);
 });
 
+test('a rewind in a delta takes a turn the service folded away with its first step', () => {
+  const list = [ev('q', 10), { ...ev('fold-s1', 20, 'fold'), from: 's1' }, ev('answer', 40)];
+  assert.deepEqual(applyDelta(list, { events: [ev('new', 60)], removed: ['s1', 's2', 'answer'] }).map((e) => e.id), ['q', 'new']);
+});
+
 test('an older page goes in front of the run, cards it brought along stay first', () => {
   const list = [ev('q', 5, 'ask'), ev('m5', 50), ev('m6', 60)];
   assert.deepEqual(prependPage(list, 'm5', [ev('m3', 30), ev('m4', 40)]).map((e) => e.id), ['q', 'm3', 'm4', 'm5', 'm6']);

@@ -601,6 +601,10 @@ export function withItems<E extends object>(all: E[], o: WithItemsOptions = {}):
 export type FoldStubEvent = {
   id: string;
   at: number;
+  /** When its earliest and its latest step happened (a clock that went back can make them other than the first and the
+   *  last): a later change of an event in between that the client does not have is one of its steps. */
+  start: number;
+  end: number;
   kind: 'fold';
   foldId: string;
   ms: number | null;
@@ -629,9 +633,12 @@ export function foldEventsForWire<E extends object>(list: (E & { item?: ChatItem
       const files = new Set<string>();
       for (const i of x.rows) for (const f of rows[i].files ?? []) if (f) files.add(f);
       const firstId = str(firstEv.id) ?? String(x.rows[0]);
+      const times = x.rows.map((i) => num(evs[visibleIdx[i]].at) ?? 0);
       result.push({
         id: x.id,
         at: num(firstEv.at) ?? 0,
+        start: times.reduce((a, b) => Math.min(a, b)),
+        end: times.reduce((a, b) => Math.max(a, b)),
         kind: 'fold',
         foldId: firstId,
         ms: x.ms,

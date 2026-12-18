@@ -21,6 +21,19 @@ function notify(taskId: string) {
 export const chatOf = (taskId: string): ChatEvent[] | undefined => lists.get(taskId);
 /** Whether a chat is loaded (also an empty one). */
 export const hasChat = (taskId: string): boolean => lists.has(taskId);
+/** Whether a change of an event the list does not have is one of a step in a turn the service folded: one `fold` row
+ *  stands for its steps, from `start` to `end`. Only for changes: a new event never belongs to a fold. */
+const inFold = (list: ChatEvent[], at: number) => list.some((e) => e.kind === "fold" && e.start <= at && at <= e.end);
+/** Whether a delta changes a step inside a turn the service folded. Its events do not say which are new, so the chat
+ *  loads again then (rare: a step that changed after its turn ended, or a clock that went back). */
+export function changesFold(taskId: string, delta: { events: ChatEvent[] }): boolean {
+  const list = lists.get(taskId) ?? [];
+  const folds = list.filter((e) => e.kind === "fold");
+  if (!folds.length) return false;
+  const ids = new Set(list.map((e) => e.id));
+  const end = Math.max(...folds.map((f) => f.end)); // most of a delta is newer than every fold
+  return delta.events.some((e) => e.at <= end && !ids.has(e.id) && inFold(folds, e.at));
+}
 /** The loaded chats. */
 export const loadedChats = (): string[] => [...lists.keys()];
 
@@ -69,8 +82,9 @@ export function partStart(taskId: string): number | undefined {
 }
 
 /** A live event (the WebSocket): new at the end, changed in place, hidden (rewound, cancelled) out. Only for a loaded
- *  chat: a chat not loaded gets it with its load. Pure apart from the list it returns. */
-export function withLiveEvent(list: ChatEvent[], ev: ChatEvent): ChatEvent[] {
+ *  chat: a chat not loaded gets it with its load. A turn the service folded goes with its first step, and a change
+ *  (`patch`) of a step inside it needs no row. Pure apart from the list it returns. */
+export function withLiveEvent(list: ChatEvent[], ev: ChatEvent, patch?: boolean): ChatEvent[] {
   let i = -1;
   // A live event is almost always new or one of the last: look from the end.
   for (let j = list.length - 1; j >= 0; j--) {
@@ -79,32 +93,33 @@ export function withLiveEvent(list: ChatEvent[], ev: ChatEvent): ChatEvent[] {
       break;
     }
   }
+  if (ev.hidden && i === -1) i = list.findIndex((e) => e.kind === "fold" && e.from === ev.id);
   if (ev.hidden) return i === -1 ? list : [...list.slice(0, i), ...list.slice(i + 1)];
-  if (i === -1) return [...list, ev];
+  if (i === -1) return patch && inFold(list, ev.at) ? list : [...list, ev];
   const next = list.slice();
   next[i] = ev;
   return next;
 }
 
-/** A chat's live event with the chat's version after it (`rev`). */
-export function liveEvent(taskId: string, ev: ChatEvent, rev?: string) {
+/** A chat's live event with the chat's version after it (`rev`); `patch`: a change of an event, not a new one. */
+export function liveEvent(taskId: string, ev: ChatEvent, rev?: string, patch?: boolean) {
   const list = lists.get(taskId);
   if (!list) return;
   const sync = syncs.get(taskId);
-  if (sync) sync.live.push({ ev, rev, added: !list.some((e) => e.id === ev.id) });
-  updateChat(taskId, (list) => list && withLoadedEvent(list, ev, partStart(taskId)));
+  if (sync) sync.live.push({ ev, rev, patch, added: !list.some((e) => e.id === ev.id) });
+  updateChat(taskId, (list) => list && withLoadedEvent(list, ev, partStart(taskId), patch));
 }
 
 /** `withLiveEvent` for a chat loaded only from `start` on: a change of an older event it does not have (an old card
- *  answered) stays out. */
-function withLoadedEvent(list: ChatEvent[], ev: ChatEvent, start: number | undefined): ChatEvent[] {
-  if (start !== undefined && ev.at < start && !list.some((e) => e.id === ev.id)) return list;
-  return withLiveEvent(list, ev);
+ *  answered) stays out. A new event belongs at the end, also when its time is older (a clock that went back). */
+function withLoadedEvent(list: ChatEvent[], ev: ChatEvent, start: number | undefined, patch?: boolean): ChatEvent[] {
+  if (patch && start !== undefined && ev.at < start && !list.some((e) => e.id === ev.id)) return list;
+  return withLiveEvent(list, ev, patch);
 }
 
 // A chat that asks for what it missed (App.tsx syncChat, a reconnect) already gets live events again, and they often
 // come before the answer. `live` keeps them, so the answer can go in where it belongs (finishSync).
-export type Sync = { since: string; live: { ev: ChatEvent; rev?: string; /** new to the chat then, not a change of a row it had */ added: boolean }[] };
+export type Sync = { since: string; live: { ev: ChatEvent; rev?: string; patch?: boolean; /** new to the chat then, not a change of a row it had */ added: boolean }[] };
 const syncs = new Map<string, Sync>();
 
 /** A sync of a chat from `version` starts. One still under way (the connection dropped again) is replaced: the new one
@@ -135,7 +150,7 @@ export function finishSync(taskId: string, sync: Sync, delta: { events: ChatEven
     let end = list.length;
     while (end && came.has(list[end - 1].id)) end--;
     const rest = end < list.length ? list.slice(0, end) : list;
-    return newer.reduce((l, n) => withLoadedEvent(l, n.ev, start), applyDelta(rest, delta, start));
+    return newer.reduce((l, n) => withLoadedEvent(l, n.ev, start, n.patch), applyDelta(rest, delta, start));
   });
   return true;
 }

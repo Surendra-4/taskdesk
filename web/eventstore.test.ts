@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chatOf, endSync, finishSync, hasChat, liveEvent, loadedChats, resetChats, setChat, startSync, updateChat, withLiveEvent } from './eventstore.ts';
+import { changesFold, chatOf, endSync, finishSync, hasChat, setOlder, liveEvent, loadedChats, resetChats, setChat, startSync, updateChat, withLiveEvent } from './eventstore.ts';
 import type { ChatEvent } from './api.ts';
 
 const ev = (id: string, text = id): ChatEvent => ({ id, at: 1, kind: 'assistant', text });
@@ -16,6 +16,31 @@ test('a live event: new at the end, changed in place, hidden out', () => {
   assert.equal(changed[0], a, 'the others stay the same objects');
   assert.deepEqual(withLiveEvent(list, { ...a, hidden: 'rewound' }).map((e) => e.id), ['b']);
   assert.equal(withLiveEvent(list, { ...ev('x'), hidden: 'cancelled' }), list, 'hiding one it does not have changes nothing');
+});
+
+test('a turn the service folded: a changed step gets no row, a new event always does, a rewind takes the turn away', () => {
+  resetChats();
+  // Its steps lie between 1 and 4: the first one is from 2, a later one from 1 (the clock went back).
+  const list: ChatEvent[] = [ev('q'), { id: 'fold-s1', at: 2, start: 1, end: 4, kind: 'fold', foldId: 's1', from: 's1', to: 's3', ms: 2, stopped: true, count: 3 }];
+  const at = (id: string, t: number): ChatEvent => ({ ...ev(id), at: t });
+  assert.equal(withLiveEvent(list, at('s3', 1), true), list);
+  // A new message in that time (the clock went back) still shows.
+  assert.deepEqual(withLiveEvent(list, at('new', 3)).map((e) => e.id), ['q', 'fold-s1', 'new']);
+  assert.deepEqual(withLiveEvent(list, { ...at('s1', 2), hidden: 'rewound' }, true).map((e) => e.id), ['q']);
+  // A delta does not say which events are new: one in that time loads the chat again.
+  setChat('t', list);
+  assert.deepEqual([changesFold('t', { events: [at('s2', 3)] }), changesFold('t', { events: [ev('q'), at('new', 5)] })], [true, false]);
+  // A chat loaded from `b` on: a change of an older event stays out, a new one with an older time (the clock) comes in.
+  setChat('p', [at('b', 10), at('c', 11)]);
+  setOlder('p', { older: 1, from: 'b' });
+  liveEvent('p', at('a', 5), 'p.2', true);
+  liveEvent('p', at('d', 8), 'p.3');
+  assert.deepEqual(chatOf('p')?.map((e) => e.id), ['b', 'c', 'd']);
+  // Also a change that comes while a reconnect's answer is on its way.
+  const sync = startSync('t', 'p.1');
+  liveEvent('t', at('s2', 3), 'p.3', true);
+  finishSync('t', sync, { events: [], removed: [], version: 'p.2' });
+  assert.equal(chatOf('t'), list);
 });
 
 test('a live event only reaches a loaded chat', () => {

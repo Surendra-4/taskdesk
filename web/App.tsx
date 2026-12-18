@@ -30,7 +30,7 @@ import {
 import { Chat, EXPLAIN, PICK_SEND, PICK_TOGGLE, type CardRef } from "./Chat.tsx";
 import { keepMessage, takeBackSent } from "./imagerefs.ts";
 import { DROP_QUOTE, QUOTE_MSG, QUOTE_SELECTION } from "./quote.ts";
-import { chatOf as storedChat, endSync, finishSync, hasChat, liveEvent, loadedChats, olderOf, setChat as storeChat, setOlder, startSync, updateChat } from "./eventstore.ts";
+import { changesFold, chatOf as storedChat, endSync, finishSync, hasChat, liveEvent, loadedChats, olderOf, setChat as storeChat, setOlder, startSync, updateChat } from "./eventstore.ts";
 import { chatLoadError, chatsToTrim, newerVersion, openChatToLoad, prependPage, reloadOnReconnect, trimChat } from "./chatload.ts";
 import { CHAT_CAP, CHAT_PAGE, CHAT_TAIL } from "./chattail.ts";
 import { reportError } from "./errors.ts";
@@ -537,6 +537,10 @@ export function App() {
   // for what changed since (syncChat) instead of loading every chat again.
   const versionsRef = useRef(new Map<string, string>());
   const syncChatRef = useRef<(id: string) => void>(() => {});
+  const watchRef = useRef(watchChats);
+  watchRef.current = watchChats;
+  // A chat the service sent folded while finished turns no longer fold: it loads again with its steps.
+  const unfoldsNow = (id: string) => stepsModeRef.current !== "fold" && !!storedChat(id)?.some((e) => e.kind === "fold");
   const loadEvents = useCallback((id: string, first = false, again = false, ahead = false) => {
     // A newly started task whose POST /api/tasks is still in flight is not on the server yet: no 404 before creation.
     if (pendingTasksRef.current.has(id)) return;
@@ -563,8 +567,11 @@ export function App() {
         const ahead = q.ahead.has(next);
         q.ahead.delete(next);
         const tail = ahead && next !== selectedRef.current;
-        api.eventsTail(next, tail ? CHAT_TAIL : CHAT_PAGE, { folded: stepsModeRef.current === "fold" })
+        const folded = stepsModeRef.current === "fold";
+        let stale = false;
+        api.eventsTail(next, tail ? CHAT_TAIL : CHAT_PAGE, { folded })
           .then(({ events: evs, older, version, from }) => {
+            stale = folded && stepsModeRef.current !== "fold";
             if (tail && older > 0) partialRef.current.add(next);
             else partialRef.current.delete(next);
             setOlder(next, { older, from });
@@ -604,8 +611,9 @@ export function App() {
           .finally(() => {
             q.running--;
             q.busy.delete(next);
-            // Opened while its short end loaded: now a page.
-            if (tail && next === selectedRef.current && partialRef.current.has(next)) loadEvents(next, true, true);
+            const open = next === selectedRef.current;
+            // Opened while its short end loaded: now a page. Answered folded after finished turns stopped folding: again.
+            if ((tail && open && partialRef.current.has(next)) || stale) loadEvents(next, open, true, tail && !open);
             trimRef.current();
             pump();
           });
@@ -619,12 +627,13 @@ export function App() {
     const reload = () => loadEvents(id, id === selectedRef.current, true, partialRef.current.has(id));
     const version = versionsRef.current.get(id);
     if (!version) return reload();
+    if (unfoldsNow(id)) return loadEvents(id, id === selectedRef.current, true, !watchRef.current.includes(id));
     // Live events go on meanwhile: eventstore.ts puts the answer in before the ones newer than it.
     const sync = startSync(id, version);
     const instead = () => void (endSync(id, sync) && reload());
     api.eventsSince(id, sync.since)
       .then((d) => {
-        if (!("events" in d)) return instead();
+        if (!("events" in d) || changesFold(id, d)) return instead();
         if (!finishSync(id, sync, d)) return;
         if (newerVersion(d.version, versionsRef.current.get(id))) versionsRef.current.set(id, d.version!);
         chatLoadedRef.current(id);
@@ -999,11 +1008,15 @@ export function App() {
     const was = chatStepsSet;
     setChatStepsSet(m);
     stepsModeRef.current = m;
-    if (m === "all" && selectedRef.current && (storedChat(selectedRef.current) ?? []).some((e) => e.kind === "fold")) {
-      loadEvents(selectedRef.current, true, true);
-    }
     api.saveSettings({ chatSteps: m }).catch((e: Error) => (setChatStepsSet(was), flash(e.message)));
   };
+  // Finished turns do not fold any more: the chats the service sent folded load again with their steps, also when the
+  // settings came after them. A chat on screen as a page, the others only their short end. One that cannot load now
+  // (offline) does at its next sync.
+  useEffect(() => {
+    if (stepsMode === "fold") return;
+    for (const id of loadedChats()) if (unfoldsNow(id)) loadEvents(id, id === selectedRef.current, true, !watchRef.current.includes(id));
+  }, [stepsMode, loadEvents]);
   useEffect(() => {
     document.documentElement.dataset.dev = devOn ? "1" : "0";
   }, [devOn]);
@@ -2929,7 +2942,7 @@ export function App() {
           }
           // Into the loaded chat (rewound or cancelled: out of it, and out of the number keys). Only what shows that chat
           // draws again (web/eventstore.ts).
-          liveEvent(msg.taskId, msg.event, typeof msg.rev === "string" ? msg.rev : undefined);
+          liveEvent(msg.taskId, msg.event, typeof msg.rev === "string" ? msg.rev : undefined, msg.patch === true);
           // The chat's version moves with its live events (server/store.ts eventsVersion), for the next reconnect's delta.
           if (typeof msg.rev === "string" && hasChat(msg.taskId) && newerVersion(msg.rev, versionsRef.current.get(msg.taskId))) versionsRef.current.set(msg.taskId, msg.rev);
         } else if (msg.type === "secrets") {
