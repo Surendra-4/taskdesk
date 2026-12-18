@@ -251,6 +251,24 @@
    "de": "Dreamshift hat den Ordner ~/Source/app gewählt: it holds the code the task names."
   },
   {
+   "name": "a folder chosen, in a chat from before the rename",
+   "ev": {
+    "kind": "status",
+    "text": "Taskdesk chose the folder ~/Source/app: it holds the code the task names."
+   },
+   "item": {
+    "labelKey": "Dreamshift chose the folder {dir}: {reason}.",
+    "labelVars": {
+     "dir": "~/Source/app",
+     "reason": "it holds the code the task names"
+    },
+    "icon": "folder",
+    "tone": "info"
+   },
+   "en": "Dreamshift chose the folder ~/Source/app: it holds the code the task names.",
+   "de": "Dreamshift hat den Ordner ~/Source/app gewählt: it holds the code the task names."
+  },
+  {
    "name": "Dreamshift's message with lines for the agent below: the first line is the line",
    "ev": {
     "kind": "user",

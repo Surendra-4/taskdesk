@@ -234,7 +234,7 @@ struct AutomationRow: View {
             .filter { !$0.isEmpty }
         guard let first = lines.first else { return "" }
         let ns = first as NSString
-        guard let re = try? NSRegularExpression(pattern: #"^\[Dreamshift(?: [^:\]\n]{1,40})?:\s*([^\]\n]*)\]"#),
+        guard let re = try? NSRegularExpression(pattern: #"^\[(?:Dreamshift|Taskdesk)(?: [^:\]\n]{1,40})?:\s*([^\]\n]*)\]"#),
               let m = re.firstMatch(in: first, range: NSRange(location: 0, length: ns.length)) else { return first }
         if m.range.length == ns.length && lines.count > 1 { return lines[1] }
         guard let r = Range(m.range(at: 1), in: first) else { return first }

@@ -32,7 +32,8 @@ const MAX_TEXT = 6000
 
 /** Text Dreamshift itself writes as the first message of its own agy calls and sessions. */
 // Also Dreamshift's Antigravity sign-in check (`agyLoginArgs` in server/antigravity.ts), an older one-sentence summary call and the folder pick (server/folderpick.ts).
-const OWN_PREFIX = /^\s*(You are the Dreamshift|\[Dreamshift|You name and summari[sz]e|You summari[sz]e task requests|You pick the working folder for a new (?:task|chat)|\{"action"|Reply with exactly: Signed in to Antigravity)/
+// Sessions from before the rename (#4736) open with Taskdesk.
+const OWN_PREFIX = /^\s*(You are the (?:Dreamshift|Taskdesk)|\[(?:Dreamshift|Taskdesk)|You name and summari[sz]e|You summari[sz]e task requests|You pick the working folder for a new (?:task|chat)|\{"action"|Reply with exactly: Signed in to Antigravity)/
 
 /** A Codex user message that is context the CLI adds, not what the person typed. */
 const CODEX_CONTEXT = /^\s*(<environment_context>|<user_instructions>|<permissions|<user_shell_command>|<turn_aborted>|# AGENTS\.md|<INSTRUCTIONS>)/

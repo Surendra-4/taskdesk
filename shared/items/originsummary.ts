@@ -8,7 +8,7 @@
 // the whole first line and another line follows (e.g. a fresh scheduled run or care repair preamble), the summary is
 // that next non-blank line. The opened row keeps the whole text.
 
-const HEADER = /^\[Dreamshift(?: [^:\]\n]{1,40})?:\s*([^\]\n]*)\]/;
+const HEADER = /^\[(?:Dreamshift|Taskdesk)(?: [^:\]\n]{1,40})?:\s*([^\]\n]*)\]/; // Taskdesk: prompts from before the rename (#4736)
 
 /** When a bracketed preamble contains internal instructions after the first sentence, keep only that first sentence. */
 function firstSentence(s: string): string {

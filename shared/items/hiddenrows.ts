@@ -11,6 +11,7 @@
 // 3. Redundant login-expired rows when the chat's login-expired banner already shows (`limitLogin`), and raw
 //    "Failed to authenticate…" assistant error echoes right before a login-expired notice or banner.
 // 4. Consecutive duplicate Dreamshift system/status notices (e.g. an automation or status row recorded twice in a row).
+// Chats from before the rename (#4736) say "Taskdesk" in these texts: the rules take both names.
 import { noteItem } from './noteitem.ts';
 
 type Ev = { kind?: unknown; text?: unknown; by?: unknown; act?: unknown; at?: unknown; labelKey?: unknown; labelVars?: unknown } & Record<string, unknown>;
@@ -30,7 +31,7 @@ export const isOwnFlagNotice = (text: unknown): boolean => typeof text === 'stri
 /** A login-expired status row (already shown by the login-expired limit banner when `limitLogin` is active). */
 const LOGIN_EXPIRED_STATUS = /\blogin expired\b|rejected the token of this Claude account/i;
 /** A status/error row already covered by the active limit banner (`limitNoModel`, `limitSignedOut`, `limitFailed`, `limitRemoved`, usage limit). */
-const LIMIT_BANNER_STATUS = /No AI model is connected yet\.|Switch the account or provider \(⇧A\) to go on\.|could not finish the turn:[\s\S]+Dreamshift goes on when another subscription has room\./;
+const LIMIT_BANNER_STATUS = /No AI model is connected yet\.|Switch the account or provider \(⇧A\) to go on\.|could not finish the turn:[\s\S]+(?:Dreamshift|Taskdesk) goes on when another subscription has room\./;
 const LIMIT_BANNER_ERROR = /^The provider "[^"]+" of this task was removed\./;
 /** A raw authentication error echoed by the engine as an assistant row. */
 const AUTH_ERROR_ECHO = /^Failed to authenticate\b/i;
@@ -47,8 +48,8 @@ const MOVE_KEYS = new Set([
   '{from} is signed out ({why}). Dreamshift moved this task to {to}. Continue where you stopped.',
   '{to} has room while {from} is at its usage limit. Dreamshift moved this task to {to}. Continue where you stopped.',
 ]);
-const MOVE_TEXT = /^(.+?) (?:ran out of quota|is signed out) \([\s\S]+?\)\. Dreamshift moved this (?:task|chat) to /;
-const FALLBACK_TEXT = /^.+? has room while (.+?) is at its usage limit\. Dreamshift moved this (?:task|chat) to /;
+const MOVE_TEXT = /^(.+?) (?:ran out of quota|is signed out) \([\s\S]+?\)\. (?:Dreamshift|Taskdesk) moved this (?:task|chat) to /;
+const FALLBACK_TEXT = /^.+? has room while (.+?) is at its usage limit\. (?:Dreamshift|Taskdesk) moved this (?:task|chat) to /;
 /** How far apart the activity row and the message may be (runner.ts writes them one after the other). */
 const ECHO_MS = 60_000;
 

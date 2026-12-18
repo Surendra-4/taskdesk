@@ -264,7 +264,8 @@ function actionOf(x: unknown): Action | undefined {
 }
 
 const AGENT_NOTE_PREFIX = /^\[A note from the agent of the task "([^"]+)"/;
-const AUTOMATION_PREFIX = /^(?:Scheduled run\b|\[Scheduled\b|\[Dreamshift: a scheduled run\b|\[Dreamshift care:|\[Dreamshift Inbox:|Gate\b|Setup with |Inbox\b|Care repair\b|New items in your Inbox\b)/;
+// Messages from before the rename (#4736) open with "[Taskdesk".
+const AUTOMATION_PREFIX = /^(?:Scheduled run\b|\[Scheduled\b|\[(?:Dreamshift|Taskdesk)(?:: a scheduled run\b| care:| Inbox:)|Gate\b|Setup with |Inbox\b|Care repair\b|New items in your Inbox\b)/;
 
 /** Who made a user message: as stored, else from `by` and known legacy prompt prefixes. */
 export function originOf(ev: ItemEvent): Origin {

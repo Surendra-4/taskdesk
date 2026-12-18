@@ -3,6 +3,7 @@
     { "text": "Run the nightly checks", "summary": "Run the nightly checks" },
     { "text": "\n\n  Check the inbox  \nThen reply.", "summary": "Check the inbox" },
     { "text": "[Dreamshift Inbox: a round of 10 conversations with new messages.] Work through each as your instructions say (read, sort, summary, a draft where it makes sense), then one line each here.", "summary": "A round of 10 conversations with new messages." },
+    { "text": "[Taskdesk Inbox: a round of 10 conversations with new messages.] Work through each as your instructions say.", "summary": "A round of 10 conversations with new messages." },
     { "text": "[Dreamshift Inbox: Alice asks for a draft in thread t1 \"Invoice\" (Email · alice@example.com).] Read it, research what the answer needs and write the reply draft.", "summary": "Alice asks for a draft in thread t1 \"Invoice\" (Email · alice@example.com)." },
     { "text": "[Dreamshift: a scheduled run of the chat \"Alerts\". This is a fresh, short session: you get only this run's prompt, not the chat's earlier messages.]\n\nCheck the morning status report and post any failures.", "summary": "Check the morning status report and post any failures." },
     { "text": "[Dreamshift: a scheduled run of the chat \"Alerts\". This is a fresh, short session: you get only this run's prompt, not the chat's earlier messages.]", "summary": "A scheduled run of the chat \"Alerts\"." },

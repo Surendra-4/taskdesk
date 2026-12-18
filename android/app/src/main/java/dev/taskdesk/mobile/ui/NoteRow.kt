@@ -227,7 +227,7 @@ fun AgentSentRow(e: ChatEvent, taskTitle: String) {
  *  conversations…] Work…") shows the header's words without the brackets; a standalone preamble line skips to the
  *  next non-blank line. */
 object AutomationSummary {
-    private val header = Regex("""^\[Dreamshift(?: [^:\]\n]{1,40})?:\s*([^\]\n]*)\]""")
+    private val header = Regex("""^\[(?:Dreamshift|Taskdesk)(?: [^:\]\n]{1,40})?:\s*([^\]\n]*)\]""")
 
     fun of(text: String): String {
         val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()

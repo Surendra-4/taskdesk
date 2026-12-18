@@ -67,6 +67,7 @@ test('Codex: CLI context lines and exec runs left out', () => {
 test('agy steps split by byte offsets (UTF-8) and own calls recognised', () => {
   assert.deepEqual(splitSteps('aöb', j([[0, 0], [2, 3]])), [{ step: 0, text: 'aö' }, { step: 2, text: 'b' }])
   assert.equal(ownAgy('You are the Dreamshift orchestrator.'), true)
+  assert.equal(ownAgy('You are the Taskdesk orchestrator.'), true, 'from before the rename')
   assert.equal(ownAgy('Plan a trip'), false)
 })
 

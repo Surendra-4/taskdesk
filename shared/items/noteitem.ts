@@ -208,8 +208,9 @@ const DEEP = new Set(['reason', 'why', 'text', 'error', 'code']);
 const MAX_TEXT = 4000;
 
 type Compiled = { def: Def; re: RegExp; names: string[] };
+/** Stored lines keep the words of their time: "task" (now "chat") and "Taskdesk" (Dreamshift's name before #4736). */
 const flexTask = (src: string) =>
-  src.replace(/\btasks\b/g, '(?:tasks|chats)').replace(/\btask\b/g, '(?:task|chat)').replace(/\bTask\b/g, '(?:Task|Chat)');
+  src.replace(/\btasks\b/g, '(?:tasks|chats)').replace(/\btask\b/g, '(?:task|chat)').replace(/\bTask\b/g, '(?:Task|Chat)').replace(/\bDreamshift\b/g, '(?:Dreamshift|Taskdesk)');
 const compile = (defs: Def[]): Compiled[] =>
   defs
     .map((def) => {
