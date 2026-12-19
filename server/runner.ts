@@ -3113,18 +3113,19 @@ async function runClaude(task: Task, run: Run, provider: Provider, message: stri
   });
   run.q = q;
   try {
-    await readSession(task, run, provider, q, mcp, place, toolEvents);
+    await readSession(task, run, provider, q, mcp, place, toolEvents, !task.sessionId && !attach);
   } finally {
     if (remote) await syncMemory(place, task.cwd, cwd, 'down').catch(() => {});
   }
 }
 
-async function readSession(task: Task, run: Run, provider: Provider, q: ReturnType<typeof query>, mcp: McpPick, place: Place, toolEvents: Map<string, string>) {
+/** `newSession`: the query started a session (not a resume or a reattach): Claude Code's usage totals start at 0. */
+async function readSession(task: Task, run: Run, provider: Provider, q: ReturnType<typeof query>, mcp: McpPick, place: Place, toolEvents: Map<string, string>, newSession = false) {
   for await (const m of q as AsyncIterable<SDKMessage>) {
     recordRawEvent('claude', m);
     run.lastMsgAt = Date.now();
     run.aliveAt = run.lastMsgAt;
-    observeUsage({ task: task.id, person: task.owner, kind: run.fresh || scheduledRuns.has(task.id) ? 'workflow' : 'task', account: run.account ?? null, provider: provider.kind }, m);
+    observeUsage({ task: task.id, person: task.owner, kind: run.fresh || scheduledRuns.has(task.id) ? 'workflow' : 'task', account: run.account ?? null, provider: provider.kind, ...(newSession ? { session: 'new' as const } : {}) }, m);
     const block = promptBlock(m);
     if (block) run.promptBlocked = block;
     const ended = commandEnded(m);
@@ -6588,6 +6589,8 @@ async function oneShot(task: Task, o: { system: string; prompt: string; readFile
       extraArgs: { 'strict-mcp-config': null },
       maxTurns: o.maxTurns,
       persistSession: false,
+      // The final counts of each response come in its message_delta (usagelog.ts observeUsage).
+      includePartialMessages: true,
       env: owner ? sdkEnv() : providerEnv(p, model),
       ...(settings ? { settings } : {}),
       ...(o.abort ? { abortController: o.abort } : {}),
@@ -6595,7 +6598,7 @@ async function oneShot(task: Task, o: { system: string; prompt: string; readFile
   });
   try {
     for await (const m of q as AsyncIterable<SDKMessage>) {
-      observeUsage({ task: task.id, person: task.owner, kind: o.small ? 'taskdesk' : 'orchestrator', provider: p.kind }, m);
+      observeUsage({ task: task.id, person: task.owner, kind: o.small ? 'taskdesk' : 'orchestrator', provider: p.kind, session: 'once' }, m);
       if (m.type === 'result' && m.subtype === 'success') text = m.result;
       if (m.type === 'result' && p.kind === 'claude') {
         const t = getTask(task.id);
@@ -9227,12 +9230,14 @@ export async function askSmall(system: string, prompt: string, task?: Task, opts
       extraArgs: { 'strict-mcp-config': null },
       maxTurns: 1,
       persistSession: false,
+      // The final counts of the response come in its message_delta (usagelog.ts observeUsage).
+      includePartialMessages: true,
       env,
     },
   });
   try {
     for await (const m of q as AsyncIterable<SDKMessage>) {
-      observeUsage({ task: task?.id, person: task?.owner, kind: 'taskdesk', provider: p.kind }, m);
+      observeUsage({ task: task?.id, person: task?.owner, kind: 'taskdesk', provider: p.kind, session: 'once' }, m);
       if (m.type === 'result' && m.subtype === 'success') text = m.result;
     }
   } finally {

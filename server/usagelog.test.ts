@@ -84,7 +84,7 @@ test('a stop right after a response keeps its row (#2734)', () => {
       u.observeUsage({ task: 'stopped', kind: 'task' }, ${JSON.stringify(msg('msg_stop', 42))});
       process.exit(0);
     `], { cwd: import.meta.dirname, env: { ...process.env, TASKDESK_DATA: data }, timeout: 30_000 });
-    const lines = fs.readdirSync(path.join(data, 'usage')).flatMap((f) => fs.readFileSync(path.join(data, 'usage', f), 'utf8').split('\n').filter(Boolean));
+    const lines = fs.readdirSync(path.join(data, 'usage')).filter((f) => f.endsWith('.jsonl')).flatMap((f) => fs.readFileSync(path.join(data, 'usage', f), 'utf8').split('\n').filter(Boolean));
     assert.deepEqual(lines.map((l) => [JSON.parse(l).task, JSON.parse(l).o]), [['stopped', 42]]);
   } finally {
     fs.rmSync(data, { recursive: true, force: true });
@@ -128,6 +128,77 @@ test('a streamed response counts its final output from message_delta, also when 
   u.observeUsage(ctx, ev({ type: 'message_delta', usage: { output_tokens: 500 } }));
   u.flushUsage();
   assert.deepEqual(u.loadRows(start - 60_000).filter((r) => r.task === ctx.task).map((r) => r.o), [500]);
+});
+
+const rowsOf = (task: string, from = 0) => u.loadRows(from, Date.now() + 86_400_000).filter((r) => r.task === task);
+const sums = (rows: { i: number; o: number; cr: number; cw: number }[]) => ['i', 'o', 'cr', 'cw'].map((f) => rows.reduce((s, r) => s + r[f as 'i'], 0));
+const ev = (event: unknown, extra: Record<string, unknown> = {}) => ({ type: 'stream_event', parent_tool_use_id: null, event, ...extra });
+
+// A deploy restarts the service while a response streams behind the relay: the exit writes its row, and the rest of
+// the response comes to the next process (most of the duplicate rows on a server since Dec 13).
+test('a response that goes on after a restart of the service adds no second row', () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'td-usagelog-restart-'));
+  const run = (code: string) => execFileSync(process.execPath, ['--input-type=module', '-e', `const u = await import('./usagelog.ts');\n${code}\nprocess.exit(0);`], { cwd: import.meta.dirname, env: { ...process.env, TASKDESK_DATA: data }, timeout: 30_000 });
+  try {
+    run(`u.observeUsage({ task: 'rs', kind: 'task' }, ${JSON.stringify(msg('msg_rs', 8))});`);
+    run(`u.observeUsage({ task: 'rs', kind: 'task' }, ${JSON.stringify(msg('msg_rs', 8))});`);
+    const lines = fs.readdirSync(path.join(data, 'usage')).filter((f) => f.endsWith('.jsonl')).flatMap((f) => fs.readFileSync(path.join(data, 'usage', f), 'utf8').split('\n').filter(Boolean));
+    assert.equal(lines.length, 1);
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('a later part with more output adds only the extra output, not the input and cache again', (t) => {
+  const start = Date.parse('2026-03-13T09:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  u.observeUsage({ task: 'more-out', kind: 'task' }, msg('msg_more', 8));
+  t.mock.timers.tick(60_000);
+  u.flushUsage(false);
+  u.observeUsage({ task: 'more-out', kind: 'task' }, msg('msg_more', 300));
+  u.flushUsage();
+  const rows = rowsOf('more-out', start - 60_000);
+  assert.deepEqual(sums(rows), [10, 300, 1_000_000, 100_000]);
+  assert.equal(u.summarize(rows, { from: start - 60_000, to: Date.now() }).total.calls, 1);
+  assert.equal(Math.round(u.costOf(rows[0]) + u.costOf(rows[1])), Math.round(u.costOf({ ...rows[0], o: 300 })));
+});
+
+test('OpenRouter reports the counts only in message_delta: the row takes them', () => {
+  const ctx = { task: 'or-zero', kind: 'task', provider: 'openrouter' } as const;
+  const zero = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  u.observeUsage(ctx, ev({ type: 'message_start', message: { id: 'gen-1', usage: zero } }, { session_id: 'or' }));
+  u.observeUsage(ctx, { type: 'assistant', session_id: 'or', parent_tool_use_id: null, message: { id: 'gen-1', model: 'moonshotai/kimi-k3.1-pro', usage: zero } });
+  u.observeUsage(ctx, ev({ type: 'message_delta', usage: { input_tokens: 1200, output_tokens: 90, cache_read_input_tokens: 30_000, cache_creation_input_tokens: 0 } }, { session_id: 'or' }));
+  u.flushUsage();
+  assert.deepEqual(sums(rowsOf('or-zero')), [1200, 90, 30_000, 0]);
+});
+
+// The orchestrator and small calls do not stream, and a subagent's answer without a tool call sends no message at
+// all: the result's totals (modelUsage, all calls of the session) add what the rows did not show.
+test('a result adds what the messages did not show, once, and only from a known base', () => {
+  const at = (o: number) => ({ 'claude-opus-5-5[1m]': { inputTokens: 1210, outputTokens: o, cacheReadInputTokens: 1_000_000, cacheCreationInputTokens: 112_000, webSearchRequests: 1, canonicalModel: 'claude-opus-5-5' } });
+  u.observeUsage({ task: 'orch', kind: 'orchestrator', session: 'once' }, msg('msg_o', 3, { session_id: 'once-1' }));
+  u.observeUsage({ task: 'orch', kind: 'orchestrator', session: 'once' }, { type: 'result', session_id: 'once-1', modelUsage: at(500) });
+  u.flushUsage();
+  const rows = rowsOf('orch');
+  assert.deepEqual(sums(rows), [1210, 500, 1_000_000, 112_000]);
+  assert.equal(rows.reduce((s, r) => s + (r.ws ?? 0), 0), 1);
+  assert.equal(u.summarize(rows, { from: 0, to: Date.now() }).total.calls, 1);
+  // A resumed session: its first result here holds earlier turns and only sets the base; the next adds its rest.
+  const ctx = { task: 'resumed', kind: 'task' } as const;
+  u.observeUsage(ctx, { type: 'result', session_id: 'res-1', modelUsage: at(9000) });
+  u.observeUsage(ctx, msg('msg_r', 40, { session_id: 'res-1' }));
+  u.observeUsage(ctx, { type: 'result', session_id: 'res-1', modelUsage: { 'claude-opus-5-5[1m]': { ...at(9000)['claude-opus-5-5[1m]'], outputTokens: 9100, inputTokens: 1220 } } });
+  u.flushUsage();
+  assert.deepEqual(rowsOf('resumed').map((r) => [r.k, r.o, r.i]), [['task', 40, 10], ['subagent', 60, 0]]);
+});
+
+test('web searches, fast mode and the service tier are on the row', () => {
+  const m = msg('msg_ws', 5);
+  Object.assign(m.message.usage, { server_tool_use: { web_search_requests: 2 }, speed: 'fast', service_tier: 'priority' });
+  u.observeUsage({ task: 'ws', kind: 'task' }, m);
+  u.flushUsage();
+  assert.deepEqual(rowsOf('ws').map((r) => [r.ws, r.sp, r.st]), [[2, 'f', 'priority']]);
 });
 
 test('list-price cost: Opus 5.5 cache read + write + output; a model no list names costs nothing', () => {

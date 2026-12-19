@@ -60,6 +60,17 @@ export type UsageRow = {
   id?: string;
   /** Dreamshift supplied an API key for this call. */
   metered?: true;
+  /** Web searches the call ran (`server_tool_use.web_search_requests`); not priced yet. */
+  ws?: number;
+  /** 'f': the call ran in fast mode (`usage.speed`). */
+  sp?: 'f';
+  /** The service tier when not "standard" (`usage.service_tier`, e.g. "priority"). */
+  st?: string;
+  /** Not a call of its own: what a call had more after its row was written, or the rest of a session's turn that no
+   *  message showed (Claude Code's own totals). Counts tokens and cost, not calls, and stays out of the context stats. */
+  x?: 1;
+  /** With `x`: the prompt size of the call it belongs to, which picks the price tier (else the base tier). */
+  pt?: number;
 };
 
 /** ACP reports total tokens for a prompt turn, which can contain several model calls.
@@ -77,12 +88,15 @@ const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
 
 // ---- cost ----
 
-type Row = Pick<UsageRow, 'm' | 'i' | 'o' | 'cr' | 'cw' | 'c1'>;
+type Row = Pick<UsageRow, 'm' | 'i' | 'o' | 'cr' | 'cw' | 'c1' | 'x' | 'pt'>;
+
+/** The prompt size that picks a call's price tier: an `x` row is not a call, its own input is not one prompt. */
+const promptOf = (r: Row) => (r.x ? (r.pt ?? 0) : r.i + r.cr + r.cw);
 
 /** The price of one call (prices.ts: the fetched list, else the built-in Claude table); null when nobody lists it. */
 function priceOfRow(r: Row): Price | null {
   const mp = priceIn(priceList(), r.m);
-  return mp ? priceFor(mp, r.i + r.cr + r.cw) : null;
+  return mp ? priceFor(mp, promptOf(r)) : null;
 }
 
 /** List-price $ of one row, any provider's model; 0 for a model no price list names (a local model). */
@@ -137,53 +151,105 @@ export function family(m: string): string {
 
 // ---- recording ----
 
-type Pending = { row: LedgerRow; seen: number };
+/** The counts of a row that can still grow while its call streams. */
+type Counts = { i: number; o: number; cr: number; cw: number; c1: number; ws: number };
+const COUNTS = ['i', 'o', 'cr', 'cw', 'c1', 'ws'] as const;
+const countsOf = (r: Partial<Counts>): Counts => ({ i: r.i ?? 0, o: r.o ?? 0, cr: r.cr ?? 0, cw: r.cw ?? 0, c1: r.c1 ?? 0, ws: r.ws ?? 0 });
+const each = (f: (k: keyof Counts) => number): Counts => ({ i: f('i'), o: f('o'), cr: f('cr'), cw: f('cw'), c1: f('c1'), ws: f('ws') });
+const any = (c: Counts) => COUNTS.some((k) => c[k] > 0);
+/** The row with these counts; the optional ones only when not 0. */
+function withCounts(row: UsageRow, c: Counts): UsageRow {
+  const { c1: _c1, ws: _ws, ...rest } = row;
+  return { ...rest, i: c.i, o: c.o, cr: c.cr, cw: c.cw, ...(c.c1 ? { c1: c.c1 } : {}), ...(c.ws ? { ws: c.ws } : {}) };
+}
+
+type Pending = { row: LedgerRow; seen: number; sid?: string };
 const pending = new Map<string | symbol, Pending>();
 /**
- * The usage of each call written in the last hour, by message id. Every part of one response carries the same usage
- * (its whole input and cache, and the output Claude Code knew when the response started), and a part can come minutes
- * after the one before (a long tool input streams that long), so after its row was written: a part with the same input
- * and cache and no more output is the same call again and adds no row.
+ * The calls written in the last hour, by message id. Every part of one response carries the same usage, and a part
+ * can come minutes after the one before (a long tool input), so after its row was written. A restart of the service
+ * writes the rows still waiting while their sessions go on behind the relay, so the rest of a response comes to the
+ * next process: kept across restarts (`recent.json`). A later part adds only what it has more (an `x` row), never
+ * the call's input and cache a second time.
  */
-const written = new Map<string, { i: number; cr: number; cw: number; o: number; at: number }>();
+const written = new Map<string, { row: UsageRow; at: number; sid?: string }>();
 const WRITTEN_KEEP_MS = 3_600_000;
-/** The response each task's main thread streams now, from its `message_start` to its `message_delta`. */
-const streaming = new Map<string, string>();
+/** Per thread that streams (a session's main thread): the response it streams now, from its message_start (or its
+ *  first message after a restart) to its message_delta, which brings the final counts. */
+const streaming = new Map<string, { id?: string; at: number }>();
+const STREAM_WAIT_MS = 600_000;
+/**
+ * Per Claude Code session: Claude Code's own totals at its last result (`modelUsage`, per model) and what the rows
+ * recorded since. Each result adds the difference as one `x` row: the subagents' answers without a tool call,
+ * compaction and Claude Code's helper calls send no message of their own, and a call cut off by a stop has no final
+ * count. Kept across restarts with `written`.
+ */
+type Session = { base?: Record<string, Counts>; got: Record<string, Counts>; at: number; once?: boolean };
+const sessions = new Map<string, Session>();
+const SESSION_KEEP_MS = 7 * 86_400_000;
 let timer: NodeJS.Timeout | null = null;
 
-/** `provider`: the provider's kind (providers.ts); a Claude account ('claude' or none) is not written. */
-export type UsageCtx = { task?: string; person?: string; kind: UsageKind; account?: string | null; provider?: string };
+/**
+ * `provider`: the provider's kind (providers.ts); a Claude account ('claude' or none) is not written. `session`: 'new'
+ * when the query starts a session (Claude Code's totals start at 0), 'once' for a query of its own that nothing
+ * resumes (the orchestrator, small calls); else the totals of a resumed session count from its last result here.
+ */
+export type UsageCtx = { task?: string; person?: string; kind: UsageKind; account?: string | null; provider?: string; session?: 'new' | 'once' };
 
-type AnyMsg = { type?: string; parent_tool_use_id?: string | null; message?: { id?: string; model?: string; usage?: Record<string, unknown> }; event?: { type?: string; message?: { id?: string }; usage?: { output_tokens?: number } } };
+type ApiUsage = {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+  cache_creation?: { ephemeral_1h_input_tokens?: number };
+  server_tool_use?: { web_search_requests?: number };
+  speed?: string | null;
+  service_tier?: string | null;
+};
+type ModelUsage = { inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cacheCreationInputTokens?: number; cacheCreationEphemeral1hInputTokens?: number; webSearchRequests?: number; canonicalModel?: string };
+type AnyMsg = {
+  type?: string;
+  session_id?: string;
+  parent_tool_use_id?: string | null;
+  message?: { id?: string; model?: string; usage?: ApiUsage };
+  event?: { type?: string; message?: { id?: string }; usage?: ApiUsage };
+  modelUsage?: Record<string, ModelUsage>;
+};
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+/** The counts a usage block reports, only the fields it has (a message_delta may carry only the output). */
+function apiCounts(u: ApiUsage): Partial<Counts> {
+  const c: Partial<Counts> = {};
+  if (u.input_tokens != null) c.i = num(u.input_tokens);
+  if (u.output_tokens != null) c.o = num(u.output_tokens);
+  if (u.cache_read_input_tokens != null) c.cr = num(u.cache_read_input_tokens);
+  if (u.cache_creation_input_tokens != null) c.cw = num(u.cache_creation_input_tokens);
+  if (u.cache_creation?.ephemeral_1h_input_tokens != null) c.c1 = num(u.cache_creation.ephemeral_1h_input_tokens);
+  if (u.server_tool_use?.web_search_requests != null) c.ws = num(u.server_tool_use.web_search_requests);
+  return c;
+}
 
 /**
- * Notes the usage of one SDK message (assistant messages carry it; where the turn streams, the response's
- * message_delta brings the final output count). One response comes as several messages
- * (one per content block) with the same id: the row with the most output counts, written once the id is quiet; a
- * part that comes after that (within an hour) with the same usage adds no row. A subagent's message
- * (parent_tool_use_id) counts as kind "subagent".
+ * Notes the usage of one SDK message. One response comes as several assistant messages (one per content block) with
+ * the same id and the usage of the response's start: its input and cache, and only the first few output tokens. Where
+ * the query streams (`includePartialMessages`), the response's message_delta brings the final counts (OpenRouter
+ * reports all of them only there), and its row waits for it while the response streams (10 min at most). The row with
+ * the most of each count is written once the id is quiet; a later part adds only what it has more. A result brings
+ * Claude Code's own totals and adds what no message showed. A subagent's message (parent_tool_use_id) counts as kind
+ * "subagent".
  */
 export function observeUsage(ctx: UsageCtx, m: unknown): void {
   const msg = m as AnyMsg;
-  // The assistant messages carry the output count of the response's start. Where the turn streams (task turns and
-  // workflow runs, main thread), the final count comes last, in the response's message_delta, and replaces it.
-  if (msg?.type === 'stream_event') {
-    const thread = `${ctx.task ?? ''}\0${msg.parent_tool_use_id ?? ''}`;
-    const e = msg.event;
-    if (e?.type === 'message_start' && e.message?.id) streaming.set(thread, e.message.id);
-    if (e?.type === 'message_delta' && typeof e.usage?.output_tokens === 'number') {
-      const id = streaming.get(thread);
-      streaming.delete(thread);
-      const p = id ? pending.get(id) : undefined;
-      if (id && p && 'o' in p.row && e.usage.output_tokens > p.row.o) queueRow(id, { ...p.row, o: e.usage.output_tokens });
-    }
-    return;
-  }
-  if (msg?.type !== 'assistant' || !msg.message?.usage) return;
+  if (!msg || typeof msg !== 'object') return;
+  loadRecent();
+  const thread = `${msg.session_id ?? ctx.task ?? ''}\0${msg.parent_tool_use_id ?? ''}`;
+  if (msg.type === 'stream_event') return streamEvent(thread, msg);
+  if (msg.type === 'result') return settle(ctx, msg);
+  if (msg.type !== 'assistant' || !msg.message?.usage) return;
   const model = msg.message.model ?? '';
   if (!model || model === '<synthetic>') return;
-  const u = msg.message.usage as { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number; cache_creation?: { ephemeral_1h_input_tokens?: number } };
-  const row: UsageRow = {
+  const u = msg.message.usage;
+  const row = withCounts({
     t: Date.now(),
     ...(ctx.person ? { p: ctx.person } : {}),
     ...(ctx.task ? { task: ctx.task } : {}),
@@ -191,23 +257,154 @@ export function observeUsage(ctx: UsageCtx, m: unknown): void {
     m: model,
     ...(ctx.account ? { a: ctx.account } : {}),
     ...(ctx.provider && ctx.provider !== 'claude' ? { v: ctx.provider } : {}),
-    i: u.input_tokens ?? 0,
-    o: u.output_tokens ?? 0,
-    cr: u.cache_read_input_tokens ?? 0,
-    cw: u.cache_creation_input_tokens ?? 0,
-    ...(u.cache_creation?.ephemeral_1h_input_tokens ? { c1: u.cache_creation.ephemeral_1h_input_tokens } : {}),
-  };
-  const key = msg.message.id ?? `${ctx.task ?? ''}:${row.t}:${Math.random()}`;
-  recordUsageRow(key, row);
+    ...(u.speed === 'fast' ? { sp: 'f' as const } : {}),
+    ...(u.service_tier && u.service_tier !== 'standard' ? { st: u.service_tier } : {}),
+    i: 0, o: 0, cr: 0, cw: 0,
+  }, countsOf(apiCounts(u)));
+  const s = streaming.get(thread);
+  // After a restart the thread's response is known from its next message (its message_start came to the process before).
+  if (s && msg.message.id) Object.assign(s, { id: msg.message.id, at: Date.now() });
+  const key = msg.message.id ?? s?.id ?? `${ctx.task ?? ''}:${row.t}:${Math.random()}`;
+  recordUsageRow(key, row, msg.session_id, ctx.session === 'once');
 }
 
-function recordUsageRow(key: string, row: UsageRow): void {
-  const old = pending.get(key);
-  const done = old ? undefined : written.get(key);
-  if (done && row.i === done.i && row.cr === done.cr && row.cw === done.cw && row.o <= done.o) return;
-  if (old && 'o' in old.row && old.row.o > row.o) old.seen = Date.now();
-  else queueRow(key, old ? { ...row, t: old.row.t } : row);
+function streamEvent(thread: string, msg: AnyMsg): void {
+  const e = msg.event;
+  const now = Date.now();
+  let s = streaming.get(thread);
+  if (!s) streaming.set(thread, (s = { at: now }));
+  if (e?.type === 'message_start') Object.assign(s, { id: e.message?.id, at: now });
+  if (e?.type !== 'message_delta') return;
+  const id = s.id;
+  Object.assign(s, { id: undefined, at: now });
+  const old = id ? (pending.get(id)?.row ?? written.get(id)?.row) : undefined;
+  if (!id || !old || !('m' in old) || !e.usage) return;
+  const d = apiCounts(e.usage);
+  const c = countsOf(old);
+  recordUsageRow(id, withCounts(old, each((k) => Math.max(c[k], d[k] ?? 0))), msg.session_id);
 }
+
+function recordUsageRow(key: string, row: UsageRow, sid?: string, once?: boolean): void {
+  const old = pending.get(key);
+  if (old && 'm' in old.row) {
+    const a = countsOf(old.row);
+    const b = countsOf(row);
+    const max = each((k) => Math.max(a[k], b[k]));
+    gotRow(sid ?? old.sid, row.m, each((k) => max[k] - a[k]), once);
+    old.row = withCounts({ ...row, t: old.row.t }, max);
+    old.seen = Date.now();
+    return;
+  }
+  const done = written.get(key);
+  if (done) {
+    const a = countsOf(done.row);
+    const b = countsOf(row);
+    const more = each((k) => Math.max(0, b[k] - a[k]));
+    if (!any(more)) return;
+    done.row = withCounts(done.row, each((k) => a[k] + more[k]));
+    gotRow(sid ?? done.sid, row.m, more, once);
+    // Only what this part has more, on the call's day, priced at the call's prompt size; not a call of its own.
+    const { id: _id, ...call } = done.row;
+    queueRow(Symbol(), withCounts({ ...call, x: 1, pt: a.i + a.cr + a.cw + more.i + more.cr + more.cw }, more));
+    return;
+  }
+  gotRow(sid, row.m, countsOf(row), once);
+  queueRow(key, row, sid);
+}
+
+/** Adds a row's counts to what its session recorded since its last result. */
+function gotRow(sid: string | undefined, model: string, c: Counts, once?: boolean): void {
+  if (!sid || !any(c)) return;
+  const s = sessions.get(sid) ?? { got: {}, at: 0, ...(once ? { once } : {}) };
+  const g = countsOf(s.got[model] ?? {});
+  s.got[model] = each((k) => g[k] + c[k]);
+  s.at = Date.now();
+  sessions.set(sid, s);
+}
+
+const norm = (m: string) => m.toLowerCase().replace(/\[[^\]]*\]$/, '');
+
+/**
+ * A result: Claude Code's running totals of the session per model (`modelUsage`, also the subagents' calls). What
+ * they grew by since the session's last result here, less what the rows recorded since, is written as one `x` row per
+ * model (kind "subagent" in a turn: mostly their answers, which send no message; else the query's own kind). The
+ * first result of a resumed session that was not seen here only sets the base (its totals hold earlier turns).
+ */
+function settle(ctx: UsageCtx, msg: AnyMsg): void {
+  const sid = msg.session_id;
+  const mu = msg.modelUsage;
+  if (!sid || !mu || typeof mu !== 'object') return;
+  const s = sessions.get(sid) ?? { got: {}, at: 0 };
+  const cur: Record<string, Counts> = {};
+  for (const [k, v] of Object.entries(mu)) {
+    if (!v || typeof v !== 'object') continue;
+    cur[k] = { i: num(v.inputTokens), o: num(v.outputTokens), cr: num(v.cacheReadInputTokens), cw: num(v.cacheCreationInputTokens), c1: num(v.cacheCreationEphemeral1hInputTokens), ws: num(v.webSearchRequests) };
+  }
+  const base = s.base ?? (ctx.session ? {} : undefined);
+  if (base) {
+    // The totals name a model as it was asked for (an alias, `[1m]`), the rows as the API answered.
+    const seen = Object.keys(s.got);
+    const pairs: [string, string][] = [];
+    const lone: string[] = [];
+    for (const k of Object.keys(cur)) {
+      const want = new Set([norm(k), norm(mu[k].canonicalModel ?? k)]);
+      const m = seen.find((x) => want.has(norm(x)) && !pairs.some(([y]) => y === x));
+      if (m) pairs.push([m, k]);
+      else lone.push(k);
+    }
+    const left = seen.filter((x) => !pairs.some(([y]) => y === x));
+    if (lone.length === 1 && left.length === 1) pairs.push([left[0], lone[0]]);
+    // A model of the totals the rows never showed: unless rows of another name are left over (which could be it).
+    else if (!left.length) for (const k of lone) pairs.push([mu[k].canonicalModel || norm(k), k]);
+    const kind: UsageKind = ctx.kind === 'task' || ctx.kind === 'workflow' ? 'subagent' : ctx.kind;
+    for (const [m, k] of pairs) {
+      const b = countsOf(base[k] ?? {});
+      const g = countsOf(s.got[m] ?? {});
+      const rest = each((f) => Math.max(0, cur[k][f] - b[f] - g[f]));
+      if (!any(rest)) continue;
+      queueRow(Symbol(), withCounts({
+        t: Date.now(),
+        ...(ctx.person ? { p: ctx.person } : {}),
+        ...(ctx.task ? { task: ctx.task } : {}),
+        k: kind,
+        m,
+        ...(ctx.account ? { a: ctx.account } : {}),
+        ...(ctx.provider && ctx.provider !== 'claude' ? { v: ctx.provider } : {}),
+        i: 0, o: 0, cr: 0, cw: 0,
+        x: 1,
+      }, rest));
+    }
+  }
+  if (ctx.session === 'once') sessions.delete(sid);
+  else sessions.set(sid, { base: cur, got: {}, at: Date.now() });
+}
+
+const recentFile = () => path.join(usageDir(), 'recent.json');
+let recentLoaded = false;
+function loadRecent(): void {
+  if (recentLoaded) return;
+  recentLoaded = true;
+  try {
+    const j = JSON.parse(fs.readFileSync(recentFile(), 'utf8')) as { written?: [string, { row: UsageRow; at: number; sid?: string }][]; sessions?: [string, Session][] };
+    const now = Date.now();
+    for (const [k, w] of j.written ?? []) if (now - w.at < WRITTEN_KEEP_MS && !written.has(k)) written.set(k, w);
+    for (const [k, s] of j.sessions ?? []) if (now - s.at < SESSION_KEEP_MS && !sessions.has(k)) sessions.set(k, s);
+  } catch {
+    /* none yet */
+  }
+}
+function saveRecent(): void {
+  if (!recentLoaded && !written.size && !sessions.size) return;
+  try {
+    fs.mkdirSync(usageDir(), { recursive: true });
+    const tmp = `${recentFile()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ written: [...written], sessions: [...sessions] }));
+    fs.renameSync(tmp, recentFile());
+  } catch (e) {
+    console.warn(`taskdesk: usage ledger: ${(e as Error).message}`);
+  }
+}
+
 
 export function observeAntigravityTurn(person: string | undefined, tokens: unknown, task?: string, model?: string): void {
   if (typeof tokens !== 'number' || !Number.isSafeInteger(tokens) || tokens <= 0) return;
@@ -241,11 +438,12 @@ function agyCostOf(turn: AntigravityTurn): number {
   return turn.antigravityTokens * (0.97 * price.cr + 0.026 * price.i + 0.004 * price.o) / 1e6;
 }
 
-function queueRow(key: string | symbol, row: LedgerRow): void {
-  pending.set(key, { row, seen: Date.now() });
+function queueRow(key: string | symbol, row: LedgerRow, sid?: string): void {
+  pending.set(key, { row, seen: Date.now(), ...(sid ? { sid } : {}) });
   timer ??= setInterval(() => flushUsage(false), 10_000);
   timer.unref?.();
 }
+
 
 export function recordCodexUsage(ctx: UsageCtx, threadId: string, turnId: string, rows: CodexUsageRow[], opts: { metered?: boolean; replay?: boolean }): void {
   // An orderly restart can replay a turn after its rows reached disk.
@@ -269,26 +467,32 @@ export function recordCodexUsage(ctx: UsageCtx, threadId: string, turnId: string
 export function flushUsage(all = true): void {
   const now = Date.now();
   const out = new Map<string, string[]>();
+  for (const [thread, s] of streaming) if (now - s.at > STREAM_WAIT_MS) streaming.delete(thread);
   // A response that still streams waits for its final count (a long tool input streams for minutes), 10 min at most.
-  const open = new Set(streaming.values());
+  const open = new Set([...streaming.values()].map((s) => s.id));
   for (const [k, p] of pending) {
-    if (!all && (now - p.seen < 20_000 || (open.has(k as string) && now - p.seen < 600_000))) continue;
+    if (!all && (now - p.seen < 20_000 || (typeof k === 'string' && open.has(k) && now - p.seen < STREAM_WAIT_MS))) continue;
     pending.delete(k);
-    if (typeof k === 'string' && k && 'o' in p.row) written.set(k, { i: p.row.i, cr: p.row.cr, cw: p.row.cw, o: p.row.o, at: now });
+    if (typeof k === 'string' && k && 'm' in p.row) written.set(k, { row: p.row, at: now, ...(p.sid ? { sid: p.sid } : {}) });
     const day = dayOf(p.row.t);
     out.set(day, [...(out.get(day) ?? []), JSON.stringify(p.row)]);
   }
   for (const [k, w] of written) if (now - w.at > WRITTEN_KEEP_MS) written.delete(k);
-  if (!out.size) return;
-  try {
-    fs.mkdirSync(usageDir(), { recursive: true });
-    for (const [day, lines] of out) fs.appendFileSync(path.join(usageDir(), `${day}.jsonl`), lines.join('\n') + '\n');
-  } catch (e) {
-    console.warn(`taskdesk: usage ledger: ${(e as Error).message}`);
+  // A query of its own that never ended (stopped) brings no result: its session is gone after the hour too.
+  for (const [k, s] of sessions) if (now - s.at > (s.once ? WRITTEN_KEEP_MS : SESSION_KEEP_MS)) sessions.delete(k);
+  if (out.size) {
+    try {
+      fs.mkdirSync(usageDir(), { recursive: true });
+      for (const [day, lines] of out) fs.appendFileSync(path.join(usageDir(), `${day}.jsonl`), lines.join('\n') + '\n');
+    } catch (e) {
+      console.warn(`taskdesk: usage ledger: ${(e as Error).message}`);
+    }
   }
+  if (all) saveRecent();
 }
 // Rows still in the 20 s wait go to disk when the process ends: a stop right after a response (the Mac's SIGTERM
-// handler in awake.ts exits at once) must not drop calls the Usage page already counted (#2734).
+// handler in awake.ts exits at once) must not drop calls the Usage page already counted (#2734). What was written
+// in the last hour goes along (`recent.json`), so the rest of a response that goes on behind the relay adds no row.
 process.on('exit', () => flushUsage());
 
 // ---- reading ----
@@ -497,7 +701,7 @@ type Agg = { cost: number; calls: number; i: number; o: number; cr: number; cw: 
 const blank = (): Agg => ({ cost: 0, calls: 0, i: 0, o: 0, cr: 0, cw: 0 });
 function add(a: Agg, r: UsageRow, c: number) {
   a.cost += c;
-  a.calls += 1;
+  if (!r.x) a.calls += 1;
   a.i += r.i;
   a.o += r.o;
   a.cr += r.cr;
@@ -625,7 +829,7 @@ export function summarize(rows: UsageRow[], o: { from: number; to: number; names
     const cat = catOf(id);
     if (cat === 'unsorted') unsorted += c;
     add(get(cats, cat), r, c);
-    if (r.k !== 'orchestrator' && r.k !== 'taskdesk') add(get(ctx, CTX.find(([lim]) => ctxOf(r) < lim)![1]), r, c);
+    if (r.k !== 'orchestrator' && r.k !== 'taskdesk' && !r.x) add(get(ctx, CTX.find(([lim]) => ctxOf(r) < lim)![1]), r, c);
     const d = dayOf(r.t);
     const dd = daily.get(d) ?? (daily.set(d, { cost: 0, paid: 0, byPerson: {} }), daily.get(d)!);
     dd.cost += c;
@@ -635,7 +839,7 @@ export function summarize(rows: UsageRow[], o: { from: number; to: number; names
     const it = items.get(id) ?? (items.set(id, { ...blank(), opus: 0, maxCtx: 0, person: r.p, kinds: {}, models: new Map() }), items.get(id)!);
     add(it, r, c);
     if (fam === 'Opus' || fam === 'Fable') it.opus += c;
-    it.maxCtx = Math.max(it.maxCtx, ctxOf(r));
+    if (!r.x) it.maxCtx = Math.max(it.maxCtx, ctxOf(r));
     it.kinds[r.k] = (it.kinds[r.k] ?? 0) + c;
     it.models.set(r.m, (it.models.get(r.m) ?? 0) + c);
     if (r.t < CHANGE_AT) before += c;
@@ -892,7 +1096,7 @@ export function costSplit(rows: UsageRow[], fees: FeeLike[], o: CostSplitOptions
       prices.set(row.m, model);
     }
     if (!model) return 0;
-    const c = costPartsAt(row, priceFor(model, row.i + row.cr + row.cw));
+    const c = costPartsAt(row, priceFor(model, promptOf(row)));
     return c.input + c.output + c.cacheRead + c.cacheWrite;
   }
   for (const row of rows) {
@@ -900,7 +1104,7 @@ export function costSplit(rows: UsageRow[], fees: FeeLike[], o: CostSplitOptions
     const local = LOCAL_KINDS.has(kind);
     const cost = local ? 0 : valueOfCall(row);
     const p = getP(kind);
-    p.calls++;
+    if (!row.x) p.calls++;
     p.value += cost;
     list.add(row, kind, cost);
     tally.add(row.t, row.p ?? 'unknown', tokensOf(row));
