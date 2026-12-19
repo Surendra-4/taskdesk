@@ -7,6 +7,16 @@
 // only in the ledger from the deploy on. Kinds: subagent = a file under subagents/; workflow = a fresh run's session
 // (its first message is Dreamshift's scheduled-run note) or a scheduled message in the task's own session until the
 // next message of someone else; task = the rest of a task's sessions; outside = sessions of no task.
+//
+// --fix YYYY-MM-DD [--to YYYY-MM-DD] [--write]: corrects the rows the service recorded itself on those days (to:
+// yesterday at the latest) from the same transcripts, without --write only a report. Until the service read the final
+// counts (message_delta, the results' totals), a Claude Code row had the output of the response's start, an OpenRouter
+// row zeros, a restart could add a second row of one response, and a subagent's answer without a tool call no row.
+// Each recorded chat, workflow or subagent row is matched to its response in the transcripts (same model, input and
+// cache, within 15 min): it gets the response's final output; a second row of a response already matched is dropped;
+// an OpenRouter row with zeros takes the counts of its task's response; a response of a task no row matched is added
+// (`imp: 1`). Rows of other kinds, places without transcripts here and days with rows of the newer service (`x`) stay
+// as they are. Each changed day is kept first in usage/backup-fix-<time>/.
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -19,9 +29,19 @@ const DATA = arg('data', '/srv/taskdesk/data');
 const DAYS = Number(arg('days', '30'));
 const CATS = arg('categories', '');
 const USAGE = path.join(DATA, 'usage');
-const since = Date.now() - DAYS * 86_400_000;
+const FIX = arg('fix', '');
+const FIX_TO = arg('to', new Date(Date.now() - 86_400_000).toISOString().slice(0, 10));
+const WRITE = process.argv.includes('--write');
+const fixFrom = FIX ? Date.parse(`${FIX}T00:00:00Z`) : NaN;
+const fixTo = FIX ? Date.parse(`${FIX_TO}T00:00:00Z`) + 86_400_000 : NaN;
+if (FIX && !(fixFrom < fixTo && fixTo <= Date.parse(new Date().toISOString().slice(0, 10)))) {
+  console.error('--fix: a day before --to, and --to before today (the service still writes today)');
+  process.exit(1);
+}
+const MATCH_MS = 15 * 60_000;
+const since = FIX ? fixFrom - MATCH_MS : Date.now() - DAYS * 86_400_000;
 
-type Row = { t: number; p?: string; task?: string; s?: string; k: string; m: string; i: number; o: number; cr: number; cw: number; c1?: number; imp?: 1 };
+type Row = { t: number; p?: string; task?: string; s?: string; k: string; m: string; i: number; o: number; cr: number; cw: number; c1?: number; imp?: 1; v?: string; x?: 1 };
 
 // ---- the cutoff: the first row the service wrote itself ----
 fs.mkdirSync(USAGE, { recursive: true });
@@ -132,7 +152,7 @@ for (const [person, root] of roots) {
       const m = o.message;
       if (o.type !== 'assistant' || !m?.usage || !m.model || m.model === '<synthetic>') continue;
       const t = Date.parse(o.timestamp ?? '');
-      if (!(t >= since) || t >= cutoff) continue;
+      if (!(t >= since) || t >= (FIX ? fixTo + MATCH_MS : cutoff)) continue;
       const u = m.usage;
       const cw = u.cache_creation_input_tokens ?? 0;
       const row: Row = { t, p: person, s: sid, k: sub ? 'subagent' : 'task', m: m.model, i: u.input_tokens ?? 0, o: u.output_tokens ?? 0, cr: u.cache_read_input_tokens ?? 0, cw, imp: 1 };
@@ -140,7 +160,8 @@ for (const [person, root] of roots) {
       if (c1) row.c1 = c1;
       const key = m.id ?? o.requestId ?? o.uuid ?? `${sid}:${t}`;
       const old = msgs.get(key);
-      if (!old || row.o > old.o) msgs.set(key, row);
+      // The response's first part dates it; its part with the most output has the final count.
+      if (!old || row.o > old.o) msgs.set(key, { ...row, t: Math.min(t, old?.t ?? t) });
     }
   }
 }
@@ -160,6 +181,11 @@ for (const r of msgs.values()) {
     if (r.k === 'task') r.k = 'outside';
     outside.set(sid, (firstText.get(sid) ?? '').replace(/\s+/g, ' ').slice(0, 80));
   }
+}
+
+if (FIX) {
+  fix();
+  process.exit(0);
 }
 
 // ---- write: imported rows replace earlier imported rows; recorded rows stay ----
@@ -193,3 +219,106 @@ for (const f of [USAGE, catFile, ...[...byDay.keys()].map((d) => path.join(USAGE
 const kinds: Record<string, number> = {};
 for (const r of msgs.values()) kinds[r.k] = (kinds[r.k] ?? 0) + 1;
 console.log(`imported ${msgs.size} rows before ${new Date(cutoff).toISOString()} into ${byDay.size} days: ${JSON.stringify(kinds)}`);
+
+// ---- --fix: correct the recorded rows of past days ----
+function fix(): void {
+  const FIXED = new Set(['task', 'workflow', 'subagent']);
+  const sig = (r: Pick<Row, 'm' | 'i' | 'cr' | 'cw'>) => `${r.m}|${r.i}|${r.cr}|${r.cw}`;
+  type Resp = Row & { used?: boolean };
+  const bySig = new Map<string, Resp[]>();
+  const byTask = new Map<string, Resp[]>();
+  for (const r of msgs.values() as Iterable<Resp>) {
+    bySig.set(sig(r), [...(bySig.get(sig(r)) ?? []), r]);
+    if (r.task) byTask.set(r.task, [...(byTask.get(r.task) ?? []), r]);
+  }
+  const nearest = (list: Resp[] | undefined, t: number, ok: (r: Resp) => boolean) => {
+    let best: Resp | undefined;
+    for (const r of list ?? []) if (ok(r) && Math.abs(r.t - t) <= MATCH_MS && (!best || Math.abs(r.t - t) < Math.abs(best.t - t))) best = r;
+    return best;
+  };
+  const backup = path.join(USAGE, `backup-fix-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  const total = { raised: 0, output: 0, dropped: 0, filled: 0, added: 0 };
+  const days: { day: string; file: string; size: number; lines: string[] }[] = [];
+  for (let d = fixFrom; d < fixTo; d += 86_400_000) {
+    const day = new Date(d).toISOString().slice(0, 10);
+    const file = path.join(USAGE, `${day}.jsonl`);
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    days.push({ day, file, size: Buffer.byteLength(text), lines: text.split('\n').filter(Boolean) });
+  }
+  // Days the newer service recorded already have the final counts (and `x` rows for the rest): left as they are.
+  const skipped = days.filter((d) => d.lines.some((l) => l.includes('"x":1'))).map((d) => d.day);
+  const todo = days.filter((d) => !skipped.includes(d.day));
+  for (const d of todo) {
+    const rows = d.lines.map((line) => {
+      try {
+        return { line, r: JSON.parse(line) as Row };
+      } catch {
+        return { line, r: null };
+      }
+    });
+    const n = { raised: 0, output: 0, dropped: 0, filled: 0, added: 0 };
+    const keep: string[] = [];
+    const fixable = (r: Row | null): r is Row => !!r && typeof r.m === 'string' && FIXED.has(r.k) && r.v !== 'codex' && !r.x;
+    // 1. Each row to its response (same model, input and cache); a second row of a response is a duplicate.
+    const zero: { line: string; r: Row }[] = [];
+    for (const { line, r } of rows.sort((a, b) => (a.r?.t ?? 0) - (b.r?.t ?? 0))) {
+      if (!fixable(r)) {
+        keep.push(line);
+        continue;
+      }
+      if (!(r.i + r.o + r.cr + r.cw)) {
+        zero.push({ line, r });
+        continue;
+      }
+      const list = bySig.get(sig(r));
+      const free = nearest(list, r.t, (x) => !x.used);
+      if (free) {
+        free.used = true;
+        if (free.o > r.o) {
+          n.raised++;
+          n.output += free.o - r.o;
+          r.o = free.o;
+        }
+        keep.push(JSON.stringify(r));
+      } else if (nearest(list, r.t, (x) => !!x.used)) n.dropped++;
+      else keep.push(line);
+    }
+    // 2. A row with zeros (OpenRouter before message_delta) takes the counts of its task's response of that model.
+    for (const { line, r } of zero) {
+      const free = r.task ? nearest(byTask.get(r.task), r.t, (x) => !x.used && x.m === r.m) : undefined;
+      if (!free) {
+        keep.push(line);
+        continue;
+      }
+      free.used = true;
+      n.filled++;
+      keep.push(JSON.stringify({ ...r, i: free.i, o: free.o, cr: free.cr, cw: free.cw, ...(free.c1 ? { c1: free.c1 } : {}) }));
+    }
+    // 3. A response of a task on this day that no row matched: a call the service never saw.
+    const start = Date.parse(`${d.day}T00:00:00Z`);
+    for (const r of msgs.values() as Iterable<Resp>) {
+      if (r.used || !r.task || r.t < start || r.t >= start + 86_400_000) continue;
+      r.used = true;
+      n.added++;
+      const { used: _u, ...row } = r;
+      keep.push(JSON.stringify(row));
+    }
+    for (const k of Object.keys(total) as (keyof typeof total)[]) total[k] += n[k];
+    console.log(`${d.day}: ${d.lines.length} rows; ${n.raised} raised (+${n.output} output), ${n.dropped} duplicates dropped, ${n.filled} zero rows filled, ${n.added} added`);
+    if (!WRITE || !(n.raised + n.dropped + n.filled + n.added)) continue;
+    if (fs.statSync(d.file).size !== d.size) {
+      console.error(`${d.day}: the file changed while this ran, not written; run again`);
+      continue;
+    }
+    fs.mkdirSync(backup, { recursive: true });
+    fs.copyFileSync(d.file, path.join(backup, path.basename(d.file)));
+    const tmp = `${d.file}.fix`;
+    fs.writeFileSync(tmp, keep.join('\n') + '\n');
+    const { uid, gid } = fs.statSync(d.file);
+    fs.chownSync(tmp, uid, gid);
+    fs.renameSync(tmp, d.file);
+  }
+  if (skipped.length) console.log(`left as they are (recorded with the final counts): ${skipped.join(', ')}`);
+  console.log(`${WRITE ? 'fixed' : 'would fix (run again with --write)'}: ${total.raised} rows raised (+${total.output} output), ${total.dropped} duplicates dropped, ${total.filled} zero rows filled, ${total.added} responses added${WRITE && fs.existsSync(backup) ? `; the days before: ${backup}` : ''}`);
+}
